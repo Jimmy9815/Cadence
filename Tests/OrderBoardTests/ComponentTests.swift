@@ -26,3 +26,25 @@ import Testing
     let bottom = PanelPlacement(trigger: CGRect(x: 760, y: 430, width: 80, height: 30))
     #expect(bottom.origin(in: window, panel: panel) == CGPoint(x: 544, y: 104))
 }
+
+@MainActor
+@Test func notesKeepMixedScriptFirstLineInsideViewport() throws {
+    _ = NSApplication.shared
+    let scroll = NotesInput.makeScrollView()
+    scroll.frame = NSRect(x: 0, y: 0, width: 602, height: 108)
+    let editor = try #require(scroll.documentView as? NSTextView)
+    editor.string = "11/11 下单 · 定制区域：护腕面，护腕里\n黑色配白；左手 БОГДАН，右手 ВЛАДИМИР"
+    scroll.layoutSubtreeIfNeeded()
+    let layout = try #require(editor.layoutManager)
+    let container = try #require(editor.textContainer)
+    layout.ensureLayout(for: container)
+    let bounds = layout.usedRect(for: container).offsetBy(dx: editor.textContainerOrigin.x,
+                                                           dy: editor.textContainerOrigin.y)
+    #expect(bounds.minY >= 10)
+    #expect(bounds.maxY < scroll.contentSize.height)
+    #expect(!scroll.hasVerticalScroller)
+    #expect(editor.defaultParagraphStyle?.lineSpacing == 4)
+    editor.string = String(repeating: "长备注换行测试", count: 100)
+    layout.ensureLayout(for: container)
+    #expect(layout.usedRect(for: container).height > scroll.contentSize.height)
+}

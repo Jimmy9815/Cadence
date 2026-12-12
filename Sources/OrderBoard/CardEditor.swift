@@ -99,15 +99,7 @@ struct CardEditor: View {
                     attachments
                     VStack(alignment: .leading, spacing: 8) {
                         Label("备注", systemImage: "text.alignleft").font(.headline)
-                        TextEditor(text: $card.notes).accessibilityLabel("备注").accessibilityIdentifier("order.notes")
-                            .scrollContentBackground(.hidden).frame(minHeight: 66).padding(9)
-                            .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(alignment: .topLeading) {
-                                if card.notes.isEmpty {
-                                    Text("补充订单细节…").foregroundStyle(.tertiary)
-                                        .padding(.leading, 14).padding(.top, 9).allowsHitTesting(false)
-                                }
-                            }
+                        NotesEditor(text: $card.notes)
                     }
                 }.textFieldStyle(.plain).padding(.horizontal, 24).padding(.vertical, 18)
             }
