@@ -8,4 +8,5 @@
 - 开始前查看 `git status --short`，保留已有改动。只暂存本次任务相关的文件或代码块。
 - 每个独立功能或修复验证通过后默认单独本地提交。提交前检查 `git diff --cached` 和 `git diff --cached --check`。
 - 提交标题用类型和中文摘要，例如 `fix: 修复拖动订单后阶段未刷新`。常用类型为 feat、fix、refactor、test、docs、chore。
-- 完成后简报提交短哈希和验证结果。未经明确要求不推送远程。
+- 每次开发完成后，默认在项目根目录运行 `source scripts/clt-env.sh && swift test`。测试通过后自动按上述规则提交，并用 `git push -u origin HEAD` 推送当前分支到 GitHub。
+- 推送后核对远程分支与本地提交是否一致，简报短哈希、测试和同步结果。推送失败时保留本地提交并说明原因，不强制推送。
