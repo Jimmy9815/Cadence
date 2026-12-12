@@ -43,7 +43,7 @@ struct CardEditor: View {
     @FocusState private var titleFocused: Bool
 
     var body: some View {
-        BoardDialog(changed: changed, save: save, close: dismiss) {
+        BoardDialog(animateOpening: original.title.isEmpty, changed: changed, save: save, close: dismiss) {
             form
         }
         .dropdownHost()
