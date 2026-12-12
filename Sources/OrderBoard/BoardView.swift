@@ -54,7 +54,7 @@ struct BoardView: View {
             TimelineView(.periodic(from: .now, by: 60)) { _ in
                 GeometryReader { proxy in
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
-                    ScrollView(.horizontal) {
+                    BoardScrollView(axes: .horizontal) {
                         HStack(alignment: .top, spacing: 14) {
                             ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
                                 Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
@@ -203,6 +203,22 @@ struct BoardView: View {
     }
 }
 
+// Disabling a macOS ScrollView removes the space occupied by legacy scroll bars.
+// Keep the scroll view enabled while blocking input and disabling its contents.
+private struct BoardScrollView<Content: View>: View {
+    @Environment(\.isEnabled) private var isEnabled
+    var axes: Axis.Set = .vertical
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollView(axes) {
+            content().disabled(!isEnabled)
+        }
+        .environment(\.isEnabled, true)
+        .allowsHitTesting(isEnabled)
+    }
+}
+
 private struct Lane: View {
     let store: Store
     let drag: CardDrag
@@ -235,7 +251,7 @@ private struct Lane: View {
                     .accessibilityLabel("在\(stage.name)新建订单")
                     .accessibilityIdentifier("stage.\(stage.id).create")
             }.padding(.horizontal, 5)
-            ScrollView {
+            BoardScrollView {
                 LazyVStack(spacing: 10) {
                     if cards.isEmpty {
                         Button { editor = Card(boardID: stage.boardID, stageID: stage.id) } label: {
