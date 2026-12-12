@@ -161,12 +161,11 @@ extension Card {
             .map(\.trimmed).filter { !$0.isEmpty }
     }
 
-    func preparedForSave(tagsText: String, pendingItem: String = "") -> Card {
+    func preparedForSave(pendingItem: String = "") -> Card {
         var draft = self
         draft.title = title.trimmed
         draft.client = client.trimmed
         draft.brand = brand.trimmed
-        draft.tags = Self.parseTags(tagsText)
         draft.items.removeAll { $0.title.trimmed.isEmpty }
         if !pendingItem.trimmed.isEmpty {
             draft.items.append(CheckItem(title: pendingItem.trimmed))

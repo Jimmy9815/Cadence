@@ -244,18 +244,21 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     original.tags = ["设计", "打样"]
     var draft = original
     draft.title += " "
-    #expect(draft.preparedForSave(tagsText: "设计, 打样，", pendingItem: " ") == original)
-    #expect(draft.preparedForSave(tagsText: "设计") != original)
-    let saved = draft.preparedForSave(tagsText: "设计，打样", pendingItem: " 跟进 ")
+    draft.tags = Card.parseTags("设计, 打样，")
+    #expect(draft.preparedForSave(pendingItem: " ") == original)
+    draft.tags.removeLast()
+    #expect(draft.preparedForSave() != original)
+    draft.tags = original.tags
+    let saved = draft.preparedForSave(pendingItem: " 跟进 ")
     #expect(saved.items.map(\.title) == ["跟进"])
     #expect(draft.items.isEmpty)
     draft.notes = "备注"
     #expect(draft != original)
     draft.notes = ""
-    #expect(draft.preparedForSave(tagsText: "设计，打样") == original)
+    #expect(draft.preparedForSave() == original)
     draft.items = saved.items
     draft.items[0].done = true
-    #expect(draft.preparedForSave(tagsText: "设计，打样") != saved)
+    #expect(draft.preparedForSave() != saved)
 }
 
 @Test @MainActor func dragTargetsOnlyVisibleLaneAreas() {
@@ -337,7 +340,8 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         var card = original
         card.title = full
         card.notes = String(repeating: full, count: 20)
-        card = card.preparedForSave(tagsText: " \(tag)，小样,\(tag)", pendingItem: full)
+        card.tags = Card.parseTags(" \(tag)，小样,\(tag)")
+        card = card.preparedForSave(pendingItem: full)
         try db.save(card)
         for (flag, value) in [("--title", full + "X"), ("--tags", "小样，" + tag + "X"), ("--add-item", full + "X")] {
             let request = try OrderCLI.Request(["update", card.id, flag, value])
@@ -351,7 +355,41 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         edited.items[0].title += "X"
         #expect(throws: BoardError.self) { try db.applyDraft(edited) }
         #expect(throws: BoardError.self) {
-            try db.applyDraft(saved.preparedForSave(tagsText: "", pendingItem: full + "X"))
+            try db.applyDraft(saved.preparedForSave(pendingItem: full + "X"))
         }
+    }
+}
+
+@Test func tagPickerSearchCreationAndLimits() {
+    let names = ["打样", "打样", "VIP", "已打样"]
+    let search = TagOptions(names: names, selected: ["新标签"], query: "打样")
+    #expect(Set(search.matches) == ["打样", "已打样"])
+    #expect(search.matches.count == 2)
+    #expect(search.additions == ["打样"])
+    let tags = TagOptions(names: names, selected: ["新标签"], query: "")
+    #expect(tags.matches.contains("新标签"))
+    #expect(tags.additions.isEmpty)
+    let batch = TagOptions(names: names, selected: ["打样"], query: "vip，打样, 紧急，紧急")
+    #expect(batch.additions == ["VIP", "紧急"])
+    #expect(TagOptions(names: names, selected: ["VIP"], query: "vip").additions.isEmpty)
+    let full = String(repeating: "签", count: 10)
+    #expect(TagOptions(names: [], selected: [], query: full).additions == [full])
+    let invalid = TagOptions(names: [], selected: [], query: "打样，" + full + "签")
+    #expect(invalid.invalid != nil && invalid.additions.isEmpty)
+}
+
+@Test func tagMultiSelectionRoundTrip() throws {
+    try fixture { _, db, original in
+        var draft = original
+        for tag in ["打样", "复核", "加急", "复核"] {
+            draft.tags = TagOptions.toggling(tag, in: draft.tags)
+        }
+        #expect(draft.preparedForSave() != original)
+        try db.applyDraft(draft.preparedForSave())
+        var saved = try #require(db.snapshot().cards.first)
+        #expect(saved.tags == ["打样", "加急"])
+        saved.tags = []
+        try db.applyDraft(saved.preparedForSave())
+        #expect(try db.snapshot().cards.first?.tags == [])
     }
 }

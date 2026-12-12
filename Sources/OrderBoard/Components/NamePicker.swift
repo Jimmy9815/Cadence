@@ -5,18 +5,19 @@ struct NameOptions {
     let creation: String?
     let submitted: String?
     let byteCount: Int
-    var overLimit: Bool { byteCount > OrderNameLimit.bytes }
+    let overLimit: Bool
 
-    init(_ names: [String], query: String) {
+    init(_ names: [String], query: String, allows: (String) -> Bool = OrderNameLimit.allows) {
         let term = query.trimmed
         byteCount = term.utf8.count
-        guard OrderNameLimit.allows(term) else {
+        overLimit = !allows(term)
+        guard !overLimit else {
             matches = []
             creation = nil
             submitted = nil
             return
         }
-        let existing = Set(names.map(\.trimmed).filter(OrderNameLimit.allows)).subtracting([""])
+        let existing = Set(names.map(\.trimmed).filter(allows)).subtracting([""])
         matches = existing.filter { term.isEmpty || $0.localizedCaseInsensitiveContains(term) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         let exact = matches.first { $0 == term } ?? matches.first {
@@ -56,13 +57,9 @@ private struct NameMenu: View {
     var body: some View {
         let options = NameOptions(names, query: query)
         VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索或新建" + label, text: $query)
-                    .textFieldStyle(.plain).focused($searching)
-                    .onSubmit { if let name = options.submitted { select(name) } }
-            }.padding(9).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                .task { await Task.yield(); searching = true }
+            PickerSearch(label: label, query: $query, searching: $searching) {
+                if let name = options.submitted { select(name) }
+            }
             if options.overLimit {
                 Text("已用 \(options.byteCount) 字节，最多 \(OrderNameLimit.bytes) 字节")
                     .font(.caption).foregroundStyle(.red).padding(.horizontal, 8)
@@ -93,5 +90,22 @@ private struct NameMenu: View {
         let labels = options.matches + [options.creation.map { "新建「" + $0 + "」" } ?? query]
         let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         return min(280, max(176, ceil(widest) + 54))
+    }
+}
+
+struct PickerSearch: View {
+    let label: String
+    @Binding var query: String
+    var searching: FocusState<Bool>.Binding
+    let submit: () -> Void
+
+    var body: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索或新建" + label, text: $query)
+                .textFieldStyle(.plain).focused(searching)
+                .onSubmit(submit)
+        }.padding(9).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .task { await Task.yield(); searching.wrappedValue = true }
     }
 }

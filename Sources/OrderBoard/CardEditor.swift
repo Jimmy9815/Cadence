@@ -21,7 +21,6 @@ private final class Preview: NSObject, @MainActor QLPreviewPanelDataSource {
 struct CardEditor: View {
     let store: Store
     @ViewState var card: Card
-    @ViewState private var tags = ""
     @ViewState private var next = ""
     @ViewState private var problem: String?
     @ViewState private var targeted = false
@@ -36,7 +35,6 @@ struct CardEditor: View {
         self.original = card
         self.dismiss = dismiss
         _card = ViewState(initialValue: card)
-        _tags = ViewState(initialValue: card.tags.joined(separator: "，"))
     }
 
     private var isNew: Bool { original.title.isEmpty }
@@ -52,7 +50,7 @@ struct CardEditor: View {
     }
 
     private var changed: Bool {
-        !next.trimmed.isEmpty || card.preparedForSave(tagsText: tags) != original
+        !next.trimmed.isEmpty || card.preparedForSave() != original
     }
 
     @FocusState private var titleFocused: Bool
@@ -180,10 +178,8 @@ struct CardEditor: View {
                 }
             }
             row("标签", "tag") {
-                TextField("添加标签，用逗号分隔", text: $tags)
-                if let invalid = Card.parseTags(tags).first(where: TextLimit.tag.exceeds) {
-                    LimitWarning(limit: .tag, text: invalid)
-                }
+                TagPicker(selection: $card.tags, names: store.data.cards.flatMap(\.tags))
+                    .accessibilityIdentifier("order.tags")
             }
         }
     }
@@ -292,7 +288,7 @@ struct CardEditor: View {
             problem = "请先填写订单名称。"
             return
         }
-        let draft = card.preparedForSave(tagsText: tags, pendingItem: next)
+        let draft = card.preparedForSave(pendingItem: next)
         if store.change({ try $0.applyDraft(draft) }) { close() }
         else { problem = store.error; store.error = nil }
     }
