@@ -27,7 +27,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>com.jimmylau.OrderBoard</string>
-    <key>CFBundleName</key><string>OrderBoard</string>
+    <key>CFBundleName</key><string>业务看板</string>
+    <key>CFBundleDisplayName</key><string>业务看板</string>
+    <key>LSHasLocalizedDisplayName</key><true/>
     <key>CFBundleIconFile</key><string>AppIcon.icns</string>
     <key>CFBundleExecutable</key><string>OrderBoard</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -40,6 +42,13 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+for lang in zh-Hans Base; do
+    mkdir -p "$app/Contents/Resources/${lang}.lproj"
+    cat > "$app/Contents/Resources/${lang}.lproj/InfoPlist.strings" <<'STRINGS'
+"CFBundleDisplayName" = "业务看板";
+"CFBundleName" = "业务看板";
+STRINGS
+done
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

@@ -81,7 +81,7 @@ final class Store {
         panel.allowedContentTypes = [.json]
         let format = DateFormatter()
         format.dateFormat = "yyyyMMdd-HHmmss"
-        panel.nameFieldStringValue = "OrderBoard-\(format.string(from: .now)).json"
+        panel.nameFieldStringValue = "业务看板-\(format.string(from: .now)).json"
         if panel.runModal() == .OK, let url = panel.url {
             do { try data.export(to: url) } catch { self.error = error.localizedDescription }
         }

@@ -24,7 +24,7 @@ struct OrderBoardApp: App {
     }
 
     var body: some Scene {
-        Window("OrderBoard", id: "board") {
+        Window("业务看板", id: "board") {
             BoardView(store: store)
                 .onReceive(DistributedNotificationCenter.default().publisher(for: OrderCLI.didCommit)) { _ in
                     store.refreshIfChanged()
@@ -37,7 +37,7 @@ struct OrderBoardApp: App {
         }
         .defaultSize(width: 1220, height: 760)
 
-        MenuBarExtra("OrderBoard", systemImage: "rectangle.split.3x1") {
+        MenuBarExtra("业务看板", systemImage: "rectangle.split.3x1") {
             MenuContent(store: store)
         }
         .menuBarExtraStyle(.window)
@@ -150,7 +150,9 @@ private struct Capture: View {
             else { requestClose() }
         }
         .alert("要保存这笔订单吗？", isPresented: $confirming) {
-            Button("保存", action: add).keyboardShortcut(.defaultAction)
+            if !TextLimit.order.exceeds(title) {
+                Button("保存", action: add).keyboardShortcut(.defaultAction)
+            }
             Button("不保存", role: .destructive, action: finish)
             Button("继续编辑", role: .cancel) { focused = true }
         }
@@ -185,7 +187,7 @@ private struct MenuContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("OrderBoard").font(.headline)
+                Text("业务看板").font(.headline)
                 Spacer()
                 Text(store.hotkeyAvailable ? "⌥⇧⌘N" : "快捷键不可用").foregroundStyle(.secondary)
             }
