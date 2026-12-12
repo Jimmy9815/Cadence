@@ -128,6 +128,14 @@ struct Snapshot: Codable, Sendable {
     }
 }
 
+enum OrderNameLimit {
+    static let bytes = 20
+
+    static func allows(_ name: String) -> Bool {
+        name.utf8.count <= bytes
+    }
+}
+
 extension Card {
     func preparedForSave(tagsText: String, pendingItem: String = "") -> Card {
         var draft = self

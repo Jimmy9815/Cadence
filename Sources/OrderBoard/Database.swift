@@ -162,6 +162,11 @@ final class Database {
 
     func save(_ c: Card) throws {
         guard !c.title.trimmed.isEmpty else { throw BoardError("请输入订单名称") }
+        for (label, name) in [("客户", c.client), ("品牌", c.brand)] {
+            guard OrderNameLimit.allows(name) else {
+                throw BoardError("\(label)名称不能超过 \(OrderNameLimit.bytes) 字节")
+            }
+        }
         let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
         try transaction {
             try run("""

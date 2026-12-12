@@ -4,10 +4,19 @@ struct NameOptions {
     let matches: [String]
     let creation: String?
     let submitted: String?
+    let byteCount: Int
+    var overLimit: Bool { byteCount > OrderNameLimit.bytes }
 
     init(_ names: [String], query: String) {
         let term = query.trimmed
-        let existing = Set(names.map(\.trimmed)).subtracting([""])
+        byteCount = term.utf8.count
+        guard OrderNameLimit.allows(term) else {
+            matches = []
+            creation = nil
+            submitted = nil
+            return
+        }
+        let existing = Set(names.map(\.trimmed).filter(OrderNameLimit.allows)).subtracting([""])
         matches = existing.filter { term.isEmpty || $0.localizedCaseInsensitiveContains(term) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         let exact = matches.first { $0 == term } ?? matches.first {
@@ -24,13 +33,12 @@ struct NamePicker: View {
     let names: [String]
 
     var body: some View {
-        BoardDropdown(width: 320) {
-            HStack {
+        BoardDropdown(width: nil) {
+            HStack(spacing: 8) {
                 Text(value.isEmpty ? label + "名称" : value)
                     .foregroundStyle(value.isEmpty ? .tertiary : .primary).lineLimit(1)
-                Spacer()
                 DisclosureMark()
-            }.padding(.horizontal, 8).frame(height: 30)
+            }.fixedSize(horizontal: true, vertical: false).padding(.horizontal, 8).frame(height: 30)
         } content: { close in
             NameMenu(label: label, value: value, names: names) { value = $0; close() }
         }.accessibilityLabel(label).accessibilityValue(value.isEmpty ? "未选择" : value)
@@ -47,28 +55,43 @@ private struct NameMenu: View {
 
     var body: some View {
         let options = NameOptions(names, query: query)
-        HStack {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索或新建" + label, text: $query)
-                .textFieldStyle(.plain).focused($searching)
-                .onSubmit { if let name = options.submitted { select(name) } }
-        }.padding(9).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            .task { await Task.yield(); searching = true }
-        if !options.matches.isEmpty {
-            PanelList(count: options.matches.count) {
-                ForEach(options.matches, id: \.self) { name in
-                    PanelRow(title: name, selected: name == value) { select(name) }
-                }
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索或新建" + label, text: $query)
+                    .textFieldStyle(.plain).focused($searching)
+                    .onSubmit { if let name = options.submitted { select(name) } }
+            }.padding(9).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .task { await Task.yield(); searching = true }
+            if options.overLimit {
+                Text("已用 \(options.byteCount) 字节，最多 \(OrderNameLimit.bytes) 字节")
+                    .font(.caption).foregroundStyle(.red).padding(.horizontal, 8)
             }
-        } else if options.creation == nil {
-            Text("输入名称即可新建" + label).foregroundStyle(.secondary).padding(8)
+            if !options.matches.isEmpty {
+                PanelList(count: options.matches.count) {
+                    ForEach(options.matches, id: \.self) { name in
+                        PanelRow(title: name, selected: name == value) { select(name) }
+                    }
+                }
+            } else if options.creation == nil && !options.overLimit {
+                Text("输入名称即可新建" + label).foregroundStyle(.secondary).padding(8)
+            }
+            if let name = options.creation {
+                PanelRow(title: "新建「" + name + "」", icon: "plus", tint: .accentColor) { select(name) }
+            }
+            if !value.isEmpty {
+                Divider()
+                PanelRow(title: "清除选择", icon: "xmark", tint: .secondary) { select("") }
+            }
         }
-        if let name = options.creation {
-            PanelRow(title: "新建「" + name + "」", icon: "plus", tint: .accentColor) { select(name) }
-        }
-        if !value.isEmpty {
-            Divider()
-            PanelRow(title: "清除选择", icon: "xmark", tint: .secondary) { select("") }
-        }
+        .frame(width: menuWidth(options))
+    }
+
+    private func menuWidth(_ options: NameOptions) -> CGFloat {
+        if options.overLimit { return 226 }
+        let font = NSFont.systemFont(ofSize: 13)
+        let labels = options.matches + [options.creation.map { "新建「" + $0 + "」" } ?? query]
+        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return min(280, max(176, ceil(widest) + 54))
     }
 }

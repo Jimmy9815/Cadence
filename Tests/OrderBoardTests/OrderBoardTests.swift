@@ -287,3 +287,27 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     #expect(new.submitted == "星")
     #expect(NameOptions([], query: "首个品牌").submitted == "首个品牌")
 }
+
+@Test func nameByteLimit() throws {
+    let full = "一二三四五六AB"
+    #expect(NameOptions([], query: "  " + full + " ").submitted == full)
+    #expect(NameOptions([], query: String(repeating: "a", count: 20)).creation != nil)
+    #expect(NameOptions([], query: String(repeating: "😀", count: 5)).byteCount == 20)
+    for long in ["一二三四五六七", full + "A", String(repeating: "😀", count: 6)] {
+        let options = NameOptions([long], query: long)
+        #expect(options.overLimit)
+        #expect(options.creation == nil && options.submitted == nil && options.matches.isEmpty)
+    }
+    try fixture { _, db, original in
+        var card = original
+        card.client = full
+        card.brand = full
+        try db.save(card)
+        for key in ["--client", "--brand"] {
+            let request = try OrderCLI.Request(["update", card.id, key, full + "a"])
+            #expect(throws: BoardError.self) { try request.execute(db) }
+        }
+        let saved = try #require(db.snapshot().cards.first)
+        #expect(saved.client == full && saved.brand == full)
+    }
+}

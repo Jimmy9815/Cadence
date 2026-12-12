@@ -54,7 +54,7 @@ extension View {
 }
 
 struct BoardDropdown<Label: View, Content: View>: View {
-    var width: CGFloat = 224
+    var width: CGFloat? = 224
     @ViewBuilder var label: () -> Label
     @ViewBuilder var content: (@escaping () -> Void) -> Content
     @ViewState private var open = false

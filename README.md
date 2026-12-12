@@ -62,7 +62,7 @@ BoardDropdown(width: 224) {
 ```
 
 - `PanelRow` 支持图标、色点、选中标记和文字颜色。`PanelList` 超过七行可滚动。统一在 `BoardDropdown.swift` 调整浮层和行样式。
-- `NamePicker(label: "客户", value: $card.client, names: names)` 支持搜索、选择和新建。候选名称由调用方提供，确认只更新绑定，保存由订单编辑器负责。
+- `NamePicker(label: "客户", value: $card.client, names: names)` 支持搜索、选择和新建。客户和品牌去除首尾空白后各限 20 个 UTF-8 字节，超限时保留输入供修改。候选名称由调用方提供，确认只更新绑定，保存由订单编辑器负责。
 - `BoardDatePicker(selection: $card.due)` 接收可选日期。月历按本地时区使用公历，周一开头，固定六行。翻月不改变绑定，点选日期或快捷项才提交。
 
 更新后运行 `swift test`，再检查小窗口浮层边界、中文输入、Esc 关闭和跨月选择。
