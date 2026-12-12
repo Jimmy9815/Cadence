@@ -17,7 +17,7 @@ struct TagOptions {
         if terms.count <= 1 {
             let options = NameOptions(existing, query: terms.first ?? "") { !TextLimit.tag.exceeds($0) }
             matches = options.matches
-            additions = [options.submitted].compactMap { $0 }.filter { !selected.contains($0) }
+            additions = [options.submitted].compactMap { $0 }.filter { !Self.contains($0, in: selected) }
             return
         }
 
@@ -31,8 +31,14 @@ struct TagOptions {
         additions = pending
     }
 
+    static func contains(_ name: String, in tags: [String]) -> Bool {
+        tags.contains { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+
     static func toggling(_ name: String, in tags: [String]) -> [String] {
-        tags.contains(name) ? tags.filter { $0 != name } : tags + [name]
+        contains(name, in: tags)
+            ? tags.filter { $0.localizedCaseInsensitiveCompare(name) != .orderedSame }
+            : tags + [name]
     }
 }
 
@@ -86,9 +92,9 @@ private struct TagMenu: View {
             } else if !options.matches.isEmpty {
                 PanelList(count: options.matches.count) {
                     ForEach(options.matches, id: \.self) { name in
-                        PanelRow(title: name, selected: selection.contains(name)) {
+                        PanelRow(title: name, selected: TagOptions.contains(name, in: selection)) {
                             selection = TagOptions.toggling(name, in: selection)
-                            resetSearch()
+                            searching = true
                         }
                     }
                 }

@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import OrderBoard
 
@@ -372,6 +373,9 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     let batch = TagOptions(names: names, selected: ["打样"], query: "vip，打样, 紧急，紧急")
     #expect(batch.additions == ["VIP", "紧急"])
     #expect(TagOptions(names: names, selected: ["VIP"], query: "vip").additions.isEmpty)
+    #expect(TagOptions(names: names, selected: ["vip"], query: "VIP").additions.isEmpty)
+    #expect(TagOptions.contains("VIP", in: ["vip"]))
+    #expect(TagOptions.toggling("VIP", in: ["打样", "vip"]) == ["打样"])
     let full = String(repeating: "签", count: 10)
     #expect(TagOptions(names: [], selected: [], query: full).additions == [full])
     let invalid = TagOptions(names: [], selected: [], query: "打样，" + full + "签")
@@ -391,5 +395,57 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         saved.tags = []
         try db.applyDraft(saved.preparedForSave())
         #expect(try db.snapshot().cards.first?.tags == [])
+    }
+}
+
+@Test func legacyOversizedCardRemainsMovableAndArchivable() throws {
+    try fixture { path, db, original in
+        let longTitle = String(repeating: "旧", count: 60)
+        let longClient = "LegacyClientExceeding20Bytes"
+        let longBrand = "LegacyBrandExceeding20Bytes"
+        let longTag = String(repeating: "标", count: 15)
+        let longItem = String(repeating: "事", count: 60)
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(path.databaseURL().path, &handle) == SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        let cardSQL = """
+        INSERT INTO cards (id,board_id,column_id,title,client_name,due_date,priority,tags_json,
+            notes,is_archived,sort_order,created_at,updated_at,brand)
+        VALUES('\(original.id)','\(original.boardID)','\(original.stageID)','\(longTitle)','\(longClient)',
+            NULL,'medium','["\(longTag)"]','',0,0,1000,1000,'\(longBrand)');
+        INSERT INTO checklist_items VALUES('item-legacy','\(original.id)','\(longItem)',0,0);
+        """
+        #expect(sqlite3_exec(handle, cardSQL, nil, nil, nil) == SQLITE_OK)
+
+        let stages = try db.snapshot().stages
+        var legacy = try #require(db.snapshot().cards.first)
+        legacy.stageID = stages[1].id
+        legacy.archived = true
+        legacy.notes = "补记"
+        try db.applyDraft(legacy)
+
+        var updated = try #require(db.snapshot().cards.first)
+        #expect(updated.stageID == stages[1].id && updated.archived && updated.notes == "补记")
+
+        var badTitle = updated
+        badTitle.title += "X"
+        #expect(throws: BoardError.self) { try db.applyDraft(badTitle) }
+
+        var badTag = updated
+        badTag.tags.append(String(repeating: "新", count: 11))
+        #expect(throws: BoardError.self) { try db.applyDraft(badTag) }
+
+        var badClient = updated
+        badClient.client += "1"
+        #expect(throws: BoardError.self) { try db.applyDraft(badClient) }
+
+        var badItem = updated
+        badItem.items[0].title += "X"
+        #expect(throws: BoardError.self) { try db.applyDraft(badItem) }
+
+        updated.archived = false
+        updated.title = "已修正标题"
+        try db.applyDraft(updated)
+        #expect(try db.snapshot().cards.first?.title == "已修正标题")
     }
 }

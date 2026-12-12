@@ -4,6 +4,7 @@ struct BoardDialog<Content: View>: View {
     var isPresented = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var changed = false
+    var canSave = true
     var save: (() -> Void)?
     let close: () -> Void
     @ViewBuilder let content: () -> Content
@@ -40,7 +41,7 @@ struct BoardDialog<Content: View>: View {
         .onExitCommand(perform: requestClose)
         .accessibilityAction(.escape, requestClose)
         .alert("要保存更改吗？", isPresented: $confirming) {
-            if let save {
+            if canSave, let save {
                 Button("保存", action: save).keyboardShortcut(.defaultAction)
             }
             Button("不保存", role: .destructive, action: close)

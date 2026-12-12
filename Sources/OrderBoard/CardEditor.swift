@@ -53,10 +53,18 @@ struct CardEditor: View {
         !next.trimmed.isEmpty || card.preparedForSave() != original
     }
 
+    private var canSave: Bool {
+        let oldItems = Dictionary(uniqueKeysWithValues: original.items.map { ($0.id, $0.title) })
+        let titleOK = !card.title.trimmed.isEmpty && (card.title == original.title || !TextLimit.order.exceeds(card.title))
+        let itemsOK = !TextLimit.item.exceeds(next)
+            && !card.items.contains { oldItems[$0.id] != $0.title && TextLimit.item.exceeds($0.title) }
+        return titleOK && itemsOK
+    }
+
     @FocusState private var titleFocused: Bool
 
     var body: some View {
-        BoardDialog(isPresented: !isNew || phase == .visible, changed: changed, save: save, close: close) {
+        BoardDialog(isPresented: !isNew || phase == .visible, changed: changed, canSave: canSave, save: save, close: close) {
             form
         }
         .dropdownHost()
@@ -80,7 +88,7 @@ struct CardEditor: View {
                     .font(.system(size: 21, weight: .semibold)).textFieldStyle(.plain).focused($titleFocused)
                 LimitWarning(limit: .order, text: card.title)
                 Button("保存", action: save).keyboardShortcut("s")
-                    .buttonStyle(BoardButton(primary: true)).disabled(card.title.trimmed.isEmpty || TextLimit.order.exceeds(card.title))
+                    .buttonStyle(BoardButton(primary: true)).disabled(!canSave)
             }.padding(20)
             Divider()
             ScrollView {

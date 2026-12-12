@@ -165,16 +165,27 @@ final class Database {
 
     func save(_ c: Card) throws {
         guard !c.title.trimmed.isEmpty else { throw BoardError("请输入订单名称") }
-        try TextLimit.order.validate(c.title)
-        for tag in c.tags { try TextLimit.tag.validate(tag) }
-        for item in c.items { try TextLimit.item.validate(item.title) }
-        for (label, name) in [("客户", c.client), ("品牌", c.brand)] {
-            guard OrderNameLimit.allows(name) else {
-                throw BoardError("\(label)名称不能超过 \(OrderNameLimit.bytes) 字节")
-            }
-        }
         let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
         try transaction {
+            let previous = try query("SELECT title,client_name,brand,tags_json FROM cards WHERE id=?", args: [c.id]) { r in
+                (title: r.string(0), client: r.string(1), brand: r.string(2),
+                 tags: try JSONDecoder().decode([String].self, from: Data(r.string(3).utf8)))
+            }.first
+            let previousItems = previous == nil ? [:] : Dictionary(
+                uniqueKeysWithValues: try query("SELECT id,title FROM checklist_items WHERE card_id=?", args: [c.id]) {
+                    ($0.string(0), $0.string(1))
+                }
+            )
+            if previous?.title != c.title { try TextLimit.order.validate(c.title) }
+            let previousTags = Set(previous?.tags ?? [])
+            for tag in c.tags where !previousTags.contains(tag) { try TextLimit.tag.validate(tag) }
+            for item in c.items where previousItems[item.id] != item.title { try TextLimit.item.validate(item.title) }
+            if previous?.client != c.client, !OrderNameLimit.allows(c.client) {
+                throw BoardError("客户名称不能超过 \(OrderNameLimit.bytes) 字节")
+            }
+            if previous?.brand != c.brand, !OrderNameLimit.allows(c.brand) {
+                throw BoardError("品牌名称不能超过 \(OrderNameLimit.bytes) 字节")
+            }
             try run("""
             INSERT INTO cards (id,board_id,column_id,title,client_name,due_date,priority,tags_json,
                 notes,is_archived,sort_order,created_at,updated_at,brand) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)

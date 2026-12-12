@@ -90,14 +90,15 @@ struct BoardView: View {
                 CardEditor(store: store, card: editor) { self.editor = nil }
                     .id(editor.id)
             } else if let naming {
-                BoardDialog(changed: name.trimmed != naming.originalName, save: saveName,
+                let canSaveName = !name.trimmed.isEmpty && !naming.limit.exceeds(name)
+                BoardDialog(changed: name.trimmed != naming.originalName, canSave: canSaveName, save: saveName,
                             close: { self.naming = nil }) {
                     VStack(alignment: .leading, spacing: 16) {
                         Text(naming.title).font(.headline)
                         TextField("名称", text: $name).focused($nameFocused).onSubmit(saveName)
                         LimitWarning(limit: naming.limit, text: name)
                         Button("保存", action: saveName)
-                            .keyboardShortcut(.defaultAction).disabled(name.trimmed.isEmpty || naming.limit.exceeds(name))
+                            .keyboardShortcut(.defaultAction).disabled(!canSaveName)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }.padding(20).frame(width: 340).onAppear { nameFocused = true }
                 }
