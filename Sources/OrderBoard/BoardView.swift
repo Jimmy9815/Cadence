@@ -75,6 +75,7 @@ struct BoardView: View {
         }
         .searchable(text: $search, prompt: "搜索订单、客户、品牌、备注")
         .onChange(of: store.selected) { reset() }
+        .dropdownHost()
         .disabled(showingDialog)
         .accessibilityHidden(showingDialog)
         .overlay {
@@ -108,17 +109,24 @@ struct BoardView: View {
         let boardName = board?.name ?? "看板"
         let displayName = boardName.count > 15 ? String(boardName.prefix(15)) + "…" : boardName
         return HStack(spacing: 12) {
-            Menu {
-                Picker("切换看板", selection: $store.selected) {
-                    ForEach(store.data.boards) { Text($0.name).tag($0.id) }
-                }.pickerStyle(.inline)
+            BoardDropdown(width: 248) {
+                HStack {
+                    Label(displayName, systemImage: "rectangle.split.3x1").font(.title2.bold()).lineLimit(1)
+                    DisclosureMark()
+                }.padding(.horizontal, 6).frame(height: 31)
+            } content: { close in
+                PanelList(count: store.data.boards.count) {
+                    ForEach(store.data.boards) { item in
+                        PanelRow(title: item.name, icon: "rectangle.split.3x1", selected: item.id == store.selected) {
+                            store.selected = item.id
+                            close()
+                        }
+                    }
+                }
                 Divider()
-                Button("新建看板") { name = ""; naming = .board(nil) }
-                Button("重命名看板") { name = board?.name ?? ""; naming = .board(board) }
-            } label: {
-                Label(displayName, systemImage: "rectangle.split.3x1")
-                    .font(.title2.bold()).lineLimit(1)
-            }.menuStyle(.borderlessButton).fixedSize().help(boardName)
+                PanelRow(title: "新建看板", icon: "plus") { close(); name = ""; naming = .board(nil) }
+                PanelRow(title: "重命名看板", icon: "pencil") { close(); name = board?.name ?? ""; naming = .board(board) }
+            }.help(boardName)
             filter("客户", store.active.map(\.client), $client)
             filter("品牌", store.active.map(\.brand), $brand)
             filter("标签", store.active.flatMap(\.tags), $tag)
@@ -134,18 +142,27 @@ struct BoardView: View {
     }
 
     private func filter(_ title: String, _ values: [String], _ value: Binding<String>) -> some View {
-        Menu {
-            Picker(title, selection: value) {
-                Text("全部" + title).tag("")
-                ForEach(Set(values + [value.wrappedValue]).subtracting([""]).sorted(), id: \.self) { Text($0).tag($0) }
-            }.pickerStyle(.inline)
-        } label: {
-            Label(value.wrappedValue.isEmpty ? "全部" + title : value.wrappedValue,
-                  systemImage: title == "客户" ? "person" : title == "品牌" ? "building.2" : "tag").lineLimit(1)
-        }.menuStyle(.borderlessButton).menuIndicator(.visible)
-            .frame(width: 96).padding(.horizontal, 10).frame(height: 31)
-            .background(value.wrappedValue.isEmpty ? Color.secondary.opacity(0.07) : Color.accentColor.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 8))
+        let items = [""] + Set(values + [value.wrappedValue]).subtracting([""]).sorted()
+        let icon = title == "客户" ? "person" : title == "品牌" ? "building.2" : "tag"
+        return BoardDropdown {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                Text(value.wrappedValue.isEmpty ? "全部" + title : value.wrappedValue).lineLimit(1)
+                Spacer(minLength: 0)
+                DisclosureMark()
+            }.font(.system(size: 13)).frame(width: 96).padding(.horizontal, 10).frame(height: 31)
+                .background(value.wrappedValue.isEmpty ? Color.secondary.opacity(0.07) : Color.accentColor.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 8))
+        } content: { close in
+            PanelList(count: items.count) {
+                ForEach(items, id: \.self) { item in
+                    PanelRow(title: item.isEmpty ? "全部" + title : item, selected: value.wrappedValue == item) {
+                        value.wrappedValue = item
+                        close()
+                    }
+                }
+            }
+        }
     }
 
     private func reset() { search = ""; client = ""; brand = ""; tag = "" }
@@ -192,11 +209,15 @@ private struct Lane: View {
                 Text(stage.name).font(.headline).lineLimit(1)
                 Text("\(cards.count)").monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
-                Menu {
-                    Button("重命名", action: rename)
-                    Button("删除阶段", role: .destructive) { store.change { try $0.remove(stage) } }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                BoardDropdown(width: 168) {
+                    Image(systemName: "ellipsis").frame(width: 24, height: 24)
+                } content: { close in
+                    PanelRow(title: "重命名", icon: "pencil") { close(); rename() }
+                    PanelRow(title: "删除阶段", icon: "trash", tint: .red) {
+                        close()
+                        store.change { try $0.remove(stage) }
+                    }
+                }.accessibilityLabel("阶段操作")
                 Button { editor = Card(boardID: stage.boardID, stageID: stage.id) } label: {
                     Image(systemName: "plus")
                 }.buttonStyle(.plain).help("在此阶段新建订单")

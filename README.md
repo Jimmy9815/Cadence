@@ -41,3 +41,28 @@ open dist/OrderBoard.app
 - `get` 和写入命令返回单个订单 JSON。更新仅修改指定字段，标签整组替换。交付日按本地日期处理，未设置时省略 due，使用 `--due none` 清除。附件只返回数量。命令行不提供永久删除。
 - 成功退出码 0，失败退出码 1，错误 JSON 写入 stderr。新建和追加清单前请先核对，重复执行会新增记录。
 - CLI 和应用共用本机数据库。CLI 写入成功后立即通知主窗口刷新，应用回到前台时也会检查变更，并保留每秒轮询。更新后请同步替换已安装的应用并重新启动。应用退出时通过 CLI 修改的提醒，在下次启动应用时重新安排。
+
+## 下拉菜单与日期组件
+
+新页面优先复用 `Sources/OrderBoard/Components/`。在页面或对话框的最外层挂一次 `.dropdownHost()`，放在滚动区和裁剪边界之外。浮层会根据窗口空间调整位置，点击外部或按 Esc 关闭。
+
+```swift
+BoardDropdown(width: 224) {
+    HStack { Text(status); DisclosureMark() }
+} content: { close in
+    PanelList(count: statuses.count) {
+        ForEach(statuses, id: \.self) { item in
+            PanelRow(title: item, selected: item == status) {
+                status = item
+                close()
+            }
+        }
+    }
+}
+```
+
+- `PanelRow` 支持图标、色点、选中标记和文字颜色。`PanelList` 超过七行可滚动。统一在 `BoardDropdown.swift` 调整浮层和行样式。
+- `NamePicker(label: "客户", value: $card.client, names: names)` 支持搜索、选择和新建。候选名称由调用方提供，确认只更新绑定，保存由订单编辑器负责。
+- `BoardDatePicker(selection: $card.due)` 接收可选日期。月历按本地时区使用公历，周一开头，固定六行。翻月不改变绑定，点选日期或快捷项才提交。
+
+更新后运行 `swift test`，再检查小窗口浮层边界、中文输入、Esc 关闭和跨月选择。

@@ -40,18 +40,13 @@ struct CardEditor: View {
         !next.trimmed.isEmpty || card.preparedForSave(tagsText: tags) != original
     }
 
-    private func requestClose() {
-        if calendarOpen { calendarOpen = false }
-        else { dismiss() }
-    }
     @FocusState private var titleFocused: Bool
 
-    @ViewState private var calendarOpen = false
-
     var body: some View {
-        BoardDialog(changed: changed && !calendarOpen, save: save, close: requestClose) {
+        BoardDialog(changed: changed, save: save, close: dismiss) {
             form
         }
+        .dropdownHost()
         .alert("操作失败", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("好") {}
         } message: { Text(problem ?? "") }
@@ -118,19 +113,23 @@ struct CardEditor: View {
                 let index = store.stages.firstIndex { $0.id == card.stageID }
                 let stage = index.map { store.stages[$0] }
                 let tint = stage?.tint(at: index ?? 0) ?? .secondary
-                Menu {
-                    Picker("阶段", selection: $card.stageID) {
-                        ForEach(store.stages) { Text($0.name).tag($0.id) }
-                    }.pickerStyle(.inline)
-                } label: {
-                    Text(stage?.name ?? "选择阶段").lineLimit(1)
-                }.menuStyle(.borderlessButton).menuIndicator(.visible)
-                    .frame(width: 112, alignment: .leading)
-                    .padding(.leading, 21).padding(.trailing, 9).frame(height: 27)
-                    .overlay(alignment: .leading) {
-                        Circle().fill(tint).frame(width: 8, height: 8).padding(.leading, 9).allowsHitTesting(false)
+                BoardDropdown {
+                    HStack(spacing: 8) {
+                        Circle().fill(tint).frame(width: 8, height: 8)
+                        Text(stage?.name ?? "选择阶段").lineLimit(1)
+                        DisclosureMark()
+                    }.padding(.horizontal, 10).frame(height: 29)
+                        .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+                } content: { close in
+                    PanelList(count: store.stages.count) {
+                        ForEach(Array(store.stages.enumerated()), id: \.element.id) { i, item in
+                            PanelRow(title: item.name, dot: item.tint(at: i), selected: item.id == card.stageID) {
+                                card.stageID = item.id
+                                close()
+                            }
+                        }
                     }
-                    .background(tint.opacity(0.09), in: Capsule())
+                }
             }
             row("优先级", "flag") {
                 HStack(spacing: 7) {
@@ -150,25 +149,7 @@ struct CardEditor: View {
                 }
             }
             row("交付日期", "calendar") {
-                Button { calendarOpen = true } label: {
-                    Text(card.due?.formatted(.dateTime.year().month().day()) ?? "选择日期")
-                        .foregroundStyle(card.due == nil ? Color.secondary : Color.primary)
-                        .padding(.horizontal, 10).frame(height: 27)
-                        .background(Color.secondary.opacity(0.08), in: Capsule())
-                }.buttonStyle(.plain).popover(isPresented: $calendarOpen) {
-                    VStack {
-                        DatePicker("交付日期", selection: Binding(get: { card.due ?? .now },
-                            set: { card.due = $0; calendarOpen = false }), displayedComponents: .date)
-                            .datePickerStyle(.graphical).labelsHidden()
-                        HStack {
-                            Button("今天") { card.due = .now; calendarOpen = false }
-                            Button("明天") {
-                                card.due = Calendar.current.date(byAdding: .day, value: 1, to: .now)
-                                calendarOpen = false
-                            }
-                        }.buttonStyle(BoardButton())
-                    }.padding()
-                }
+                BoardDatePicker(selection: $card.due)
                 if let date = card.due {
                     DueBadge(date: date)
                     Button("清除日期", systemImage: "xmark.circle.fill") { card.due = nil }
