@@ -25,6 +25,9 @@ struct CardEditor: View {
     @ViewState private var next = ""
     @ViewState private var problem: String?
     @ViewState private var targeted = false
+    private enum Phase { case opening, visible, closing }
+    @ViewState private var phase: Phase = .opening
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let original: Card
     let dismiss: () -> Void
 
@@ -36,6 +39,18 @@ struct CardEditor: View {
         _tags = ViewState(initialValue: card.tags.joined(separator: "，"))
     }
 
+    private var isNew: Bool { original.title.isEmpty }
+
+    private func close() {
+        guard phase != .closing else { return }
+        guard isNew else { dismiss(); return }
+        withAnimation(.easeIn(duration: reduceMotion ? 0.15 : 0.18)) {
+            phase = .closing
+        } completion: {
+            dismiss()
+        }
+    }
+
     private var changed: Bool {
         !next.trimmed.isEmpty || card.preparedForSave(tagsText: tags) != original
     }
@@ -43,10 +58,17 @@ struct CardEditor: View {
     @FocusState private var titleFocused: Bool
 
     var body: some View {
-        BoardDialog(animateOpening: original.title.isEmpty, changed: changed, save: save, close: dismiss) {
+        BoardDialog(isPresented: !isNew || phase == .visible, changed: changed, save: save, close: close) {
             form
         }
         .dropdownHost()
+        .allowsHitTesting(phase != .closing)
+        .onAppear {
+            guard isNew, phase == .opening else { return }
+            withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.24)) {
+                phase = .visible
+            }
+        }
         .alert("操作失败", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("好") {}
         } message: { Text(problem ?? "") }
@@ -264,13 +286,14 @@ struct CardEditor: View {
     }
 
     private func save() {
+        guard phase != .closing else { return }
         guard !card.title.trimmed.isEmpty else {
             titleFocused = true
             problem = "请先填写订单名称。"
             return
         }
         let draft = card.preparedForSave(tagsText: tags, pendingItem: next)
-        if store.change({ try $0.applyDraft(draft) }) { dismiss() }
+        if store.change({ try $0.applyDraft(draft) }) { close() }
         else { problem = store.error; store.error = nil }
     }
 }

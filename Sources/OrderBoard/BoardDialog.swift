@@ -1,9 +1,8 @@
 import SwiftUI
 
 struct BoardDialog<Content: View>: View {
-    var animateOpening = false
+    var isPresented = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ViewState private var appeared = false
     var changed = false
     var save: (() -> Void)?
     let close: () -> Void
@@ -16,8 +15,7 @@ struct BoardDialog<Content: View>: View {
     }
 
     var body: some View {
-        let opening = animateOpening && !appeared
-        let moving = opening && !reduceMotion
+        let moving = !isPresented && !reduceMotion
         ZStack {
             Color.black.opacity(0.22)
                 .onTapGesture(perform: requestClose)
@@ -30,11 +28,13 @@ struct BoardDialog<Content: View>: View {
                 .scaleEffect(moving ? 0.97 : 1)
                 .offset(y: moving ? 10 : 0)
         }
-        .opacity(opening ? 0 : 1)
-        .onAppear {
-            guard animateOpening else { return }
-            withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.24)) {
-                appeared = true
+        .opacity(isPresented ? 1 : 0)
+        .background {
+            if save != nil {
+                Button("取消", action: requestClose)
+                    .keyboardShortcut(.cancelAction)
+                    .hidden()
+                    .accessibilityHidden(true)
             }
         }
         .onExitCommand(perform: requestClose)
