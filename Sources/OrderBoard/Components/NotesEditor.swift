@@ -8,17 +8,6 @@ struct NotesEditor: View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         NotesInput(text: $text, focused: $focused)
             .frame(height: 108)
-            .overlay(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text("补充订单细节…")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, NotesInput.inset.width)
-                        .padding(.vertical, NotesInput.inset.height)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
             .background(Color.secondary.opacity(focused ? 0.025 : 0.055), in: shape)
             .clipShape(shape)
             .overlay(shape.strokeBorder(focused ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.12)))
@@ -86,7 +75,29 @@ struct NotesInput: NSViewRepresentable {
     }
 }
 
-private final class NotesTextView: NSTextView {
+final class NotesTextView: NSTextView {
+    // 拼音候选期间，SwiftUI 绑定可能仍为空，直接以编辑器当前内容为准。
+    var showsPlaceholder: Bool { string.isEmpty && !hasMarkedText() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard showsPlaceholder else { return }
+        ("补充订单细节…" as NSString).draw(at: textContainerOrigin, withAttributes: [
+            .font: font ?? NSFont.systemFont(ofSize: 14),
+            .foregroundColor: NSColor.placeholderTextColor
+        ])
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        needsDisplay = true
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+
     var onFocus: ((Bool) -> Void)?
 
     override func becomeFirstResponder() -> Bool {

@@ -48,3 +48,19 @@ import Testing
     layout.ensureLayout(for: container)
     #expect(layout.usedRect(for: container).height > scroll.contentSize.height)
 }
+
+@MainActor
+@Test func notesPlaceholderTracksUncommittedPinyin() throws {
+    _ = NSApplication.shared
+    let scroll = NotesInput.makeScrollView()
+    let editor = try #require(scroll.documentView as? NotesTextView)
+    let selection = NSRange(location: NSNotFound, length: 0)
+    #expect(editor.showsPlaceholder)
+    editor.setMarkedText("da", selectedRange: NSRange(location: 2, length: 0), replacementRange: selection)
+    #expect(editor.hasMarkedText())
+    #expect(!editor.showsPlaceholder)
+    editor.insertText("", replacementRange: selection)
+    #expect(editor.showsPlaceholder)
+    editor.insertText("大", replacementRange: selection)
+    #expect(!editor.showsPlaceholder)
+}
