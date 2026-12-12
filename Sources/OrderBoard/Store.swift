@@ -23,14 +23,17 @@ final class Store {
     }
 
     private var version = 0
+    private var snapshotDay = Calendar.current.startOfDay(for: .now)
 
     func refreshIfChanged() {
         guard let database else { return }
         do {
             let current = try database.dataVersion()
-            guard current != version else { return }
+            let day = Calendar.current.startOfDay(for: .now)
+            guard current != version || day != snapshotDay else { return }
             data = try database.snapshot()
             version = current
+            snapshotDay = day
             remind()
         } catch { self.error = error.localizedDescription }
     }
@@ -70,7 +73,8 @@ final class Store {
     func update(_ card: Card, stage: String? = nil, archived: Bool? = nil) -> Bool {
         var copy = card
         copy.stageID = stage ?? card.stageID
-        copy.archived = archived ?? card.archived
+        if archived == false { copy.restore() }
+        if archived == true { copy.archived = true }
         return change { try $0.applyDraft(copy) }
     }
 

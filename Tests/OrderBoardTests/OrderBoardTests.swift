@@ -617,3 +617,60 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         #expect(throws: BoardError.self) { try db.remove(second) }
     }
 }
+
+@Test func completionAgingAndRestore() throws {
+    try fixture { path, db, original in
+        let stages = try db.snapshot().stages
+        let done = try #require(stages.first { $0.done })
+        let start = Calendar.current.startOfDay(for: Date())
+        func day(_ n: Int) -> Date { Calendar.current.date(byAdding: .day, value: n, to: start)! }
+        var card = original
+        card.stageID = done.id
+        try db.save(card, now: start)
+        card = try #require(db.snapshot().cards.first)
+        #expect(card.completedAt == start)
+        #expect(!card.isEarlier(at: day(6)))
+        #expect(card.isEarlier(at: day(7)))
+        card.notes = "补记"
+        try db.save(card, now: day(11))
+        #expect(try !db.snapshot(now: day(29)).cards[0].archived)
+        card = try #require(db.snapshot(now: day(30)).cards.first)
+        #expect(card.archived && card.autoArchived)
+        #expect(card.completedAt == start)
+        #expect(card.matches("补记"))
+        card.restore()
+        try db.save(card, now: day(31))
+        card = try #require(Database(path).snapshot(now: day(90)).cards.first)
+        #expect(!card.archived && !card.isEarlier(at: day(90)))
+        #expect(card.completedAt == start)
+        card.stageID = original.stageID
+        try db.save(card, now: day(91))
+        card = try #require(db.snapshot().cards.first)
+        #expect(card.completedAt == nil && card.restoredAt == nil)
+        card.stageID = done.id
+        try db.save(card, now: day(92))
+        #expect(try db.snapshot().cards[0].completedAt == day(92))
+    }
+}
+
+@Test func archivePeriodIsPerBoardAndPreservesManualArchive() throws {
+    try fixture { path, db, original in
+        let other = Board(name: "其他", order: 1)
+        try db.create(other)
+        var card = original
+        let stages = try db.snapshot().stages
+        card.stageID = try #require(stages.first { $0.done && $0.boardID == card.boardID }).id
+        try db.save(card, now: Calendar.current.date(byAdding: .day, value: -16, to: Date())!)
+        try db.setArchiveDays(15, boardID: card.boardID)
+        let snapshot = try Database(path).snapshot()
+        #expect(snapshot.boards.map(\.archiveDays) == [15, 30])
+        #expect(snapshot.cards[0].autoArchived)
+        #expect(throws: BoardError.self) { try db.setArchiveDays(0, boardID: card.boardID) }
+        try db.setArchiveDays(60, boardID: card.boardID)
+        #expect(try !db.snapshot().cards[0].archived)
+        card.archived = true
+        try db.save(card)
+        let manual = try #require(db.snapshot().cards.first)
+        #expect(manual.archived && !manual.autoArchived)
+    }
+}

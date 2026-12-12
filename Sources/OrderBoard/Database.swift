@@ -41,6 +41,12 @@ final class Database {
             if !columns.contains("brand") {
                 try run("ALTER TABLE cards ADD COLUMN brand TEXT NOT NULL DEFAULT ''")
             }
+            if !columns.contains("completed_at") {
+                try run("ALTER TABLE cards ADD COLUMN completed_at REAL")
+                try run("ALTER TABLE cards ADD COLUMN restored_at REAL")
+                // Older versions did not record when cards entered the completed stage.
+                try run("UPDATE cards SET completed_at=? WHERE column_id IN (SELECT id FROM columns WHERE is_done_column=1)", Date())
+            }
             if try query("SELECT id FROM boards LIMIT 1", { $0.string(0) }).isEmpty {
                 try insert(Board(name: "主业务看板", order: 0))
             }
@@ -79,6 +85,7 @@ final class Database {
         ON DELETE CASCADE,display_name TEXT,original_path TEXT,bookmark_data BLOB,is_directory INTEGER,
         is_project_folder INTEGER,created_at REAL)
         """,
+        "CREATE TABLE IF NOT EXISTS archive_policy(board_id TEXT PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE, days INTEGER NOT NULL)",
         "CREATE INDEX IF NOT EXISTS items_parent ON checklist_items(card_id)",
         "CREATE INDEX IF NOT EXISTS files_parent ON file_attachments(card_id)"
     ]
@@ -195,7 +202,12 @@ final class Database {
         }
     }
 
-    func save(_ c: Card) throws {
+    func setArchiveDays(_ days: Int, boardID: String) throws {
+        guard Board.archivePeriods.contains(days) else { throw BoardError("无效的归档周期") }
+        try run("INSERT OR REPLACE INTO archive_policy(board_id,days) VALUES(?,?)", boardID, days)
+    }
+
+    func save(_ c: Card, now: Date = .now) throws {
         guard !c.title.trimmed.isEmpty else { throw BoardError("请输入订单名称") }
         let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
         try transaction {
@@ -218,15 +230,21 @@ final class Database {
             if previous?.brand != c.brand, !OrderNameLimit.allows(c.brand) {
                 throw BoardError("品牌名称不能超过 \(OrderNameLimit.bytes) 字节")
             }
+            let done = try query("SELECT is_done_column FROM columns WHERE id=?", args: [c.stageID]) { $0.int(0) }.first == 1
+            let completion = try query("SELECT completed_at FROM cards WHERE id=? AND completed_at IS NOT NULL",
+                                       args: [c.id]) { $0.date(0) }.first
+            let completedAt = done ? (completion ?? now) : nil
+            let restoredAt = done && completion != nil && !c.archived ? c.restoredAt : nil
             try run("""
             INSERT INTO cards (id,board_id,column_id,title,client_name,due_date,priority,tags_json,
-                notes,is_archived,sort_order,created_at,updated_at,brand) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                notes,is_archived,sort_order,created_at,updated_at,brand,completed_at,restored_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET column_id=excluded.column_id,title=excluded.title,
             client_name=excluded.client_name,brand=excluded.brand,due_date=excluded.due_date,priority=excluded.priority,
             tags_json=excluded.tags_json,notes=excluded.notes,is_archived=excluded.is_archived,
-            sort_order=excluded.sort_order,updated_at=excluded.updated_at
+            sort_order=excluded.sort_order,updated_at=excluded.updated_at,
+            completed_at=excluded.completed_at,restored_at=excluded.restored_at
             """, c.id, c.boardID, c.stageID, c.title, c.client, c.due, c.priority.rawValue,
-                    tags, c.notes, c.archived, c.order, c.created, Date(), c.brand)
+                    tags, c.notes, c.archived && !c.autoArchived, c.order, c.created, now, c.brand, completedAt, restoredAt)
             try run("DELETE FROM checklist_items WHERE card_id=?", c.id)
             try run("DELETE FROM file_attachments WHERE card_id=?", c.id)
             for (i, item) in c.items.enumerated() {
@@ -274,23 +292,28 @@ final class Database {
         try query("PRAGMA data_version") { $0.int(0) }[0]
     }
 
-    func snapshot() throws -> Snapshot {
-        try transaction(write: false) { try readSnapshot() }
+    func snapshot(now: Date = .now) throws -> Snapshot {
+        try transaction(write: false) { try readSnapshot(now: now) }
     }
 
-    private func readSnapshot() throws -> Snapshot {
-        let boards = try query("SELECT * FROM boards ORDER BY sort_order") {
-            Board(id: $0.string(0), name: $0.string(1), order: $0.int(2), created: $0.date(3))
+    private func readSnapshot(now: Date) throws -> Snapshot {
+        let boards = try query("SELECT b.*,COALESCE(p.days,30) FROM boards b LEFT JOIN archive_policy p ON p.board_id=b.id ORDER BY sort_order") {
+            Board(id: $0.string(0), name: $0.string(1), order: $0.int(2), created: $0.date(3), archiveDays: $0.int(4))
         }
         let stages = try query("SELECT * FROM columns ORDER BY sort_order,rowid") {
             Stage(id: $0.string(0), boardID: $0.string(1), name: $0.string(2), order: $0.int(3), done: $0.int(4) != 0)
         }
+        let periods = Dictionary(uniqueKeysWithValues: boards.map { ($0.id, $0.archiveDays) })
         let cards = try query("SELECT * FROM cards ORDER BY sort_order,created_at DESC") { r in
             guard let priority = Priority(rawValue: r.string(6)) else { throw BoardError("优先级无效") }
-            return Card(id: r.string(0), boardID: r.string(1), stageID: r.string(2), title: r.string(3),
+            var card = Card(id: r.string(0), boardID: r.string(1), stageID: r.string(2), title: r.string(3),
                         client: r.string(4), brand: r.string(13), due: sqlite3_column_type(r.statement, 5) == SQLITE_NULL ? nil : r.date(5),
                         priority: priority, tags: try JSONDecoder().decode([String].self, from: Data(r.string(7).utf8)),
-                        notes: r.string(8), archived: r.int(9) != 0, order: r.int(10), created: r.date(11), updated: r.date(12))
+                        notes: r.string(8), archived: r.int(9) != 0, order: r.int(10), created: r.date(11), updated: r.date(12),
+                        completedAt: sqlite3_column_type(r.statement, 14) == SQLITE_NULL ? nil : r.date(14),
+                        restoredAt: sqlite3_column_type(r.statement, 15) == SQLITE_NULL ? nil : r.date(15))
+            card.applyArchivePolicy(days: periods[card.boardID] ?? 30, now: now)
+            return card
         }
         var result = Snapshot(boards: boards, defaultBoardID: try defaultBoardID(), stages: stages, cards: cards)
         let indices = Dictionary(uniqueKeysWithValues: cards.enumerated().map { ($1.id, $0) })

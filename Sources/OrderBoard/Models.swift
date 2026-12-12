@@ -17,6 +17,8 @@ struct Board: Identifiable, Codable, Sendable {
     var name: String
     var order: Int
     var created = Date()
+    var archiveDays = 30
+    static let archivePeriods = [7, 15, 30, 60]
 }
 
 struct Stage: Identifiable, Codable, Sendable {
@@ -119,6 +121,27 @@ struct Card: Equatable, Identifiable, Codable, Sendable {
     var order = 0
     var created = Date()
     var updated = Date()
+    var completedAt: Date?
+    var restoredAt: Date?
+    var autoArchived = false
+
+    func isEarlier(at now: Date) -> Bool {
+        guard let completedAt, restoredAt == nil else { return false }
+        return now.daysLeft(from: completedAt) >= 7
+    }
+
+    mutating func applyArchivePolicy(days: Int, now: Date) {
+        guard let completedAt, restoredAt == nil, !archived else { return }
+        autoArchived = now.daysLeft(from: completedAt) >= days
+        archived = autoArchived
+    }
+
+    mutating func restore() {
+        archived = false
+        autoArchived = false
+        if completedAt != nil { restoredAt = .now }
+    }
+
     var items: [CheckItem] = []
     var files: [Attachment] = []
 

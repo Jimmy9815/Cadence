@@ -120,7 +120,8 @@ enum OrderCLI {
                     guard let found = data.cards.first(where: { $0.id == id }) else { throw BoardError("订单不存在") }
                     card = found
                     if command == .get { return try encoder.encode(Output(card, dates)) }
-                    if command == .archive || command == .restore { card.archived = command == .archive }
+                    if command == .archive { card.archived = true; card.autoArchived = false }
+                    if command == .restore && card.archived { card.restore() }
                     if let stage {
                         guard stage.boardID == card.boardID else { throw BoardError("不能跨看板移动") }
                         card.stageID = stage.id

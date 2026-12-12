@@ -35,6 +35,13 @@ struct BoardView: View {
     @ViewState private var tag = ""
     @ViewState private var editor: Card?
     @ViewState private var archive = false
+    @ViewState private var archiveStage: String?
+    private var archived: [Card] {
+        store.data.cards.filter {
+            $0.boardID == store.selected && $0.archived && $0.matches(search)
+            && BoardFilter.matches($0, client: client, brand: brand, tag: tag)
+        }
+    }
     @ViewState private var naming: Naming?
     @ViewState private var name = ""
     @FocusState private var nameFocused: Bool
@@ -50,15 +57,18 @@ struct BoardView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            TimelineView(.periodic(from: .now, by: 60)) { _ in
+            TimelineView(.periodic(from: .now, by: 60)) { timeline in
                 GeometryReader { proxy in
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
+                    let history = Dictionary(grouping: archived, by: \.stageID)
                     BoardScrollView(axes: .horizontal) {
                         HStack(alignment: .top, spacing: 14) {
                             ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
                                 Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
                                      tint: stage.tint(at: index),
-                                     editor: $editor) { name = stage.name; naming = .stage(stage) }
+                                     editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
+                                     historyCount: history[stage.id]?.count ?? 0,
+                                     openHistory: { archiveStage = stage.id; archive = true }) { name = stage.name; naming = .stage(stage) }
                                     .frame(width: max(264, (proxy.size.width - 82) / 4))
                             }
                         }.padding(20).frame(height: proxy.size.height)
@@ -75,11 +85,11 @@ struct BoardView: View {
             }.background(Color(nsColor: .windowBackgroundColor))
         }
         .toolbar {
-            Button("归档库", systemImage: "archivebox") { archive = true }
+            Button("归档库", systemImage: "archivebox") { archiveStage = nil; archive = true }
             Button("导出备份", systemImage: "square.and.arrow.up") { store.export() }
                 .disabled(board == nil)
         }
-        .searchable(text: $search, prompt: "搜索订单、客户、品牌、备注")
+        .searchable(text: $search, prompt: "搜索订单、客户、品牌、备注（含归档）")
         .onChange(of: store.selected) { reset() }
         .dropdownHost()
         .disabled(showingDialog)
@@ -103,7 +113,8 @@ struct BoardView: View {
                 }
             } else if archive {
                 BoardDialog(close: { archive = false }) {
-                    Archive(store: store) { archive = false }
+                    Archive(store: store, stageID: archiveStage, initialQuery: search,
+                            client: client, brand: brand, tag: tag) { archive = false }
                 }
             }
         }
@@ -155,6 +166,9 @@ struct BoardView: View {
             filter("品牌", store.active.map(\.brand), $brand)
             filter("标签", store.active.flatMap(\.tags), $tag)
             if !client.isEmpty || !brand.isEmpty || !tag.isEmpty || !search.isEmpty {
+                if !search.trimmed.isEmpty && !archived.isEmpty {
+                    Button("归档匹配 \(archived.count) 单") { archiveStage = nil; archive = true }.buttonStyle(.link)
+                }
                 Button("清除", action: reset).buttonStyle(.link)
             }
             Spacer()
@@ -251,19 +265,29 @@ private struct Lane: View {
     let cards: [Card]
     let tint: Color
     @Binding var editor: Card?
+    let now: Date
+    let searching: Bool
+    let historyCount: Int
+    let openHistory: () -> Void
+    @ViewState private var expanded = false
     let rename: () -> Void
     @AppStorage private var sort: CardSort
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var targeted: Bool { drag.target == stage.id }
 
     init(store: Store, drag: CardDrag, stage: Stage, cards: [Card], tint: Color,
-         editor: Binding<Card?>, rename: @escaping () -> Void) {
+         editor: Binding<Card?>, now: Date, searching: Bool, historyCount: Int,
+         openHistory: @escaping () -> Void, rename: @escaping () -> Void) {
         self.store = store
         self.drag = drag
         self.stage = stage
         self.cards = cards
         self.tint = tint
         _editor = editor
+        self.now = now
+        self.searching = searching
+        self.historyCount = historyCount
+        self.openHistory = openHistory
         self.rename = rename
         _sort = AppStorage(wrappedValue: .created, "stage.\(stage.id).sort")
     }
@@ -276,24 +300,106 @@ private struct Lane: View {
             Text("卡片排序").font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 9).padding(.vertical, 4)
             ForEach(CardSort.allCases, id: \.self) { option in
-                PanelRow(title: option.label, selected: sort == option) {
+                PanelRow(title: stage.done && option == .created ? "完成或恢复时间 · 最新在前" : option.label, selected: sort == option) {
                     sort = option
                     close()
                 }
             }
         }
-        .help("\(sort.label)")
+        .help(stage.done && sort == .created ? "完成或恢复时间 · 最新在前" : sort.label)
         .accessibilityLabel("\(stage.name)卡片排序")
         .accessibilityValue("\(sort.label)")
         .accessibilityIdentifier("stage.\(stage.id).sort")
     }
 
+    private func orderCards(_ orders: [Card]) -> some View {
+        ForEach(orders) { card in
+            Face(card: card, stage: stage)
+                .contentShape(Rectangle())
+                .onTapGesture { editor = card }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("order.\(card.id)")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { editor = card }
+                .modifier(CardMovement(card: card, store: store, drag: drag))
+                .contextMenu {
+                    Button("编辑订单") { editor = card }
+                    Menu("移动到") {
+                        ForEach(store.stages.filter { $0.id != stage.id }) { other in
+                            Button(other.name) { store.update(card, stage: other.id) }
+                        }
+                    }
+                    if let folder = card.files.first(where: \.project) {
+                        Button("打开项目文件夹") {
+                            do { NSWorkspace.shared.open(try folder.resolve()) }
+                            catch { store.error = error.localizedDescription }
+                        }
+                    }
+                    Divider()
+                    Button("归档") { store.update(card, archived: true) }
+                    Button("删除", role: .destructive) { store.delete(card) }
+                }
+        }
+    }
+
+    private var periodMenu: some View {
+        let days = store.data.boards.first { $0.id == stage.boardID }?.archiveDays ?? 30
+        return HStack {
+            Text(searching ? "搜索结果" : cards.contains(where: { $0.restoredAt != nil }) ? "近 7 天及已恢复" : "最近 7 天")
+            Spacer()
+            BoardDropdown(width: 176) {
+                HStack(spacing: 4) {
+                    Text("\(days) 天后自动归档")
+                    DisclosureMark()
+                }.foregroundStyle(.green)
+            } content: { close in
+                Text("当前看板 · 完成后归档").font(.caption).foregroundStyle(.secondary).padding(6)
+                ForEach(Board.archivePeriods, id: \.self) { period in
+                    PanelRow(title: "\(period) 天", icon: "archivebox", selected: period == days) {
+                        close()
+                        store.change { try $0.setArchiveDays(period, boardID: stage.boardID) }
+                    }
+                }
+            }.help("按完成日期重新分组，手动恢复的订单将保留在看板上")
+        }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 5)
+    }
+
+    private func historyControls(_ count: Int) -> some View {
+        VStack(spacing: 0) {
+            if count > 0 {
+                Button { expanded.toggle() } label: {
+                    HStack {
+                        Label("更早完成", systemImage: "clock")
+                        Spacer()
+                        Text("\(count) 单").foregroundStyle(.secondary)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    }.padding(12).contentShape(Rectangle())
+                }
+                Divider()
+            }
+            Button(action: openHistory) {
+                HStack {
+                    Label("历史归档", systemImage: "archivebox")
+                    Spacer()
+                    Text("\(historyCount) 单").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                }.padding(12).contentShape(Rectangle())
+            }
+        }.buttonStyle(.plain).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
+    }
+
     var body: some View {
+        let ordered = stage.done && sort == .created ? cards.sorted {
+            ($0.restoredAt ?? $0.completedAt ?? $0.created) > ($1.restoredAt ?? $1.completedAt ?? $1.created)
+        } : sort.ordered(cards)
+        let group = stage.done && !searching
+        let earlier = group ? ordered.filter { $0.isEarlier(at: now) } : []
+        let recent = group ? ordered.filter { !$0.isEarlier(at: now) } : ordered
         VStack(spacing: 12) {
             HStack {
                 Circle().fill(tint).frame(width: 9, height: 9)
                 Text(stage.name).font(.headline).lineLimit(1)
-                Text("\(cards.count)").monospacedDigit().foregroundStyle(.secondary)
+                Text("\(recent.count)").monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
                 sortMenu
                 BoardDropdown(width: 168) {
@@ -311,6 +417,7 @@ private struct Lane: View {
                     .accessibilityLabel("在\(stage.name)新建订单")
                     .accessibilityIdentifier("stage.\(stage.id).create")
             }.padding(.horizontal, 5)
+            if stage.done { periodMenu }
             BoardScrollView {
                 LazyVStack(spacing: 10) {
                     if cards.isEmpty {
@@ -322,32 +429,10 @@ private struct Lane: View {
                                     .strokeBorder(tint.opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                         }.buttonStyle(.plain).foregroundStyle(.secondary).help("新建或拖入订单")
                     }
-                    ForEach(sort.ordered(cards)) { card in
-                        Face(card: card, stage: stage)
-                            .contentShape(Rectangle())
-                            .onTapGesture { editor = card }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("order.\(card.id)")
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { editor = card }
-                            .modifier(CardMovement(card: card, store: store, drag: drag))
-                            .contextMenu {
-                                Button("编辑订单") { editor = card }
-                                Menu("移动到") {
-                                    ForEach(store.stages.filter { $0.id != stage.id }) { other in
-                                        Button(other.name) { store.update(card, stage: other.id) }
-                                    }
-                                }
-                                if let folder = card.files.first(where: \.project) {
-                                    Button("打开项目文件夹") {
-                                        do { NSWorkspace.shared.open(try folder.resolve()) }
-                                        catch { store.error = error.localizedDescription }
-                                    }
-                                }
-                                Divider()
-                                Button("归档") { store.update(card, archived: true) }
-                                Button("删除", role: .destructive) { store.delete(card) }
-                            }
+                    orderCards(recent)
+                    if stage.done {
+                        historyControls(earlier.count)
+                        if expanded && !searching { orderCards(earlier) }
                     }
                 }.padding(2)
             }
@@ -497,7 +582,11 @@ private struct Face: View {
             HStack(alignment: .top) {
                 Text(card.title).font(.system(size: 15, weight: .semibold)).lineLimit(3)
                 Spacer()
-                Text(card.priority.label).badge(card.priority.tint).fixedSize()
+                if stage.done {
+                    Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                } else {
+                    Text(card.priority.label).badge(card.priority.tint).fixedSize()
+                }
             }
             if !card.client.isEmpty || !card.brand.isEmpty || countdown != nil {
                 HStack {
@@ -510,43 +599,60 @@ private struct Face: View {
             if !card.tags.isEmpty {
                 Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             }
-            if !card.items.isEmpty || !card.files.isEmpty {
+            if stage.done || !card.items.isEmpty || !card.files.isEmpty {
                 HStack(spacing: 14) {
                     if !card.items.isEmpty { Label("\(card.items.filter(\.done).count)/\(card.items.count)", systemImage: "checklist") }
                     if !card.files.isEmpty { Label("\(card.files.count)", systemImage: "paperclip") }
                     Spacer()
+                    if let completed = card.completedAt, stage.done {
+                        let date = Calendar.current.isDateInToday(completed) ? "今天" :
+                            Calendar.current.isDateInYesterday(completed) ? "昨天" : completed.formatted(.dateTime.month().day())
+                        Text((card.restoredAt == nil ? "" : "已恢复 · ") + date + "完成").foregroundStyle(.green)
+                    }
                     if card.files.contains(where: \.project) { Image(systemName: "folder.fill") }
                 }.font(.caption).foregroundStyle(.secondary)
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
             .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-            .saturation(stage.done ? 0.4 : 1)
-            .opacity(stage.done ? 0.65 : 1)
+            .saturation(stage.done ? 0.65 : 1)
+            .opacity(stage.done ? 0.9 : 1)
     }
 }
 
 private struct Archive: View {
     let store: Store
+    let stageID: String?
+    let initialQuery: String
+    let client: String
+    let brand: String
+    let tag: String
     @ViewState private var query = ""
     let dismiss: () -> Void
     var body: some View {
         VStack {
             HStack {
-                Text("归档库").font(.title2.bold())
+                Text(stageID == nil ? "归档库" : "历史归档").font(.title2.bold())
                 TextField("搜索当前看板", text: $query)
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding()
-            let rows = store.data.cards.filter { $0.boardID == store.selected && $0.archived && $0.matches(query) }
+            let rows = store.data.cards.filter {
+                $0.boardID == store.selected && $0.archived && $0.matches(query)
+                && (stageID == nil || $0.stageID == stageID)
+                && BoardFilter.matches($0, client: client, brand: brand, tag: tag)
+            }.sorted { ($0.completedAt ?? $0.updated) > ($1.completedAt ?? $1.updated) }
             List(rows) { card in
                 HStack {
                     Text(card.title).bold()
                     Text([card.client, card.brand].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
                     Spacer()
-                    Button("恢复") { store.update(card, archived: false) }
+                    if let completed = card.completedAt {
+                        Text(completed, style: .date).foregroundStyle(.secondary)
+                    }
+                    Button("恢复") { if store.update(card, archived: false) { dismiss() } }
                     Button("永久删除", role: .destructive) { store.delete(card) }
                 }.padding(.vertical, 5)
             }.overlay { if rows.isEmpty { ContentUnavailableView("暂无匹配订单", systemImage: "archivebox") } }
-        }.frame(width: 630, height: 440)
+        }.frame(width: 630, height: 440).onAppear { query = initialQuery }
     }
 }
