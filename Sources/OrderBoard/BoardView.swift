@@ -170,15 +170,15 @@ struct BoardView: View {
                     value.wrappedValue = ""
                     close()
                 }
-                PanelRow(title: "未分类", selected: value.wrappedValue == BoardFilter.uncategorized) {
-                    value.wrappedValue = BoardFilter.uncategorized
-                    close()
-                }
                 ForEach(items, id: \.self) { item in
                     PanelRow(title: item, selected: value.wrappedValue == item) {
                         value.wrappedValue = item
                         close()
                     }
+                }
+                PanelRow(title: "未分类", selected: value.wrappedValue == BoardFilter.uncategorized) {
+                    value.wrappedValue = BoardFilter.uncategorized
+                    close()
                 }
             }
         }
