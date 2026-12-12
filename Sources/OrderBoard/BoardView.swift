@@ -64,7 +64,7 @@ struct BoardView: View {
                         }.padding(20).frame(height: proxy.size.height)
                     }
                     .coordinateSpace(name: "board")
-                    .overlay(alignment: .topLeading) { DragPreview(drag: drag) }
+                    .overlay(alignment: .topLeading) { DragPreview(drag: drag, stages: store.stages) }
                     .clipped()
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { drag.size = $0 }
                     .onDisappear { drag.reset() }
@@ -306,7 +306,7 @@ private struct Lane: View {
                         }.buttonStyle(.plain).foregroundStyle(.secondary).help("新建或拖入订单")
                     }
                     ForEach(sort.ordered(cards)) { card in
-                        Face(card: card)
+                        Face(card: card, stage: stage)
                             .contentShape(Rectangle())
                             .onTapGesture { editor = card }
                             .accessibilityElement(children: .combine)
@@ -420,10 +420,11 @@ private struct CardMovement: ViewModifier {
 // Only the overlay observes frame changes during pointer movement.
 private struct DragPreview: View {
     let drag: CardDrag
+    let stages: [Stage]
 
     var body: some View {
-        if let card = drag.card {
-            Face(card: card)
+        if let card = drag.card, let stage = stages.first(where: { $0.id == card.stageID }) {
+            Face(card: card, stage: stage)
                 .frame(width: drag.frame.width, height: drag.frame.height)
                 .offset(x: drag.frame.minX, y: drag.frame.minY)
                 .allowsHitTesting(false)
@@ -452,6 +453,8 @@ struct DueBadge: View {
 
 private struct Face: View {
     let card: Card
+    let stage: Stage
+    private var countdown: Date? { card.countdownDate(in: stage) }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
@@ -459,12 +462,12 @@ private struct Face: View {
                 Spacer()
                 Text(card.priority.label).badge(card.priority.tint).fixedSize()
             }
-            if !card.client.isEmpty || !card.brand.isEmpty || card.due != nil {
+            if !card.client.isEmpty || !card.brand.isEmpty || countdown != nil {
                 HStack {
                     if !card.client.isEmpty { Text(card.client).badge(.indigo).lineLimit(1) }
                     if !card.brand.isEmpty { Text(card.brand).badge(.teal).lineLimit(1) }
                     Spacer()
-                    if let date = card.due { DueBadge(date: date).fixedSize() }
+                    if let date = countdown { DueBadge(date: date).fixedSize() }
                 }
             }
             if !card.tags.isEmpty {
@@ -481,6 +484,8 @@ private struct Face: View {
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
             .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+            .saturation(stage.done ? 0.4 : 1)
+            .opacity(stage.done ? 0.65 : 1)
     }
 }
 

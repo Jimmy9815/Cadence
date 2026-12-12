@@ -101,6 +101,10 @@ extension String {
 }
 
 struct Card: Equatable, Identifiable, Codable, Sendable {
+    func countdownDate(in stage: Stage?) -> Date? {
+        stage?.done == true ? nil : due
+    }
+
     var id = UUID().uuidString
     var boardID: String
     var stageID: String

@@ -64,3 +64,16 @@ import Testing
     editor.insertText("大", replacementRange: selection)
     #expect(!editor.showsPlaceholder)
 }
+
+@Test func completionHidesCountdownAndPreservesDeliveryDate() {
+    let active = Stage(boardID: "b", name: "生产中", order: 0)
+    let done = Stage(boardID: "b", name: "已交付", order: 1, done: true)
+    var card = Card(boardID: "b", stageID: active.id)
+    let date = Date.now
+    card.due = date
+    card.stageID = done.id
+    #expect(card.countdownDate(in: done) == nil)
+    #expect(card.due == date)
+    card.stageID = active.id
+    #expect(card.countdownDate(in: active) == date)
+}

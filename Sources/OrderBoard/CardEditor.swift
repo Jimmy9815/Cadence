@@ -173,8 +173,9 @@ struct CardEditor: View {
             }
             row("交付日期", "calendar") {
                 BoardDatePicker(selection: $card.due)
-                if let date = card.due {
-                    DueBadge(date: date)
+                let stage = store.stages.first { $0.id == card.stageID }
+                if let date = card.countdownDate(in: stage) { DueBadge(date: date) }
+                if card.due != nil {
                     Button("清除日期", systemImage: "xmark.circle.fill") { card.due = nil }
                         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary).help("清除日期")
                 }
