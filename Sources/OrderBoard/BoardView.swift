@@ -155,10 +155,12 @@ struct BoardView: View {
         return BoardDropdown {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                Text(value.wrappedValue.isEmpty ? "全部" + title : value.wrappedValue).lineLimit(1)
-                Spacer(minLength: 0)
+                Text(value.wrappedValue.isEmpty ? "全部" + title : value.wrappedValue)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: value.wrappedValue.isEmpty, vertical: false)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 DisclosureMark()
-            }.font(.system(size: 13)).frame(width: 96).padding(.horizontal, 10).frame(height: 31)
+            }.font(.system(size: 13)).frame(width: 104).padding(.horizontal, 10).frame(height: 31)
                 .background(value.wrappedValue.isEmpty ? Color.secondary.opacity(0.07) : Color.accentColor.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: 8))
         } content: { close in
