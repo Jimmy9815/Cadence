@@ -39,6 +39,49 @@ enum Priority: String, CaseIterable, Codable, Sendable {
     }
 }
 
+enum CardSort: String, CaseIterable {
+    case created, due, priority
+
+    var label: String {
+        switch self {
+        case .created: "添加时间 · 最新在前"
+        case .due: "交付时间 · 从近到远"
+        case .priority: "紧急程度 · 从高到低"
+        }
+    }
+
+    func ordered(_ cards: [Card]) -> [Card] {
+        cards.sorted { lhs, rhs in
+            switch self {
+            case .created: break
+            case .due:
+                switch (lhs.due, rhs.due) {
+                case let (a?, b?) where a != b: return a < b
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: break
+                }
+            case .priority:
+                if lhs.priority != rhs.priority {
+                    return lhs.priority.rank > rhs.priority.rank
+                }
+            }
+            return lhs.created > rhs.created
+        }
+    }
+}
+
+private extension Priority {
+    var rank: Int {
+        switch self {
+        case .low: 0
+        case .medium: 1
+        case .high: 2
+        case .urgent: 3
+        }
+    }
+}
+
 enum Urgency: Equatable {
     case critical, soon, later
     init(days: Int) {

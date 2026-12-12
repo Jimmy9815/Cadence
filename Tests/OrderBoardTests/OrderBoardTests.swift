@@ -553,3 +553,16 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         #expect(try db.snapshot().cards.first?.title == "已修正标题")
     }
 }
+
+@Test func stageCardsSortByNewestNearestOrMostUrgent() {
+    let start = Date(timeIntervalSince1970: 1000)
+    func card(_ title: String, _ created: Double, _ due: Double?, _ priority: Priority) -> Card {
+        Card(boardID: "board", stageID: "stage", title: title, due: due.map { start.addingTimeInterval($0) },
+             priority: priority, created: start.addingTimeInterval(created))
+    }
+    let cards = [card("A", 2, 10, .urgent), card("B", 4, nil, .low), card("C", 1, 20, .high),
+                 card("D", 3, 10, .medium), card("E", 5, nil, .urgent)]
+    #expect(CardSort.created.ordered(cards).map(\.title) == ["E", "B", "D", "A", "C"])
+    #expect(CardSort.due.ordered(cards).map(\.title) == ["D", "A", "C", "E", "B"])
+    #expect(CardSort.priority.ordered(cards).map(\.title) == ["E", "A", "C", "D", "B"])
+}

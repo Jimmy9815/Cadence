@@ -236,7 +236,40 @@ private struct Lane: View {
     let tint: Color
     @Binding var editor: Card?
     let rename: () -> Void
+    @AppStorage private var sort: CardSort
     private var targeted: Bool { drag.target == stage.id }
+
+    init(store: Store, drag: CardDrag, stage: Stage, cards: [Card], tint: Color,
+         editor: Binding<Card?>, rename: @escaping () -> Void) {
+        self.store = store
+        self.drag = drag
+        self.stage = stage
+        self.cards = cards
+        self.tint = tint
+        _editor = editor
+        self.rename = rename
+        _sort = AppStorage(wrappedValue: .created, "stage.\(stage.id).sort")
+    }
+
+    private var sortMenu: some View {
+        BoardDropdown(width: 198) {
+            Image(systemName: "arrow.up.arrow.down")
+                .frame(width: 24, height: 24)
+        } content: { close in
+            Text("卡片排序").font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+            ForEach(CardSort.allCases, id: \.self) { option in
+                PanelRow(title: option.label, selected: sort == option) {
+                    sort = option
+                    close()
+                }
+            }
+        }
+        .help("\(sort.label)")
+        .accessibilityLabel("\(stage.name)卡片排序")
+        .accessibilityValue("\(sort.label)")
+        .accessibilityIdentifier("stage.\(stage.id).sort")
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -245,6 +278,7 @@ private struct Lane: View {
                 Text(stage.name).font(.headline).lineLimit(1)
                 Text("\(cards.count)").monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
+                sortMenu
                 BoardDropdown(width: 168) {
                     Image(systemName: "ellipsis").frame(width: 24, height: 24)
                 } content: { close in
@@ -271,7 +305,7 @@ private struct Lane: View {
                                     .strokeBorder(tint.opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                         }.buttonStyle(.plain).foregroundStyle(.secondary).help("新建或拖入订单")
                     }
-                    ForEach(cards) { card in
+                    ForEach(sort.ordered(cards)) { card in
                         Face(card: card)
                             .contentShape(Rectangle())
                             .onTapGesture { editor = card }
