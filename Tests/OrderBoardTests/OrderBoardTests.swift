@@ -566,3 +566,29 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     #expect(CardSort.due.ordered(cards).map(\.title) == ["D", "A", "C", "E", "B"])
     #expect(CardSort.priority.ordered(cards).map(\.title) == ["E", "A", "C", "D", "B"])
 }
+
+@Test @MainActor func onlySuccessfulDropIntoDoneLaunchesFirework() throws {
+    try fixture { path, db, card in
+        try db.save(card)
+        let store = Store(path)
+        let drag = CardDrag()
+        let done = try #require(store.stages.first { $0.done })
+        let other = store.stages[1]
+        let initial = try #require(store.active.first)
+        drag.drop(initial, into: other.id, store: store)
+        #expect(drag.launch == nil)
+        drag.drop(initial, into: done.id, store: store)
+        #expect(store.error != nil)
+        #expect(drag.launch == nil)
+        let moved = try #require(store.active.first)
+        drag.drop(moved, into: done.id, store: store)
+        drag.reset()
+        #expect(drag.launch?.stageID == done.id)
+        let completed = try #require(store.active.first)
+        #expect(completed.stageID == done.id)
+        drag.launch = nil
+        drag.drop(completed, into: done.id, store: store)
+        drag.drop(completed, into: other.id, store: store)
+        #expect(drag.launch == nil)
+    }
+}

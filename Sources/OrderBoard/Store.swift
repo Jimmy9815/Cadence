@@ -60,11 +60,12 @@ final class Store {
         }
     }
 
-    func update(_ card: Card, stage: String? = nil, archived: Bool? = nil) {
+    @discardableResult
+    func update(_ card: Card, stage: String? = nil, archived: Bool? = nil) -> Bool {
         var copy = card
         copy.stageID = stage ?? card.stageID
         copy.archived = archived ?? card.archived
-        change { try $0.applyDraft(copy) }
+        return change { try $0.applyDraft(copy) }
     }
 
     func delete(_ card: Card) {

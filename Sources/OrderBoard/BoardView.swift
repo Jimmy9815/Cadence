@@ -237,6 +237,7 @@ private struct Lane: View {
     @Binding var editor: Card?
     let rename: () -> Void
     @AppStorage private var sort: CardSort
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var targeted: Bool { drag.target == stage.id }
 
     init(store: Store, drag: CardDrag, stage: Stage, cards: [Card], tint: Color,
@@ -341,6 +342,18 @@ private struct Lane: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("board")) } action: {
                 drag.lanes[stage.id] = $0
             }
+            .overlay {
+                if !reduceMotion, let launch = drag.launch, launch.stageID == stage.id {
+                    GoldenWillow(start: launch.start)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .task(id: launch.start) {
+                            do { try await Task.sleep(for: .seconds(GoldenWillow.duration)) }
+                            catch { return }
+                            if drag.launch?.start == launch.start { drag.launch = nil }
+                        }
+                }
+            }
             .onDisappear { drag.lanes[stage.id] = nil }
     }
 }
@@ -352,6 +365,7 @@ final class CardDrag {
     private(set) var card: Card?
     private(set) var target: String?
     private(set) var frame = CGRect.zero
+    var launch: (stageID: String, start: Date)?
     private var cancelled = false
     private var monitor: Any?
 
@@ -373,6 +387,14 @@ final class CardDrag {
         frame = bounds.offsetBy(dx: value.translation.width, dy: value.translation.height)
         let next = destination(at: value.location)
         if next != target { target = next }
+    }
+
+    func drop(_ current: Card, into id: String, store: Store) {
+        guard current.stageID != id,
+              let source = store.stages.first(where: { $0.id == current.stageID }),
+              let target = store.stages.first(where: { $0.id == id }),
+              store.update(current, stage: id) else { return }
+        if !source.done && target.done { launch = (id, .now) }
     }
 
     func cancel() {
@@ -408,9 +430,8 @@ private struct CardMovement: ViewModifier {
                     defer { drag.reset() }
                     guard drag.card?.id == card.id,
                           let id = drag.destination(at: value.location),
-                          let current = store.active.first(where: { $0.id == card.id }),
-                          current.stageID != id else { return }
-                    store.update(current, stage: id)
+                          let current = store.active.first(where: { $0.id == card.id }) else { return }
+                    drag.drop(current, into: id, store: store)
                 })
             .onChange(of: moving) { if !moving { drag.reset() } }
             .onDisappear { if moving || drag.card?.id == card.id { drag.reset() } }
