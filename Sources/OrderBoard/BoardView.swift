@@ -344,9 +344,9 @@ private struct Lane: View {
 
     private var periodMenu: some View {
         let days = store.data.boards.first { $0.id == stage.boardID }?.archiveDays ?? 30
-        return HStack {
+        return HStack(spacing: 4) {
             Text(searching ? "搜索结果" : cards.contains(where: { $0.restoredAt != nil }) ? "近 7 天及已恢复" : "最近 7 天")
-            Spacer()
+            Spacer(minLength: 0)
             BoardDropdown(width: 176) {
                 HStack(spacing: 4) {
                     Text("\(days) 天后自动归档")
@@ -361,7 +361,7 @@ private struct Lane: View {
                     }
                 }
             }.help("按完成日期重新分组，手动恢复的订单将保留在看板上")
-        }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 5)
+        }.font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 5)
     }
 
     private func historyControls(_ count: Int) -> some View {
@@ -615,8 +615,8 @@ private struct Face: View {
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
             .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-            .saturation(stage.done ? 0.65 : 1)
-            .opacity(stage.done ? 0.9 : 1)
+            .saturation(stage.done ? 0.4 : 1)
+            .opacity(stage.done ? 0.65 : 1)
     }
 }
 
