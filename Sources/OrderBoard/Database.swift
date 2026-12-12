@@ -44,6 +44,11 @@ final class Database {
             if try query("SELECT id FROM boards LIMIT 1", { $0.string(0) }).isEmpty {
                 try insert(Board(name: "主业务看板", order: 0))
             }
+            try run("""
+            INSERT INTO default_board(slot,board_id)
+            SELECT 1,id FROM boards WHERE NOT EXISTS(SELECT 1 FROM default_board)
+            ORDER BY sort_order,rowid LIMIT 1
+            """)
         }
     }
 
@@ -51,6 +56,10 @@ final class Database {
 
     private static let schema = [
         "CREATE TABLE IF NOT EXISTS boards(id TEXT PRIMARY KEY,name TEXT NOT NULL,sort_order INTEGER,created_at REAL)",
+        """
+        CREATE TABLE IF NOT EXISTS default_board(slot INTEGER PRIMARY KEY CHECK(slot=1),
+        board_id TEXT NOT NULL REFERENCES boards(id))
+        """,
         """
         CREATE TABLE IF NOT EXISTS columns(id TEXT PRIMARY KEY,board_id TEXT REFERENCES boards(id),
         name TEXT NOT NULL,sort_order INTEGER,is_done_column INTEGER,UNIQUE(board_id,id))
@@ -131,6 +140,29 @@ final class Database {
     }
 
     func create(_ board: Board) throws { try transaction { try insert(board) } }
+
+    private func defaultBoardID() throws -> String {
+        guard let id = try query("SELECT board_id FROM default_board", { $0.string(0) }).first else {
+            throw BoardError("找不到默认看板")
+        }
+        return id
+    }
+
+    func setDefault(_ board: Board) throws {
+        try run("UPDATE default_board SET board_id=?", board.id)
+    }
+
+    func remove(_ board: Board) throws {
+        try transaction {
+            guard try defaultBoardID() != board.id else {
+                throw BoardError("请先将其他看板设为默认看板。")
+            }
+            try run("DELETE FROM cards WHERE board_id=?", board.id)
+            try run("DELETE FROM columns WHERE board_id=?", board.id)
+            try run("DELETE FROM boards WHERE id=?", board.id)
+            guard sqlite3_changes(db) == 1 else { throw BoardError("看板不存在") }
+        }
+    }
 
     func rename(_ board: Board, to name: String) throws {
         try TextLimit.board.validate(name)
@@ -260,7 +292,7 @@ final class Database {
                         priority: priority, tags: try JSONDecoder().decode([String].self, from: Data(r.string(7).utf8)),
                         notes: r.string(8), archived: r.int(9) != 0, order: r.int(10), created: r.date(11), updated: r.date(12))
         }
-        var result = Snapshot(boards: boards, stages: stages, cards: cards)
+        var result = Snapshot(boards: boards, defaultBoardID: try defaultBoardID(), stages: stages, cards: cards)
         let indices = Dictionary(uniqueKeysWithValues: cards.enumerated().map { ($1.id, $0) })
         let _: [Void] = try query("SELECT * FROM checklist_items ORDER BY sort_order") { r in
             if let i = indices[r.string(1)] {

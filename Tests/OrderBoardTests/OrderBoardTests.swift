@@ -592,3 +592,28 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         #expect(drag.launch == nil)
     }
 }
+
+@MainActor @Test func defaultBoardProtectionAndRemoval() throws {
+    try fixture { path, db, card in
+        let first = try #require(db.snapshot().boards.first)
+        #expect(try db.snapshot().defaultBoardID == first.id)
+        try db.save(card)
+        var archived = Card(boardID: first.id, stageID: card.stageID, title: "归档")
+        archived.archived = true
+        try db.save(archived)
+        let second = Board(name: "新默认", order: 1)
+        try db.create(second)
+        #expect(throws: BoardError.self) { try db.remove(first) }
+        #expect(try db.snapshot().cards.count == 2)
+        try db.setDefault(second)
+        let store = Store(path)
+        #expect(store.selected == second.id)
+        store.selected = first.id
+        #expect(store.change { try $0.remove(first) })
+        #expect(store.selected == second.id)
+        #expect(store.data.cards.isEmpty)
+        #expect(store.data.stages.map(\.boardID) == Array(repeating: second.id, count: 4))
+        #expect(try db.snapshot().boards.map(\.id) == [second.id])
+        #expect(throws: BoardError.self) { try db.remove(second) }
+    }
+}

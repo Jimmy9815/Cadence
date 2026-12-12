@@ -183,6 +183,7 @@ enum BoardFilter {
 
 struct Snapshot: Codable, Sendable {
     var boards: [Board] = []
+    var defaultBoardID: String?
     var stages: [Stage] = []
     var cards: [Card] = []
 

@@ -4,7 +4,13 @@ import UserNotifications
 @MainActor @Observable
 final class Store {
     private var database: Database?
-    var data = Snapshot()
+    var data = Snapshot() {
+        didSet {
+            if !data.boards.contains(where: { $0.id == selected }) {
+                selected = data.defaultBoardID ?? ""
+            }
+        }
+    }
     var selected = ""
     var error: String?
     var hotkeyAvailable = false
@@ -41,7 +47,7 @@ final class Store {
             database = try Database(provider)
             version = try database!.dataVersion()
             data = try database!.snapshot()
-            selected = data.boards.first?.id ?? ""
+            selected = data.defaultBoardID ?? ""
             remind()
         } catch { self.error = error.localizedDescription }
     }
@@ -66,6 +72,16 @@ final class Store {
         copy.stageID = stage ?? card.stageID
         copy.archived = archived ?? card.archived
         return change { try $0.applyDraft(copy) }
+    }
+
+    func delete(_ board: Board) {
+        let count = data.cards.filter { $0.boardID == board.id }.count
+        let alert = NSAlert()
+        alert.messageText = "永久删除看板「\(board.name)」？"
+        alert.informativeText = "将删除全部阶段和 \(count) 个订单（含归档），无法撤销。关联的本地文件将保留。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "永久删除").hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn { change { try $0.remove(board) } }
     }
 
     func delete(_ card: Card) {

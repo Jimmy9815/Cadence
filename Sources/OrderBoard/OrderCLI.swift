@@ -100,7 +100,7 @@ enum OrderCLI {
                 var card: Card
                 switch command {
                 case .boards:
-                    return try encoder.encode(Snapshot(boards: data.boards, stages: data.stages))
+                    return try encoder.encode(Snapshot(boards: data.boards, defaultBoardID: data.defaultBoardID, stages: data.stages))
                 case .list:
                     let status = options["status"] ?? "active"
                     guard ["active","archived","all"].contains(status) else { throw BoardError("无效的 --status") }

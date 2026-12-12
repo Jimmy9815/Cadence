@@ -125,7 +125,9 @@ struct BoardView: View {
             } content: { close in
                 PanelList(count: store.data.boards.count) {
                     ForEach(store.data.boards) { item in
-                        PanelRow(title: item.name, icon: "rectangle.split.3x1", selected: item.id == store.selected) {
+                        PanelRow(title: item.name,
+                                 icon: item.id == store.data.defaultBoardID ? "star.fill" : "rectangle.split.3x1",
+                                 selected: item.id == store.selected) {
                             store.selected = item.id
                             close()
                         }
@@ -134,6 +136,20 @@ struct BoardView: View {
                 Divider()
                 PanelRow(title: "新建看板", icon: "plus") { close(); name = ""; naming = .board(nil) }
                 PanelRow(title: "重命名看板", icon: "pencil") { close(); name = board?.name ?? ""; naming = .board(board) }
+                if let board {
+                    if board.id == store.data.defaultBoardID {
+                        PanelRow(title: "当前为默认看板", icon: "star.fill", tint: .secondary) {}.disabled(true)
+                    } else {
+                        PanelRow(title: "设为默认看板", icon: "star") {
+                            close()
+                            store.change { try $0.setDefault(board) }
+                        }
+                        PanelRow(title: "删除看板", icon: "trash", tint: .red) {
+                            close()
+                            store.delete(board)
+                        }
+                    }
+                }
             }.help(boardName)
             filter("客户", store.active.map(\.client), $client)
             filter("品牌", store.active.map(\.brand), $brand)
@@ -199,7 +215,7 @@ struct BoardView: View {
         case .board(let existing?):
             saved = store.change { try $0.rename(existing, to: value) }
         case .board(nil):
-            let new = Board(name: value, order: store.data.boards.count)
+            let new = Board(name: value, order: (store.data.boards.last?.order ?? -1) + 1)
             saved = store.change { try $0.create(new) }
             if saved { store.selected = new.id }
         case .stage(let existing):
