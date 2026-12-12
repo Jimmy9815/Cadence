@@ -2,3 +2,14 @@
 .swiftpm/
 dist/
 .DS_Store
+
+# 本地订单数据和备份
+*.sqlite
+*.sqlite-*
+OrderBoard-*.json
+/backups/
+
+# 本地配置
+.env
+.env.*
+!.env.example
