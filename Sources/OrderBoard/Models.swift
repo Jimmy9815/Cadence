@@ -1,0 +1,145 @@
+import Foundation
+
+protocol DatabasePathProvider: Sendable {
+    func databaseURL() throws -> URL
+}
+
+struct ApplicationSupportPath: DatabasePathProvider {
+    func databaseURL() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: true)
+            .appending(path: "OrderBoard/orderboard.sqlite")
+    }
+}
+
+struct Board: Identifiable, Codable, Sendable {
+    var id = UUID().uuidString
+    var name: String
+    var order: Int
+    var created = Date()
+}
+
+struct Stage: Identifiable, Codable, Sendable {
+    var id = UUID().uuidString
+    var boardID: String
+    var name: String
+    var order: Int
+    var done = false
+}
+
+enum Priority: String, CaseIterable, Codable, Sendable {
+    case low, medium, high, urgent
+    var label: String {
+        switch self {
+        case .low: "低"
+        case .medium: "普通"
+        case .high: "高"
+        case .urgent: "紧急"
+        }
+    }
+}
+
+enum Urgency: Equatable {
+    case critical, soon, later
+    init(days: Int) {
+        self = days <= 2 ? .critical : days <= 5 ? .soon : .later
+    }
+}
+
+extension Date {
+    func daysLeft(from now: Date = .now, calendar: Calendar = .current) -> Int {
+        calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                to: calendar.startOfDay(for: self)).day ?? 0
+    }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+struct Card: Equatable, Identifiable, Codable, Sendable {
+    var id = UUID().uuidString
+    var boardID: String
+    var stageID: String
+    var title = ""
+    var client = ""
+    var brand = ""
+    var due: Date?
+    var priority = Priority.medium
+    var tags: [String] = []
+    var notes = ""
+    var archived = false
+    var order = 0
+    var created = Date()
+    var updated = Date()
+    var items: [CheckItem] = []
+    var files: [Attachment] = []
+
+    func matches(_ query: String) -> Bool {
+        query.trimmed.isEmpty || ([title, client, brand, notes] + tags).contains {
+            $0.localizedCaseInsensitiveContains(query.trimmed)
+        }
+    }
+}
+
+struct CheckItem: Equatable, Identifiable, Codable, Sendable {
+    var id = UUID().uuidString
+    var title: String
+    var done = false
+}
+
+struct Attachment: Equatable, Identifiable, Codable, Sendable {
+    var id = UUID().uuidString
+    var name: String
+    var path: String
+    var bookmark: Data
+    var directory: Bool
+    var project = false
+    var created = Date()
+
+}
+
+extension Attachment {
+    init(url: URL) throws {
+        name = url.lastPathComponent
+        path = url.path
+        directory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+        bookmark = try url.bookmarkData()
+    }
+
+    func resolve() throws -> URL {
+        var stale = false
+        let url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI],
+                          relativeTo: nil, bookmarkDataIsStale: &stale)
+        _ = try url.checkResourceIsReachable()
+        return url
+    }
+}
+
+struct Snapshot: Codable, Sendable {
+    var boards: [Board] = []
+    var stages: [Stage] = []
+    var cards: [Card] = []
+
+    func export(to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+}
+
+extension Card {
+    func preparedForSave(tagsText: String, pendingItem: String = "") -> Card {
+        var draft = self
+        draft.title = title.trimmed
+        draft.client = client.trimmed
+        draft.brand = brand.trimmed
+        draft.tags = tagsText.components(separatedBy: CharacterSet(charactersIn: ",，"))
+            .map(\.trimmed).filter { !$0.isEmpty }
+        draft.items.removeAll { $0.title.trimmed.isEmpty }
+        if !pendingItem.trimmed.isEmpty {
+            draft.items.append(CheckItem(title: pendingItem.trimmed))
+        }
+        return draft
+    }
+}

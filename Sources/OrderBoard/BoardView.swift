@@ -1,0 +1,419 @@
+import SwiftUI
+
+private enum Naming {
+    case board(Board?), stage(Stage?)
+    var originalName: String {
+        switch self {
+        case .board(let board): board?.name ?? ""
+        case .stage(let stage): stage?.name ?? ""
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .board(nil): "新建看板"
+        case .board: "重命名看板"
+        case .stage(nil): "添加阶段"
+        case .stage: "重命名阶段"
+        }
+    }
+}
+
+struct BoardView: View {
+    @Bindable var store: Store
+    @ViewState private var drag = CardDrag()
+    @ViewState private var search = ""
+    @ViewState private var client = ""
+    @ViewState private var brand = ""
+    @ViewState private var tag = ""
+    @ViewState private var editor: Card?
+    @ViewState private var archive = false
+    @ViewState private var naming: Naming?
+    @ViewState private var name = ""
+    @FocusState private var nameFocused: Bool
+    private var showingDialog: Bool { editor != nil || naming != nil || archive }
+    private var board: Board? { store.data.boards.first { $0.id == store.selected } }
+    private var filtered: [Card] {
+        store.active.filter {
+            (client.isEmpty || $0.client == client) && (brand.isEmpty || $0.brand == brand)
+                && (tag.isEmpty || $0.tags.contains(tag)) && $0.matches(search)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            TimelineView(.periodic(from: .now, by: 60)) { _ in
+                GeometryReader { proxy in
+                    let rows = Dictionary(grouping: filtered, by: \.stageID)
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
+                                Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
+                                     tint: stage.tint(at: index),
+                                     editor: $editor) { name = stage.name; naming = .stage(stage) }
+                                    .frame(width: max(264, (proxy.size.width - 82) / 4))
+                            }
+                        }.padding(20).frame(height: proxy.size.height)
+                    }
+                    .coordinateSpace(name: "board")
+                    .overlay(alignment: .topLeading) { DragPreview(drag: drag) }
+                    .clipped()
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { drag.size = $0 }
+                    .onDisappear { drag.reset() }
+                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                        drag.cancel()
+                    }
+                }
+            }.background(Color(nsColor: .windowBackgroundColor))
+        }
+        .toolbar {
+            Button("归档库", systemImage: "archivebox") { archive = true }
+            Button("导出备份", systemImage: "square.and.arrow.up") { store.export() }
+                .disabled(board == nil)
+        }
+        .searchable(text: $search, prompt: "搜索订单、客户、品牌、备注")
+        .onChange(of: store.selected) { reset() }
+        .disabled(showingDialog)
+        .accessibilityHidden(showingDialog)
+        .overlay {
+            if let editor {
+                CardEditor(store: store, card: editor) { self.editor = nil }
+                    .id(editor.id)
+            } else if let naming {
+                BoardDialog(changed: name.trimmed != naming.originalName, save: saveName,
+                            close: { self.naming = nil }) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(naming.title).font(.headline)
+                        TextField("名称", text: $name).focused($nameFocused).onSubmit(saveName)
+                        Button("保存", action: saveName)
+                            .keyboardShortcut(.defaultAction).disabled(name.trimmed.isEmpty)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }.padding(20).frame(width: 340).onAppear { nameFocused = true }
+                }
+            } else if archive {
+                BoardDialog(close: { archive = false }) {
+                    Archive(store: store) { archive = false }
+                }
+            }
+        }
+        .alert("操作失败", isPresented: Binding(get: { store.error != nil && editor == nil },
+                                              set: { if !$0 { store.error = nil } })) {
+            Button("好") {}
+        } message: { Text(store.error ?? "") }
+    }
+
+    private var header: some View {
+        let boardName = board?.name ?? "看板"
+        let displayName = boardName.count > 15 ? String(boardName.prefix(15)) + "…" : boardName
+        return HStack(spacing: 12) {
+            Menu {
+                Picker("切换看板", selection: $store.selected) {
+                    ForEach(store.data.boards) { Text($0.name).tag($0.id) }
+                }.pickerStyle(.inline)
+                Divider()
+                Button("新建看板") { name = ""; naming = .board(nil) }
+                Button("重命名看板") { name = board?.name ?? ""; naming = .board(board) }
+            } label: {
+                Label(displayName, systemImage: "rectangle.split.3x1")
+                    .font(.title2.bold()).lineLimit(1)
+            }.menuStyle(.borderlessButton).fixedSize().help(boardName)
+            filter("客户", store.active.map(\.client), $client)
+            filter("品牌", store.active.map(\.brand), $brand)
+            filter("标签", store.active.flatMap(\.tags), $tag)
+            if !client.isEmpty || !brand.isEmpty || !tag.isEmpty || !search.isEmpty {
+                Button("清除", action: reset).buttonStyle(.link)
+            }
+            Spacer()
+            Button("添加阶段") { name = ""; naming = .stage(nil) }.buttonStyle(BoardButton())
+            Button("新建订单", systemImage: "plus") {
+                if let first = store.stages.first { editor = Card(boardID: first.boardID, stageID: first.id) }
+            }.buttonStyle(BoardButton(primary: true)).keyboardShortcut("n").disabled(store.stages.isEmpty)
+        }.controlSize(.large).padding(.horizontal, 20).padding(.vertical, 16)
+    }
+
+    private func filter(_ title: String, _ values: [String], _ value: Binding<String>) -> some View {
+        Menu {
+            Picker(title, selection: value) {
+                Text("全部" + title).tag("")
+                ForEach(Set(values + [value.wrappedValue]).subtracting([""]).sorted(), id: \.self) { Text($0).tag($0) }
+            }.pickerStyle(.inline)
+        } label: {
+            Label(value.wrappedValue.isEmpty ? "全部" + title : value.wrappedValue,
+                  systemImage: title == "客户" ? "person" : title == "品牌" ? "building.2" : "tag").lineLimit(1)
+        }.menuStyle(.borderlessButton).menuIndicator(.visible)
+            .frame(width: 96).padding(.horizontal, 10).frame(height: 31)
+            .background(value.wrappedValue.isEmpty ? Color.secondary.opacity(0.07) : Color.accentColor.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func reset() { search = ""; client = ""; brand = ""; tag = "" }
+
+    private func saveName() {
+        let value = name.trimmed
+        guard !value.isEmpty else {
+            nameFocused = true
+            store.error = "请先填写名称。"
+            return
+        }
+        let saved: Bool
+        switch naming {
+        case .board(let existing?):
+            saved = store.change { try $0.rename(existing, to: value) }
+        case .board(nil):
+            let new = Board(name: value, order: store.data.boards.count)
+            saved = store.change { try $0.create(new) }
+            if saved { store.selected = new.id }
+        case .stage(let existing):
+            var stage = existing ?? Stage(boardID: store.selected, name: value, order: (store.stages.last?.order ?? 0) + 1)
+            stage.name = value
+            saved = store.change { try $0.save(stage) }
+        case nil: return
+        }
+        if saved { naming = nil }
+    }
+}
+
+private struct Lane: View {
+    let store: Store
+    let drag: CardDrag
+    let stage: Stage
+    let cards: [Card]
+    let tint: Color
+    @Binding var editor: Card?
+    let rename: () -> Void
+    private var targeted: Bool { drag.target == stage.id }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Circle().fill(tint).frame(width: 9, height: 9)
+                Text(stage.name).font(.headline).lineLimit(1)
+                Text("\(cards.count)").monospacedDigit().foregroundStyle(.secondary)
+                Spacer()
+                Menu {
+                    Button("重命名", action: rename)
+                    Button("删除阶段", role: .destructive) { store.change { try $0.remove(stage) } }
+                } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                Button { editor = Card(boardID: stage.boardID, stageID: stage.id) } label: {
+                    Image(systemName: "plus")
+                }.buttonStyle(.plain).help("在此阶段新建订单")
+                    .accessibilityLabel("在\(stage.name)新建订单")
+                    .accessibilityIdentifier("stage.\(stage.id).create")
+            }.padding(.horizontal, 5)
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    if cards.isEmpty {
+                        Button { editor = Card(boardID: stage.boardID, stageID: stage.id) } label: {
+                            Label("新建订单", systemImage: "plus")
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .contentShape(Rectangle())
+                                .overlay(RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(tint.opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                        }.buttonStyle(.plain).foregroundStyle(.secondary).help("新建或拖入订单")
+                    }
+                    ForEach(cards) { card in
+                        Face(card: card)
+                            .contentShape(Rectangle())
+                            .onTapGesture { editor = card }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("order.\(card.id)")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { editor = card }
+                            .modifier(CardMovement(card: card, store: store, drag: drag))
+                            .contextMenu {
+                                Button("编辑订单") { editor = card }
+                                Menu("移动到") {
+                                    ForEach(store.stages.filter { $0.id != stage.id }) { other in
+                                        Button(other.name) { store.update(card, stage: other.id) }
+                                    }
+                                }
+                                if let folder = card.files.first(where: \.project) {
+                                    Button("打开项目文件夹") {
+                                        do { NSWorkspace.shared.open(try folder.resolve()) }
+                                        catch { store.error = error.localizedDescription }
+                                    }
+                                }
+                                Divider()
+                                Button("归档") { store.update(card, archived: true) }
+                                Button("删除", role: .destructive) { store.delete(card) }
+                            }
+                    }
+                }.padding(2)
+            }
+        }.padding(12)
+            .background(tint.opacity(targeted ? 0.16 : 0.055), in: RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(targeted ? tint : .secondary.opacity(0.12)))
+            .contentShape(Rectangle())
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("board")) } action: {
+                drag.lanes[stage.id] = $0
+            }
+            .onDisappear { drag.lanes[stage.id] = nil }
+    }
+}
+
+@MainActor @Observable
+final class CardDrag {
+    var lanes: [String: CGRect] = [:]
+    var size = CGSize.zero
+    private(set) var card: Card?
+    private(set) var target: String?
+    private(set) var frame = CGRect.zero
+    private var cancelled = false
+    private var monitor: Any?
+
+    func destination(at point: CGPoint) -> String? {
+        guard CGRect(origin: .zero, size: size).contains(point) else { return nil }
+        return lanes.first { $0.value.contains(point) }?.key
+    }
+
+    func move(_ source: Card, from bounds: CGRect, value: DragGesture.Value) {
+        guard !cancelled else { return }
+        if card == nil {
+            card = source
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 53 else { return event }
+                self?.cancel()
+                return nil
+            }
+        }
+        frame = bounds.offsetBy(dx: value.translation.width, dy: value.translation.height)
+        let next = destination(at: value.location)
+        if next != target { target = next }
+    }
+
+    func cancel() {
+        guard card != nil else { return }
+        reset()
+        cancelled = true
+    }
+
+    func reset() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        card = nil
+        target = nil
+        cancelled = false
+    }
+}
+
+private struct CardMovement: ViewModifier {
+    let card: Card
+    let store: Store
+    let drag: CardDrag
+    @ViewState private var bounds = CGRect.zero
+    @GestureState private var moving = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(drag.card?.id == card.id ? 0 : 1)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("board")) } action: { bounds = $0 }
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("board"))
+                .updating($moving) { _, moving, _ in moving = true }
+                .onChanged { drag.move(card, from: bounds, value: $0) }
+                .onEnded { value in
+                    defer { drag.reset() }
+                    guard drag.card?.id == card.id,
+                          let id = drag.destination(at: value.location),
+                          let current = store.active.first(where: { $0.id == card.id }),
+                          current.stageID != id else { return }
+                    store.update(current, stage: id)
+                })
+            .onChange(of: moving) { if !moving { drag.reset() } }
+            .onDisappear { if moving || drag.card?.id == card.id { drag.reset() } }
+    }
+}
+
+// Only the overlay observes frame changes during pointer movement.
+private struct DragPreview: View {
+    let drag: CardDrag
+
+    var body: some View {
+        if let card = drag.card {
+            Face(card: card)
+                .frame(width: drag.frame.width, height: drag.frame.height)
+                .offset(x: drag.frame.minX, y: drag.frame.minY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension Text {
+    func badge(_ color: Color) -> some View {
+        self.font(.caption.weight(.medium)).foregroundStyle(color)
+            .padding(.horizontal, 8).padding(.vertical, 4).background(color.opacity(0.11), in: Capsule())
+    }
+}
+
+struct DueBadge: View {
+    let date: Date
+    var body: some View {
+        let n = date.daysLeft()
+        let urgency = Urgency(days: n)
+        Text(n < 0 ? "逾期 \(-n) 天" : n == 0 ? "今天到期" : "剩 \(n) 天")
+            .badge(urgency == .critical ? .red : urgency == .soon ? .orange : .green)
+            .help(date.formatted(date: .long, time: .omitted))
+    }
+}
+
+private struct Face: View {
+    let card: Card
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                Text(card.title).font(.system(size: 15, weight: .semibold)).lineLimit(3)
+                Spacer()
+                Text(card.priority.label).badge(card.priority.tint).fixedSize()
+            }
+            if !card.client.isEmpty || !card.brand.isEmpty || card.due != nil {
+                HStack {
+                    if !card.client.isEmpty { Text(card.client).badge(.indigo).lineLimit(1) }
+                    if !card.brand.isEmpty { Text(card.brand).badge(.teal).lineLimit(1) }
+                    Spacer()
+                    if let date = card.due { DueBadge(date: date).fixedSize() }
+                }
+            }
+            if !card.tags.isEmpty {
+                Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if !card.items.isEmpty || !card.files.isEmpty {
+                HStack(spacing: 14) {
+                    if !card.items.isEmpty { Label("\(card.items.filter(\.done).count)/\(card.items.count)", systemImage: "checklist") }
+                    if !card.files.isEmpty { Label("\(card.files.count)", systemImage: "paperclip") }
+                    Spacer()
+                    if card.files.contains(where: \.project) { Image(systemName: "folder.fill") }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
+            .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+    }
+}
+
+private struct Archive: View {
+    let store: Store
+    @ViewState private var query = ""
+    let dismiss: () -> Void
+    var body: some View {
+        VStack {
+            HStack {
+                Text("归档库").font(.title2.bold())
+                TextField("搜索当前看板", text: $query)
+                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+            }.padding()
+            let rows = store.data.cards.filter { $0.boardID == store.selected && $0.archived && $0.matches(query) }
+            List(rows) { card in
+                HStack {
+                    Text(card.title).bold()
+                    Text([card.client, card.brand].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("恢复") { store.update(card, archived: false) }
+                    Button("永久删除", role: .destructive) { store.delete(card) }
+                }.padding(.vertical, 5)
+            }.overlay { if rows.isEmpty { ContentUnavailableView("暂无匹配订单", systemImage: "archivebox") } }
+        }.frame(width: 630, height: 440)
+    }
+}

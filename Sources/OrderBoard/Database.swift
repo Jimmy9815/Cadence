@@ -1,0 +1,227 @@
+import Foundation
+import SQLite3
+
+struct BoardError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+private struct Row {
+    let statement: OpaquePointer
+    func string(_ i: Int32) -> String { String(cString: sqlite3_column_text(statement, i)) }
+    func int(_ i: Int32) -> Int { Int(sqlite3_column_int64(statement, i)) }
+    func date(_ i: Int32) -> Date { Date(timeIntervalSince1970: sqlite3_column_double(statement, i)) }
+    func data(_ i: Int32) throws -> Data {
+        guard let bytes = sqlite3_column_blob(statement, i) else { throw BoardError("附件书签为空") }
+        return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, i)))
+    }
+}
+
+// A connection stays on its owner's executor. Never share it between tasks.
+final class Database {
+    private let db: OpaquePointer
+    private var failure: BoardError { BoardError(String(cString: sqlite3_errmsg(db))) }
+
+    init(_ provider: any DatabasePathProvider = ApplicationSupportPath()) throws {
+        let url = try provider.databaseURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        var handle: OpaquePointer?
+        guard sqlite3_open(url.path, &handle) == SQLITE_OK, let handle else {
+            sqlite3_close(handle)
+            throw BoardError("无法打开数据库 \(url.path)")
+        }
+        db = handle
+        sqlite3_busy_timeout(db, 2500)
+        try run("PRAGMA foreign_keys=ON")
+        try transaction {
+            for sql in Self.schema { try run(sql) }
+            let columns = try query("PRAGMA table_info(cards)") { $0.string(1) }
+            if !columns.contains("brand") {
+                try run("ALTER TABLE cards ADD COLUMN brand TEXT NOT NULL DEFAULT ''")
+            }
+            if try query("SELECT id FROM boards LIMIT 1", { $0.string(0) }).isEmpty {
+                try insert(Board(name: "主业务看板", order: 0))
+            }
+        }
+    }
+
+    deinit { sqlite3_close(db) }
+
+    private static let schema = [
+        "CREATE TABLE IF NOT EXISTS boards(id TEXT PRIMARY KEY,name TEXT NOT NULL,sort_order INTEGER,created_at REAL)",
+        """
+        CREATE TABLE IF NOT EXISTS columns(id TEXT PRIMARY KEY,board_id TEXT REFERENCES boards(id),
+        name TEXT NOT NULL,sort_order INTEGER,is_done_column INTEGER,UNIQUE(board_id,id))
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,board_id TEXT NOT NULL,column_id TEXT NOT NULL,
+        title TEXT NOT NULL,client_name TEXT,due_date REAL,priority TEXT,tags_json TEXT,notes TEXT,
+        is_archived INTEGER,sort_order INTEGER,created_at REAL,updated_at REAL,
+        FOREIGN KEY(board_id,column_id) REFERENCES columns(board_id,id))
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS checklist_items(id TEXT PRIMARY KEY,card_id TEXT REFERENCES cards(id)
+        ON DELETE CASCADE,title TEXT,is_done INTEGER,sort_order INTEGER)
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS file_attachments(id TEXT PRIMARY KEY,card_id TEXT REFERENCES cards(id)
+        ON DELETE CASCADE,display_name TEXT,original_path TEXT,bookmark_data BLOB,is_directory INTEGER,
+        is_project_folder INTEGER,created_at REAL)
+        """,
+        "CREATE INDEX IF NOT EXISTS items_parent ON checklist_items(card_id)",
+        "CREATE INDEX IF NOT EXISTS files_parent ON file_attachments(card_id)"
+    ]
+
+    // Nested operations participate in the caller's transaction.
+    func transaction<T>(write: Bool = true, _ body: () throws -> T) throws -> T {
+        if sqlite3_get_autocommit(db) == 0 { return try body() }
+        try run(write ? "BEGIN IMMEDIATE" : "BEGIN")
+        do {
+            let result = try body()
+            try run("COMMIT")
+            return result
+        } catch {
+            try? run("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func run(_ sql: String, _ args: Any?...) throws {
+        let _: [Void] = try query(sql, args: args) { _ in () }
+    }
+
+    private func query<T>(_ sql: String, args: [Any?] = [], _ read: (Row) throws -> T) throws -> [T] {
+        var raw: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &raw, nil) == SQLITE_OK, let s = raw else { throw failure }
+        defer { sqlite3_finalize(s) }
+        let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (offset, value) in args.enumerated() {
+            let i = Int32(offset + 1)
+            let rc: Int32
+            switch value {
+            case let v as String: rc = sqlite3_bind_text(s, i, v, -1, copy)
+            case let v as Int: rc = sqlite3_bind_int64(s, i, Int64(v))
+            case let v as Bool: rc = sqlite3_bind_int(s, i, v ? 1 : 0)
+            case let v as Date: rc = sqlite3_bind_double(s, i, v.timeIntervalSince1970)
+            case let v as Data:
+                rc = v.withUnsafeBytes { sqlite3_bind_blob(s, i, $0.baseAddress, Int32($0.count), copy) }
+            case nil: rc = sqlite3_bind_null(s, i)
+            default: throw BoardError("不支持的字段类型")
+            }
+            guard rc == SQLITE_OK else { throw failure }
+        }
+        var result: [T] = []
+        while true {
+            switch sqlite3_step(s) {
+            case SQLITE_ROW: result.append(try read(Row(statement: s)))
+            case SQLITE_DONE: return result
+            default: throw failure
+            }
+        }
+    }
+
+    private func insert(_ board: Board) throws {
+        try run("INSERT INTO boards VALUES(?,?,?,?)", board.id, board.name, board.order, board.created)
+        for (i, name) in ["询价/打样", "生产中", "待出货", "已完成"].enumerated() {
+            try save(Stage(boardID: board.id, name: name, order: i, done: i == 3))
+        }
+    }
+
+    func create(_ board: Board) throws { try transaction { try insert(board) } }
+
+    func rename(_ board: Board, to name: String) throws {
+        try run("UPDATE boards SET name=? WHERE id=?", name, board.id)
+    }
+
+    func save(_ stage: Stage) throws {
+        try run("""
+        INSERT INTO columns VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name
+        """, stage.id, stage.boardID, stage.name, stage.order, stage.done)
+    }
+
+    func remove(_ stage: Stage) throws {
+        try run("""
+        DELETE FROM columns WHERE id=? AND EXISTS(SELECT 1 FROM columns WHERE board_id=? AND id<>?)
+        AND NOT EXISTS(SELECT 1 FROM cards WHERE column_id=?)
+        """, stage.id, stage.boardID, stage.id, stage.id)
+        guard sqlite3_changes(db) == 1 else { throw BoardError("请保留至少一个阶段，并先移走该阶段的所有订单（含归档）。") }
+    }
+
+    // A GUI draft may predate an external CLI edit.
+    func applyDraft(_ card: Card, deleting: Bool = false) throws {
+        try transaction {
+            let versions = try query("SELECT updated_at FROM cards WHERE id=?", args: [card.id]) { $0.date(0) }
+            guard versions.first == card.updated || (versions.isEmpty && !deleting) else {
+                throw BoardError("订单已被修改，请重新打开订单后再操作。")
+            }
+            if deleting { try delete(card) } else { try save(card) }
+        }
+    }
+
+    func save(_ c: Card) throws {
+        guard !c.title.trimmed.isEmpty else { throw BoardError("请输入订单名称") }
+        let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
+        try transaction {
+            try run("""
+            INSERT INTO cards (id,board_id,column_id,title,client_name,due_date,priority,tags_json,
+                notes,is_archived,sort_order,created_at,updated_at,brand) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET column_id=excluded.column_id,title=excluded.title,
+            client_name=excluded.client_name,brand=excluded.brand,due_date=excluded.due_date,priority=excluded.priority,
+            tags_json=excluded.tags_json,notes=excluded.notes,is_archived=excluded.is_archived,
+            sort_order=excluded.sort_order,updated_at=excluded.updated_at
+            """, c.id, c.boardID, c.stageID, c.title, c.client, c.due, c.priority.rawValue,
+                    tags, c.notes, c.archived, c.order, c.created, Date(), c.brand)
+            try run("DELETE FROM checklist_items WHERE card_id=?", c.id)
+            try run("DELETE FROM file_attachments WHERE card_id=?", c.id)
+            for (i, item) in c.items.enumerated() {
+                try run("INSERT INTO checklist_items VALUES(?,?,?,?,?)", item.id, c.id, item.title, item.done, i)
+            }
+            for f in c.files {
+                try run("INSERT INTO file_attachments VALUES(?,?,?,?,?,?,?,?)", f.id, c.id, f.name,
+                        f.path, f.bookmark, f.directory, f.project, f.created)
+            }
+        }
+    }
+
+    func delete(_ card: Card) throws { try run("DELETE FROM cards WHERE id=?", card.id) }
+
+    func dataVersion() throws -> Int {
+        try query("PRAGMA data_version") { $0.int(0) }[0]
+    }
+
+    func snapshot() throws -> Snapshot {
+        try transaction(write: false) { try readSnapshot() }
+    }
+
+    private func readSnapshot() throws -> Snapshot {
+        let boards = try query("SELECT * FROM boards ORDER BY sort_order") {
+            Board(id: $0.string(0), name: $0.string(1), order: $0.int(2), created: $0.date(3))
+        }
+        let stages = try query("SELECT * FROM columns ORDER BY sort_order,rowid") {
+            Stage(id: $0.string(0), boardID: $0.string(1), name: $0.string(2), order: $0.int(3), done: $0.int(4) != 0)
+        }
+        let cards = try query("SELECT * FROM cards ORDER BY sort_order,created_at DESC") { r in
+            guard let priority = Priority(rawValue: r.string(6)) else { throw BoardError("优先级无效") }
+            return Card(id: r.string(0), boardID: r.string(1), stageID: r.string(2), title: r.string(3),
+                        client: r.string(4), brand: r.string(13), due: sqlite3_column_type(r.statement, 5) == SQLITE_NULL ? nil : r.date(5),
+                        priority: priority, tags: try JSONDecoder().decode([String].self, from: Data(r.string(7).utf8)),
+                        notes: r.string(8), archived: r.int(9) != 0, order: r.int(10), created: r.date(11), updated: r.date(12))
+        }
+        var result = Snapshot(boards: boards, stages: stages, cards: cards)
+        let indices = Dictionary(uniqueKeysWithValues: cards.enumerated().map { ($1.id, $0) })
+        let _: [Void] = try query("SELECT * FROM checklist_items ORDER BY sort_order") { r in
+            if let i = indices[r.string(1)] {
+                result.cards[i].items.append(CheckItem(id: r.string(0), title: r.string(2), done: r.int(3) != 0))
+            }
+        }
+        let _: [Void] = try query("SELECT * FROM file_attachments ORDER BY created_at") { r in
+            if let i = indices[r.string(1)] {
+                result.cards[i].files.append(try Attachment(id: r.string(0), name: r.string(2), path: r.string(3),
+                    bookmark: r.data(4), directory: r.int(5) != 0, project: r.int(6) != 0, created: r.date(7)))
+            }
+        }
+        return result
+    }
+}

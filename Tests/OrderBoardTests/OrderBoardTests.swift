@@ -1,0 +1,289 @@
+import Foundation
+import Testing
+@testable import OrderBoard
+
+private struct Path: DatabasePathProvider {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    func databaseURL() -> URL { root.appending(path: "test.sqlite") }
+}
+
+private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
+    let path = Path()
+    defer { try? FileManager.default.removeItem(at: path.root) }
+    let db = try Database(path)
+    let stage = try #require(db.snapshot().stages.first)
+    try body(path, db, Card(boardID: stage.boardID, stageID: stage.id, title: "样品 'A'"))
+}
+
+@Test func seedAndReopen() throws {
+    try fixture { path, db, card in
+        let original = try db.snapshot()
+        #expect(original.boards.map(\.name) == ["主业务看板"])
+        #expect(original.stages.map(\.name) == ["询价/打样", "生产中", "待出货", "已完成"])
+        #expect(original.stages.filter(\.done).map(\.order) == [3])
+        var edited = card
+        edited.client = "客户"
+        edited.notes = "第一行\n第二行"
+        edited.tags = ["金属", "蓝色"]
+        edited.priority = .urgent
+        edited.due = Date(timeIntervalSince1970: 1800000000)
+        try db.save(edited)
+        let data = try Database(path).snapshot()
+        #expect(data.boards.count == 1)
+        #expect(data.stages.count == 4)
+        let saved = try #require(data.cards.first)
+        #expect(saved.id == edited.id)
+        #expect(saved.title == edited.title)
+        #expect(saved.client == edited.client)
+        #expect(saved.tags == edited.tags)
+        #expect(saved.priority == .urgent)
+        #expect(saved.notes == edited.notes)
+        #expect(saved.due == edited.due)
+    }
+}
+
+@Test func boardsAndStages() throws {
+    try fixture { _, db, card in
+        let board = Board(name: "新看板", order: 1)
+        try db.create(board)
+        try db.rename(board, to: "其他")
+        var stage = Stage(boardID: board.id, name: "运输中", order: 4)
+        try db.save(stage)
+        stage.name = "发货"
+        try db.save(stage)
+        let data = try db.snapshot()
+        #expect(data.boards.last?.name == "其他")
+        #expect(data.stages.last?.name == "发货")
+        var invalid = card
+        invalid.stageID = stage.id
+        #expect(throws: BoardError.self) { try db.save(invalid) }
+        try db.remove(stage)
+        #expect(try db.snapshot().stages.count == 8)
+    }
+}
+
+@Test func moveArchiveRestoreDelete() throws {
+    try fixture { _, db, original in
+        var card = original
+        try db.save(card)
+        let stage = try db.snapshot().stages[1]
+        card.stageID = stage.id
+        try db.save(card)
+        #expect(try db.snapshot().cards.first?.stageID == stage.id)
+        card.archived = true
+        try db.save(card)
+        #expect(try db.snapshot().cards.first?.archived == true)
+        #expect(throws: BoardError.self) { try db.remove(stage) }
+        card.archived = false
+        try db.save(card)
+        #expect(try db.snapshot().cards.first?.archived == false)
+        try db.delete(card)
+        try db.remove(stage)
+        #expect(try db.snapshot().cards.isEmpty)
+    }
+}
+
+@Test func checklistAndRollback() throws {
+    try fixture { _, db, original in
+        var card = original
+        card.items = [CheckItem(title: "确认"), CheckItem(title: "复查")]
+        try db.save(card)
+        #expect(try db.snapshot().cards.first?.items.map(\.title) == ["确认", "复查"])
+        card.items[1].done = true
+        card.items[1].title = "复核"
+        card.items.removeFirst()
+        try db.save(card)
+        let item = try #require(db.snapshot().cards.first?.items.first)
+        #expect(item.done && item.title == "复核")
+        card.items.append(item)
+        card.title = "无法提交"
+        #expect(throws: BoardError.self) { try db.save(card) }
+        let saved = try #require(db.snapshot().cards.first)
+        #expect(saved.title == original.title)
+        #expect(saved.items.map(\.id) == [item.id])
+        try db.delete(card)
+        #expect(try db.snapshot().cards.isEmpty)
+    }
+}
+
+@Test func urgency() throws {
+    for n in [-20, -1, 0, 1, 2] { #expect(Urgency(days: n) == .critical) }
+    for n in 3...5 { #expect(Urgency(days: n) == .soon) }
+    #expect(Urgency(days: 6) == .later)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let now = Date(timeIntervalSince1970: 86399)
+    #expect(now.addingTimeInterval(2).daysLeft(from: now, calendar: calendar) == 1)
+    #expect(now.daysLeft(from: now.addingTimeInterval(2), calendar: calendar) == -1)
+}
+
+@Test func bookmarksAndBackup() throws {
+    try fixture { path, db, original in
+        let url = path.root.appending(path: "跟进.txt")
+        try Data("记录".utf8).write(to: url)
+        var folder = try Attachment(url: path.root)
+        folder.project = true
+        var card = original
+        card.files = [try Attachment(url: url), folder]
+        card.archived = true
+        card.items = [CheckItem(title: "交货", done: true)]
+        try db.save(card)
+        let data = try Database(path).snapshot()
+        let files = try #require(data.cards.first?.files)
+        #expect(files.count == 2)
+        let file = try #require(files.first { !$0.directory })
+        #expect(file.bookmark == card.files[0].bookmark)
+        #expect(try file.resolve().resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path)
+        #expect(files.contains { $0.project && $0.directory })
+        let backup = path.root.appending(path: "backup.json")
+        try data.export(to: backup)
+        let copy = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: backup))
+        #expect(copy.boards.first?.id == card.boardID)
+        #expect(copy.stages.count == 4)
+        let decoded = try #require(copy.cards.first)
+        #expect(decoded.archived)
+        #expect(decoded.items.first?.done == true)
+        #expect(decoded.files.map(\.bookmark) == files.map(\.bookmark))
+        try db.delete(card)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    }
+}
+
+@Test func agentOrderLifecycle() throws {
+    try fixture { _, db, original in
+        func run(_ args: String...) throws -> Data {
+            try OrderCLI.Request(args).execute(db)
+        }
+        let boards = try JSONSerialization.jsonObject(with: run("boards")) as? [String: Any]
+        #expect((boards?["stages"] as? [Any])?.count == 4)
+        let output = try run("create", "--title", original.title, "--client", "李", "--brand", " Kempa ", "--priority", "urgent",
+                             "--tags", "红，蓝", "--due", "2028-02-29", "--add-item", "验收")
+        let card = try #require(db.snapshot().cards.first)
+        let json = try JSONSerialization.jsonObject(with: output) as? [String: Any]
+        #expect(json?["id"] as? String == card.id)
+        #expect(json?["due"] as? String == "2028-02-29")
+        #expect(json?["brand"] as? String == "Kempa")
+        #expect(card.tags == ["红", "蓝"])
+        let item = try #require(card.items.first)
+        _ = try run("update", card.id, "--done", item.id, "--due", "none")
+        let next = try db.snapshot().stages[1]
+        _ = try run("move", card.id, "--stage", next.id)
+        let saved = try #require(db.snapshot().cards.first)
+        #expect(saved.stageID == next.id)
+        #expect(saved.items.first?.done == true)
+        #expect(saved.brand == "Kempa")
+        #expect(saved.client == "李" && saved.priority == .urgent && saved.due == nil)
+        _ = try run("archive", card.id)
+        #expect(try run("list") == Data("[]".utf8))
+        let result = try run("list", "--search", "kempa", "--status", "archived")
+        #expect(String(decoding: result, as: UTF8.self).contains(card.id))
+        _ = try run("restore", card.id)
+        #expect(try db.snapshot().cards.first?.archived == false)
+    }
+}
+
+@Test func agentRejectsAmbiguousAndInvalidWrites() throws {
+    try fixture { _, db, card in
+        try db.save(card)
+        let other = Board(name: "其他", order: 1)
+        try db.create(other)
+        let stage = try #require(db.snapshot().stages.first { $0.boardID == other.id })
+        for args in [
+            ["create","--title","未指定看板"],
+            ["move",card.id,"--stage",stage.id],
+            ["update",card.id,"--client","修改","--due","2026-02-29"],
+            ["update",card.id,"--title","   "],
+            ["update",card.id,"--client","A","--client","B"],
+            ["archive","unknown"], ["delete",card.id], ["list","--unknown","x"]
+        ] {
+            #expect(throws: BoardError.self) { _ = try OrderCLI.Request(args).execute(db) }
+        }
+        let data = try db.snapshot()
+        #expect(data.cards.count == 1)
+        #expect(data.cards.first?.client == "")
+        #expect(data.cards.first?.stageID == card.stageID)
+    }
+}
+
+@Test func agentAndEditorConflict() throws {
+    try fixture { path, db, original in
+        var card = original
+        card.files = [try Attachment(url: path.root)]
+        try db.applyDraft(card)
+        let draft = try #require(db.snapshot().cards.first)
+        let version = try db.dataVersion()
+        let external = try Database(path)
+        let data = try OrderCLI.Request(["update", card.id, "--client", "新客户"]).execute(external)
+        #expect(!String(decoding: data, as: UTF8.self).contains("bookmark"))
+        #expect(try db.dataVersion() != version)
+        #expect(throws: BoardError.self) { try db.applyDraft(draft) }
+        #expect(throws: BoardError.self) { try db.applyDraft(draft, deleting: true) }
+        let current = try #require(db.snapshot().cards.first)
+        #expect(current.client == "新客户")
+        #expect(current.files.first?.bookmark == card.files.first?.bookmark)
+        try db.applyDraft(current)
+    }
+}
+
+@MainActor @Test func externalCardRefresh() throws {
+    try fixture { path, db, _ in
+        let store = Store(path)
+        #expect(store.active.isEmpty)
+        _ = try OrderCLI.Request(["create", "--title", "样鞋", "--brand", "Kempa"]).execute(db)
+        store.refreshIfChanged()
+        let card = try #require(store.active.first)
+        #expect(card.brand == "Kempa")
+        _ = try OrderCLI.Request(["update", card.id, "--brand", "新品牌"]).execute(db)
+        store.refreshIfChanged()
+        #expect(store.active.first?.brand == "新品牌")
+    }
+}
+
+@Test func editorDraftChanges() {
+    var original = Card(boardID: "board", stageID: "stage", title: "订单")
+    original.tags = ["设计", "打样"]
+    var draft = original
+    draft.title += " "
+    #expect(draft.preparedForSave(tagsText: "设计, 打样，", pendingItem: " ") == original)
+    #expect(draft.preparedForSave(tagsText: "设计") != original)
+    let saved = draft.preparedForSave(tagsText: "设计，打样", pendingItem: " 跟进 ")
+    #expect(saved.items.map(\.title) == ["跟进"])
+    #expect(draft.items.isEmpty)
+    draft.notes = "备注"
+    #expect(draft != original)
+    draft.notes = ""
+    #expect(draft.preparedForSave(tagsText: "设计，打样") == original)
+    draft.items = saved.items
+    draft.items[0].done = true
+    #expect(draft.preparedForSave(tagsText: "设计，打样") != saved)
+}
+
+@Test @MainActor func dragTargetsOnlyVisibleLaneAreas() {
+    let drag = CardDrag()
+    drag.size = CGSize(width: 500, height: 400)
+    drag.lanes = ["first": CGRect(x: -50, y: 20, width: 260, height: 360),
+                  "second": CGRect(x: 224, y: 20, width: 300, height: 360)]
+    #expect(drag.destination(at: CGPoint(x: 100, y: 100)) == "first")
+    #expect(drag.destination(at: CGPoint(x: 225, y: 100)) == "second")
+    #expect(drag.destination(at: CGPoint(x: 218, y: 100)) == nil)
+    #expect(drag.destination(at: CGPoint(x: -5, y: 100)) == nil)
+    #expect(drag.destination(at: CGPoint(x: 510, y: 100)) == nil)
+    #expect(drag.destination(at: CGPoint(x: 300, y: 10)) == nil)
+}
+
+@Test func orderNameOptions() {
+    let names = ["  星辰 ", "星辰", " ", "Blue Sky", "Sky"]
+    let all = NameOptions(names, query: " ")
+    #expect(Set(all.matches) == ["星辰", "Blue Sky", "Sky"])
+    #expect(all.matches.count == 3)
+    #expect(all.submitted == nil)
+    let found = NameOptions(names, query: " sky ")
+    #expect(found.matches == ["Blue Sky", "Sky"])
+    #expect(found.creation == nil)
+    #expect(found.submitted == "Sky")
+    let new = NameOptions(names, query: " 星 ")
+    #expect(new.matches == ["星辰"])
+    #expect(new.creation == "星")
+    #expect(new.submitted == "星")
+    #expect(NameOptions([], query: "首个品牌").submitted == "首个品牌")
+}

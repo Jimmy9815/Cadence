@@ -1,0 +1,43 @@
+# OrderBoard
+
+macOS 14+ 本地订单看板。使用 Swift 6.4 Command Line Tools、SwiftUI、AppKit 和系统 SQLite，无需 Xcode 或第三方依赖。
+
+在项目根目录执行：
+
+```bash
+source scripts/clt-env.sh
+swift test
+swift build
+bash scripts/build_app.sh
+open dist/OrderBoard.app
+```
+
+第一行在 `.build` 内链接当前 SDK，避免旧版残留 SDK 导致 Swift Build 启动失败。打包脚本会生成本机临时签名的应用。
+
+- 点击订单编辑，拖动或右键切换阶段。删除阶段前需要移走所有订单，包括归档订单。
+- 菜单栏或 ⌘⇧⌥N 快速录入当前看板的第一阶段。快捷键被占用时仍可使用菜单栏。
+- 应用版获通知权限后，在交付日当地时间 09:00 提醒，按先后安排最多 64 条。已完成和归档订单不提醒。
+- 数据库位于 `~/Library/Application Support/OrderBoard/orderboard.sqlite`。JSON 备份含全部看板、归档、清单及文件路径和书签，不含文件本体。请妥善保管备份。
+
+## Agent 命令行
+
+打包后使用 `./dist/orderboard --help`。移动应用后也可直接运行
+`/路径/OrderBoard.app/Contents/MacOS/OrderBoard cli --help`。无需打开窗口或授予辅助功能权限。
+
+```bash
+./dist/orderboard boards
+./dist/orderboard list --search 样品 --status all
+./dist/orderboard create --board "$BOARD_ID" --title 样品 --client 示例客户 --brand 示例品牌 --add-item 核对数量
+./dist/orderboard get "$ORDER_ID"
+./dist/orderboard update "$ORDER_ID" --priority urgent --due 2027-01-15 --tags 样品,加急
+./dist/orderboard update "$ORDER_ID" --done "$ITEM_ID"
+./dist/orderboard move "$ORDER_ID" --stage "$STAGE_ID"
+./dist/orderboard archive "$ORDER_ID"
+./dist/orderboard restore "$ORDER_ID"
+```
+
+- 先用 `boards` 读取 boards、stages 的 id。多看板新建时指定看板或阶段。省略阶段时使用该看板第一阶段。移动仅限同一看板。
+- `list` 默认返回所有看板未归档订单的 JSON 数组，可按 `--board`、`--stage`、`--status active|archived|all` 和 `--search` 组合过滤。用返回的 id 操作订单，清单使用 items 中的 id。
+- `get` 和写入命令返回单个订单 JSON。更新仅修改指定字段，标签整组替换。交付日按本地日期处理，未设置时省略 due，使用 `--due none` 清除。附件只返回数量。命令行不提供永久删除。
+- 成功退出码 0，失败退出码 1，错误 JSON 写入 stderr。新建和追加清单前请先核对，重复执行会新增记录。
+- CLI 和应用共用本机数据库。CLI 写入成功后立即通知主窗口刷新，应用回到前台时也会检查变更，并保留每秒轮询。更新后请同步替换已安装的应用并重新启动。应用退出时通过 CLI 修改的提醒，在下次启动应用时重新安排。
