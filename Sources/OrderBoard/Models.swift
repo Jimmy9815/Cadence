@@ -128,6 +128,25 @@ struct Snapshot: Codable, Sendable {
     }
 }
 
+struct TextLimit {
+    let label: String
+    let maximum: Int
+
+    static let board = TextLimit(label: "看板名称", maximum: 15)
+    static let stage = TextLimit(label: "阶段名称", maximum: 8)
+    static let tag = TextLimit(label: "单个标签", maximum: 10)
+    static let order = TextLimit(label: "订单名称", maximum: 50)
+    static let item = TextLimit(label: "跟进事项", maximum: 50)
+
+    func exceeds(_ text: String) -> Bool {
+        text.trimmed.count > maximum
+    }
+
+    func validate(_ text: String) throws {
+        if exceeds(text) { throw BoardError("\(label)不能超过 \(maximum) 字") }
+    }
+}
+
 enum OrderNameLimit {
     static let bytes = 20
 
@@ -137,13 +156,17 @@ enum OrderNameLimit {
 }
 
 extension Card {
+    static func parseTags(_ text: String) -> [String] {
+        text.components(separatedBy: CharacterSet(charactersIn: ",，"))
+            .map(\.trimmed).filter { !$0.isEmpty }
+    }
+
     func preparedForSave(tagsText: String, pendingItem: String = "") -> Card {
         var draft = self
         draft.title = title.trimmed
         draft.client = client.trimmed
         draft.brand = brand.trimmed
-        draft.tags = tagsText.components(separatedBy: CharacterSet(charactersIn: ",，"))
-            .map(\.trimmed).filter { !$0.isEmpty }
+        draft.tags = Self.parseTags(tagsText)
         draft.items.removeAll { $0.title.trimmed.isEmpty }
         if !pendingItem.trimmed.isEmpty {
             draft.items.append(CheckItem(title: pendingItem.trimmed))

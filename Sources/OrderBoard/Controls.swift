@@ -35,3 +35,15 @@ struct BoardButton: ButtonStyle {
             .onHover { hovering = $0 }
     }
 }
+
+struct LimitWarning: View {
+    let limit: TextLimit
+    let text: String
+
+    var body: some View {
+        if limit.exceeds(text) {
+            Text("\(limit.label)最多 \(limit.maximum) 字")
+                .font(.caption).foregroundStyle(.red).fixedSize()
+        }
+    }
+}

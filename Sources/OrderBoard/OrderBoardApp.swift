@@ -135,8 +135,9 @@ private struct Capture: View {
                 HStack {
                     TextField("快速新建订单", text: $title).focused($focused).onSubmit(add)
                     Button(action: add) { Image(systemName: "plus") }
-                        .buttonStyle(.borderedProminent).disabled(title.trimmed.isEmpty)
+                        .buttonStyle(.borderedProminent).disabled(title.trimmed.isEmpty || TextLimit.order.exceeds(title))
                 }
+                LimitWarning(limit: .order, text: title)
             }
             if let error = store.error { Text(error).font(.caption).foregroundStyle(.red) }
         }
@@ -170,7 +171,7 @@ private struct Capture: View {
     }
 
     func add() {
-        guard let stage = store.stages.first, !title.trimmed.isEmpty else { return }
+        guard let stage = store.stages.first, !title.trimmed.isEmpty, !TextLimit.order.exceeds(title) else { return }
         if store.change({ try $0.save(Card(boardID: stage.boardID, stageID: stage.id, title: title.trimmed)) }) {
             finish()
         }

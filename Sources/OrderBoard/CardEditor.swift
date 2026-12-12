@@ -58,8 +58,9 @@ struct CardEditor: View {
                 Image(systemName: "rectangle.stack").font(.title2).foregroundStyle(Color.accentColor)
                 TextField("订单名称", text: $card.title).accessibilityIdentifier("order.title")
                     .font(.system(size: 21, weight: .semibold)).textFieldStyle(.plain).focused($titleFocused)
+                LimitWarning(limit: .order, text: card.title)
                 Button("保存", action: save).keyboardShortcut("s")
-                    .buttonStyle(BoardButton(primary: true)).disabled(card.title.trimmed.isEmpty)
+                    .buttonStyle(BoardButton(primary: true)).disabled(card.title.trimmed.isEmpty || TextLimit.order.exceeds(card.title))
             }.padding(20)
             Divider()
             ScrollView {
@@ -158,6 +159,9 @@ struct CardEditor: View {
             }
             row("标签", "tag") {
                 TextField("添加标签，用逗号分隔", text: $tags)
+                if let invalid = Card.parseTags(tags).first(where: TextLimit.tag.exceeds) {
+                    LimitWarning(limit: .tag, text: invalid)
+                }
             }
         }
     }
@@ -174,6 +178,7 @@ struct CardEditor: View {
                 HStack {
                     Toggle("完成", isOn: $item.done).labelsHidden().toggleStyle(.checkbox)
                     TextField("事项", text: $item.title).strikethrough(item.done)
+                    LimitWarning(limit: .item, text: item.title)
                     let id = item.id
                     Button { card.items.removeAll { $0.id == id } } label: {
                         Image(systemName: "minus.circle")
@@ -183,7 +188,8 @@ struct CardEditor: View {
             HStack {
                 Image(systemName: "plus").foregroundStyle(.secondary)
                 TextField("新增事项", text: $next).onSubmit(addItem)
-                Button("添加", action: addItem).buttonStyle(.link).disabled(next.trimmed.isEmpty)
+                LimitWarning(limit: .item, text: next)
+                Button("添加", action: addItem).buttonStyle(.link).disabled(next.trimmed.isEmpty || TextLimit.item.exceeds(next))
             }.padding(.horizontal, 12).frame(height: 36)
                 .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
         }
@@ -252,7 +258,7 @@ struct CardEditor: View {
     }
 
     private func addItem() {
-        guard !next.trimmed.isEmpty else { return }
+        guard !next.trimmed.isEmpty, !TextLimit.item.exceeds(next) else { return }
         card.items.append(CheckItem(title: next.trimmed))
         next = ""
     }

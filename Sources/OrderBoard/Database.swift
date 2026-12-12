@@ -123,6 +123,7 @@ final class Database {
     }
 
     private func insert(_ board: Board) throws {
+        try TextLimit.board.validate(board.name)
         try run("INSERT INTO boards VALUES(?,?,?,?)", board.id, board.name, board.order, board.created)
         for (i, name) in ["询价/打样", "生产中", "待出货", "已完成"].enumerated() {
             try save(Stage(boardID: board.id, name: name, order: i, done: i == 3))
@@ -132,10 +133,12 @@ final class Database {
     func create(_ board: Board) throws { try transaction { try insert(board) } }
 
     func rename(_ board: Board, to name: String) throws {
+        try TextLimit.board.validate(name)
         try run("UPDATE boards SET name=? WHERE id=?", name, board.id)
     }
 
     func save(_ stage: Stage) throws {
+        try TextLimit.stage.validate(stage.name)
         try run("""
         INSERT INTO columns VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name
         """, stage.id, stage.boardID, stage.name, stage.order, stage.done)
@@ -162,6 +165,9 @@ final class Database {
 
     func save(_ c: Card) throws {
         guard !c.title.trimmed.isEmpty else { throw BoardError("请输入订单名称") }
+        try TextLimit.order.validate(c.title)
+        for tag in c.tags { try TextLimit.tag.validate(tag) }
+        for item in c.items { try TextLimit.item.validate(item.title) }
         for (label, name) in [("客户", c.client), ("品牌", c.brand)] {
             guard OrderNameLimit.allows(name) else {
                 throw BoardError("\(label)名称不能超过 \(OrderNameLimit.bytes) 字节")

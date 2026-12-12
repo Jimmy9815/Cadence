@@ -131,8 +131,7 @@ enum OrderCLI {
                 if let value = options["brand"] { card.brand = value.trimmed }
                 if let value = options["notes"] { card.notes = value }
                 if let value = options["tags"] {
-                    card.tags = value.components(separatedBy: CharacterSet(charactersIn: ",，"))
-                        .map(\.trimmed).filter { !$0.isEmpty }
+                    card.tags = Card.parseTags(value)
                 }
                 if let value = options["priority"] {
                     guard let priority = Priority(rawValue: value) else { throw BoardError("优先级无效") }

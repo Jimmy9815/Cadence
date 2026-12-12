@@ -311,3 +311,47 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         #expect(saved.client == full && saved.brand == full)
     }
 }
+
+@Test func boardAndStageCharacterLimits() throws {
+    try fixture { _, db, card in
+        let name = String(repeating: "板", count: 15)
+        let board = Board(name: name, order: 1)
+        try db.create(board)
+        #expect(throws: BoardError.self) { try db.rename(board, to: name + "A") }
+        #expect(throws: BoardError.self) { try db.create(Board(name: name + "A", order: 2)) }
+        var stage = Stage(boardID: card.boardID, name: "一二三四五六七八", order: 5)
+        try db.save(stage)
+        stage.name += "九"
+        #expect(throws: BoardError.self) { try db.save(stage) }
+        let data = try db.snapshot()
+        #expect(data.boards.count == 2)
+        #expect(data.boards.last?.name == name)
+        #expect(data.stages.first { $0.id == stage.id }?.name == "一二三四五六七八")
+    }
+}
+
+@Test func orderCharacterLimitsAcrossInputs() throws {
+    try fixture { _, db, original in
+        let full = String(repeating: "字", count: 49) + "👩‍💻"
+        let tag = String(repeating: "签", count: 10)
+        var card = original
+        card.title = full
+        card.notes = String(repeating: full, count: 20)
+        card = card.preparedForSave(tagsText: " \(tag)，小样,\(tag)", pendingItem: full)
+        try db.save(card)
+        for (flag, value) in [("--title", full + "X"), ("--tags", "小样，" + tag + "X"), ("--add-item", full + "X")] {
+            let request = try OrderCLI.Request(["update", card.id, flag, value])
+            #expect(throws: BoardError.self) { try request.execute(db) }
+        }
+        let saved = try #require(db.snapshot().cards.first)
+        #expect(saved.tags == [tag, "小样", tag])
+        #expect(saved.notes == card.notes)
+        #expect(saved.title == full && saved.items.count == 1)
+        var edited = saved
+        edited.items[0].title += "X"
+        #expect(throws: BoardError.self) { try db.applyDraft(edited) }
+        #expect(throws: BoardError.self) {
+            try db.applyDraft(saved.preparedForSave(tagsText: "", pendingItem: full + "X"))
+        }
+    }
+}

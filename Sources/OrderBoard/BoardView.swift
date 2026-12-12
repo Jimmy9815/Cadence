@@ -9,6 +9,13 @@ private enum Naming {
         }
     }
 
+    var limit: TextLimit {
+        switch self {
+        case .board: .board
+        case .stage: .stage
+        }
+    }
+
     var title: String {
         switch self {
         case .board(nil): "新建看板"
@@ -88,8 +95,9 @@ struct BoardView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         Text(naming.title).font(.headline)
                         TextField("名称", text: $name).focused($nameFocused).onSubmit(saveName)
+                        LimitWarning(limit: naming.limit, text: name)
                         Button("保存", action: saveName)
-                            .keyboardShortcut(.defaultAction).disabled(name.trimmed.isEmpty)
+                            .keyboardShortcut(.defaultAction).disabled(name.trimmed.isEmpty || naming.limit.exceeds(name))
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }.padding(20).frame(width: 340).onAppear { nameFocused = true }
                 }
@@ -174,6 +182,7 @@ struct BoardView: View {
             store.error = "请先填写名称。"
             return
         }
+        guard naming?.limit.exceeds(value) == false else { nameFocused = true; return }
         let saved: Bool
         switch naming {
         case .board(let existing?):
