@@ -42,8 +42,7 @@ struct BoardView: View {
     private var board: Board? { store.data.boards.first { $0.id == store.selected } }
     private var filtered: [Card] {
         store.active.filter {
-            (client.isEmpty || $0.client == client) && (brand.isEmpty || $0.brand == brand)
-                && (tag.isEmpty || $0.tags.contains(tag)) && $0.matches(search)
+            BoardFilter.matches($0, client: client, brand: brand, tag: tag) && $0.matches(search)
         }
     }
 
@@ -151,13 +150,14 @@ struct BoardView: View {
     }
 
     private func filter(_ title: String, _ values: [String], _ value: Binding<String>) -> some View {
-        let items = [""] + Set(values + [value.wrappedValue]).subtracting([""]).sorted()
+        let items = Set(values + [value.wrappedValue]).subtracting(["", BoardFilter.uncategorized]).sorted()
         let icon = title == "客户" ? "person" : title == "品牌" ? "building.2" : "tag"
+        let label = value.wrappedValue.isEmpty ? "全部" + title
+            : value.wrappedValue == BoardFilter.uncategorized ? "未分类" : value.wrappedValue
         return BoardDropdown {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                Text(value.wrappedValue.isEmpty ? "全部" + title : value.wrappedValue)
-                    .lineLimit(1)
+                Text(label).lineLimit(1)
                     .fixedSize(horizontal: value.wrappedValue.isEmpty, vertical: false)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 DisclosureMark()
@@ -165,9 +165,17 @@ struct BoardView: View {
                 .background(value.wrappedValue.isEmpty ? Color.secondary.opacity(0.07) : Color.accentColor.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: 8))
         } content: { close in
-            PanelList(count: items.count) {
+            PanelList(count: items.count + 2) {
+                PanelRow(title: "全部" + title, selected: value.wrappedValue.isEmpty) {
+                    value.wrappedValue = ""
+                    close()
+                }
+                PanelRow(title: "未分类", selected: value.wrappedValue == BoardFilter.uncategorized) {
+                    value.wrappedValue = BoardFilter.uncategorized
+                    close()
+                }
                 ForEach(items, id: \.self) { item in
-                    PanelRow(title: item.isEmpty ? "全部" + title : item, selected: value.wrappedValue == item) {
+                    PanelRow(title: item, selected: value.wrappedValue == item) {
                         value.wrappedValue = item
                         close()
                     }

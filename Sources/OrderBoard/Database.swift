@@ -209,6 +209,35 @@ final class Database {
 
     func delete(_ card: Card) throws { try run("DELETE FROM cards WHERE id=?", card.id) }
 
+    // Library maintenance must not touch updated_at, or open editor drafts reject the save.
+    func removeTag(_ name: String) throws {
+        try transaction {
+            let rows = try query("SELECT id,tags_json FROM cards") { ($0.string(0), $0.string(1)) }
+            for (id, json) in rows {
+                let tags = try JSONDecoder().decode([String].self, from: Data(json.utf8))
+                let kept = tags.filter { $0.localizedCaseInsensitiveCompare(name) != .orderedSame }
+                guard kept.count != tags.count else { continue }
+                let encoded = String(decoding: try JSONEncoder().encode(kept), as: UTF8.self)
+                try run("UPDATE cards SET tags_json=? WHERE id=?", encoded, id)
+            }
+        }
+    }
+
+    func removeClient(_ name: String) throws { try clearNames(name, column: "client_name") }
+
+    func removeBrand(_ name: String) throws { try clearNames(name, column: "brand") }
+
+    private func clearNames(_ name: String, column: String) throws {
+        let target = name.trimmed
+        guard !target.isEmpty else { return }
+        try transaction {
+            let rows = try query("SELECT id,\(column) FROM cards") { ($0.string(0), $0.string(1)) }
+            for (id, value) in rows where value.trimmed == target {
+                try run("UPDATE cards SET \(column)='' WHERE id=?", id)
+            }
+        }
+    }
+
     func dataVersion() throws -> Int {
         try query("PRAGMA data_version") { $0.int(0) }[0]
     }

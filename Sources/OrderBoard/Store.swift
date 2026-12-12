@@ -76,6 +76,15 @@ final class Store {
         if alert.runModal() == .alertSecondButtonReturn { change { try $0.applyDraft(card, deleting: true) } }
     }
 
+    func confirmRemoval(kind: String, name: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "从\(kind)库删除「\(name)」？"
+        alert.informativeText = "将从所有订单（含归档）中移除该\(kind)，无法撤销。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "删除").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     func export() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]

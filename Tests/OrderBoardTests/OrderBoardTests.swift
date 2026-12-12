@@ -398,6 +398,110 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     }
 }
 
+@Test func removeTagFromLibraryAcrossBoardsAndArchive() throws {
+    try fixture { _, db, original in
+        let other = Board(name: "其他看板", order: 1)
+        try db.create(other)
+        let otherStage = try #require(db.snapshot().stages.first { $0.boardID == other.id })
+
+        var first = original
+        first.tags = ["蓝色", "VIP", "金属"]
+        try db.save(first)
+        var archived = original
+        archived.id = UUID().uuidString
+        archived.tags = ["vip", "红色"]
+        archived.archived = true
+        try db.save(archived)
+        var elsewhere = original
+        elsewhere.id = UUID().uuidString
+        elsewhere.boardID = other.id
+        elsewhere.stageID = otherStage.id
+        elsewhere.tags = ["Vip"]
+        try db.save(elsewhere)
+        var untouched = original
+        untouched.id = UUID().uuidString
+        untouched.tags = ["金属"]
+        try db.save(untouched)
+
+        let before = try db.snapshot()
+        let stamps = Dictionary(uniqueKeysWithValues: before.cards.map { ($0.id, $0.updated) })
+        try db.removeTag("vIp")
+        let after = try db.snapshot()
+        func tags(_ id: String) -> [String]? { after.cards.first { $0.id == id }?.tags }
+        #expect(tags(first.id) == ["蓝色", "金属"])
+        #expect(tags(archived.id) == ["红色"])
+        #expect(tags(elsewhere.id) == [])
+        #expect(tags(untouched.id) == ["金属"])
+        for card in after.cards { #expect(card.updated == stamps[card.id]) }
+    }
+}
+
+@Test func removeClientAndBrandFromLibrary() throws {
+    try fixture { _, db, original in
+        var first = original
+        first.client = "星辰"
+        first.brand = "Kempa"
+        try db.save(first)
+        var second = original
+        second.id = UUID().uuidString
+        second.client = "其他"
+        second.brand = "Kempa"
+        second.archived = true
+        try db.save(second)
+        var padded = original
+        padded.id = UUID().uuidString
+        padded.client = " 星辰 "
+        padded.brand = "其他"
+        try db.save(padded)
+        var similar = original
+        similar.id = UUID().uuidString
+        similar.client = "星辰二"
+        similar.brand = "Kempa二"
+        try db.save(similar)
+
+        let before = try db.snapshot()
+        let stamps = Dictionary(uniqueKeysWithValues: before.cards.map { ($0.id, $0.updated) })
+
+        try db.removeClient("星辰 ")
+        var after = try db.snapshot()
+        func card(_ id: String) -> Card? { after.cards.first { $0.id == id } }
+        #expect(card(first.id)?.client == "")
+        #expect(card(padded.id)?.client == "")
+        #expect(card(second.id)?.client == "其他")
+        #expect(card(similar.id)?.client == "星辰二")
+
+        try db.removeBrand("Kempa")
+        after = try db.snapshot()
+        #expect(card(first.id)?.brand == "")
+        #expect(card(second.id)?.brand == "")
+        #expect(card(padded.id)?.brand == "其他")
+        #expect(card(similar.id)?.brand == "Kempa二")
+        for entry in after.cards { #expect(entry.updated == stamps[entry.id]) }
+    }
+}
+
+@Test func uncategorizedFilterMatchesEmptyFieldsOnly() {
+    var card = Card(boardID: "board", stageID: "stage", title: "未分类")
+    #expect(BoardFilter.matches(card, client: BoardFilter.uncategorized))
+    #expect(BoardFilter.matches(card, brand: BoardFilter.uncategorized))
+    #expect(BoardFilter.matches(card, tag: BoardFilter.uncategorized))
+    #expect(BoardFilter.matches(card))
+
+    card.client = "客户"
+    card.brand = "品牌"
+    card.tags = ["标签"]
+    #expect(!BoardFilter.matches(card, client: BoardFilter.uncategorized))
+    #expect(!BoardFilter.matches(card, brand: BoardFilter.uncategorized))
+    #expect(!BoardFilter.matches(card, tag: BoardFilter.uncategorized))
+    #expect(BoardFilter.matches(card, client: "客户", brand: "品牌", tag: "标签"))
+    #expect(!BoardFilter.matches(card, tag: "其他"))
+    #expect(BoardFilter.matches(card, client: "", brand: "", tag: ""))
+
+    var whitespace = Card(boardID: "board", stageID: "stage", title: "空白")
+    whitespace.client = "  "
+    #expect(BoardFilter.matches(whitespace, client: BoardFilter.uncategorized))
+}
+
 @Test func legacyOversizedCardRemainsMovableAndArchivable() throws {
     try fixture { path, db, original in
         let longTitle = String(repeating: "旧", count: 60)

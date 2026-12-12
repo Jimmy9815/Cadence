@@ -116,6 +116,24 @@ extension Attachment {
     }
 }
 
+enum BoardFilter {
+    // Sentinel must never collide with a user-entered client, brand or tag.
+    static let uncategorized = "\u{1}uncategorized"
+
+    static func matches(_ card: Card, client: String = "", brand: String = "", tag: String = "") -> Bool {
+        nameMatches(card.client, filter: client) && nameMatches(card.brand, filter: brand)
+            && tagsMatch(card.tags, filter: tag)
+    }
+
+    private static func nameMatches(_ value: String, filter: String) -> Bool {
+        filter.isEmpty || (filter == uncategorized ? value.trimmed.isEmpty : value == filter)
+    }
+
+    private static func tagsMatch(_ tags: [String], filter: String) -> Bool {
+        filter.isEmpty || (filter == uncategorized ? tags.isEmpty : tags.contains(filter))
+    }
+}
+
 struct Snapshot: Codable, Sendable {
     var boards: [Board] = []
     var stages: [Stage] = []

@@ -32,6 +32,7 @@ struct NamePicker: View {
     let label: String
     @Binding var value: String
     let names: [String]
+    var onDelete: ((String) -> Void)? = nil
 
     var body: some View {
         BoardDropdown(width: nil) {
@@ -41,7 +42,7 @@ struct NamePicker: View {
                 DisclosureMark()
             }.fixedSize(horizontal: true, vertical: false).padding(.horizontal, 8).frame(height: 30)
         } content: { close in
-            NameMenu(label: label, value: value, names: names) { value = $0; close() }
+            NameMenu(label: label, value: value, names: names, onDelete: onDelete) { value = $0; close() }
         }.accessibilityLabel(label).accessibilityValue(value.isEmpty ? "未选择" : value)
     }
 }
@@ -50,9 +51,15 @@ private struct NameMenu: View {
     let label: String
     let value: String
     let names: [String]
+    var onDelete: ((String) -> Void)? = nil
     let select: (String) -> Void
     @ViewState private var query = ""
     @FocusState private var searching: Bool
+
+    private func deleteAction(for name: String) -> (() -> Void)? {
+        guard let onDelete else { return nil }
+        return { onDelete(name) }
+    }
 
     var body: some View {
         let options = NameOptions(names, query: query)
@@ -67,7 +74,9 @@ private struct NameMenu: View {
             if !options.matches.isEmpty {
                 PanelList(count: options.matches.count) {
                     ForEach(options.matches, id: \.self) { name in
-                        PanelRow(title: name, selected: name == value) { select(name) }
+                        PanelRow(title: name, selected: name == value, onDelete: deleteAction(for: name)) {
+                            select(name)
+                        }
                     }
                 }
             } else if options.creation == nil && !options.overLimit {

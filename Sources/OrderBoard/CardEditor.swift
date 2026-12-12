@@ -131,11 +131,13 @@ struct CardEditor: View {
     private var fields: some View {
         VStack(spacing: 5) {
             row("客户", "person") {
-                NamePicker(label: "客户", value: $card.client, names: store.data.cards.map(\.client))
+                NamePicker(label: "客户", value: $card.client, names: store.data.cards.map(\.client),
+                           onDelete: deleteClient)
                     .accessibilityIdentifier("order.client")
             }
             row("品牌", "building.2") {
-                NamePicker(label: "品牌", value: $card.brand, names: store.data.cards.map(\.brand))
+                NamePicker(label: "品牌", value: $card.brand, names: store.data.cards.map(\.brand),
+                           onDelete: deleteBrand)
                     .accessibilityIdentifier("order.brand")
             }
             row("阶段", "square.stack.3d.up") {
@@ -186,7 +188,7 @@ struct CardEditor: View {
                 }
             }
             row("标签", "tag") {
-                TagPicker(selection: $card.tags, names: store.data.cards.flatMap(\.tags))
+                TagPicker(selection: $card.tags, names: store.data.cards.flatMap(\.tags), onDelete: deleteTag)
                     .accessibilityIdentifier("order.tags")
             }
         }
@@ -280,6 +282,36 @@ struct CardEditor: View {
     private func link(_ urls: [URL]) {
         for url in urls where url.isFileURL && !card.files.contains(where: { $0.path == url.path }) {
             do { card.files.append(try Attachment(url: url)) } catch { problem = error.localizedDescription }
+        }
+    }
+
+    private func deleteClient(_ name: String) {
+        guard store.confirmRemoval(kind: "客户", name: name) else { return }
+        if store.change({ try $0.removeClient(name) }) {
+            if card.client.trimmed == name.trimmed { card.client = "" }
+        } else {
+            problem = store.error
+            store.error = nil
+        }
+    }
+
+    private func deleteBrand(_ name: String) {
+        guard store.confirmRemoval(kind: "品牌", name: name) else { return }
+        if store.change({ try $0.removeBrand(name) }) {
+            if card.brand.trimmed == name.trimmed { card.brand = "" }
+        } else {
+            problem = store.error
+            store.error = nil
+        }
+    }
+
+    private func deleteTag(_ name: String) {
+        guard store.confirmRemoval(kind: "标签", name: name) else { return }
+        if store.change({ try $0.removeTag(name) }) {
+            card.tags = card.tags.filter { $0.localizedCaseInsensitiveCompare(name) != .orderedSame }
+        } else {
+            problem = store.error
+            store.error = nil
         }
     }
 

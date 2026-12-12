@@ -126,19 +126,45 @@ struct PanelRow: View {
     var dot: Color? = nil
     var selected = false
     var tint: Color = .primary
+    var onDelete: (() -> Void)? = nil
     let action: () -> Void
+    @ViewState private var hover = false
+
+    private var label: some View {
+        HStack(spacing: 9) {
+            if let dot { Circle().fill(dot).frame(width: 9, height: 9) }
+            if let icon { Image(systemName: icon).frame(width: 16) }
+            Text(title).lineLimit(1)
+            Spacer(minLength: 2)
+            if selected { Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(Color.accentColor) }
+        }.foregroundStyle(tint)
+    }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                if let dot { Circle().fill(dot).frame(width: 9, height: 9) }
-                if let icon { Image(systemName: icon).frame(width: 16) }
-                Text(title).lineLimit(1)
-                Spacer(minLength: 2)
-                if selected { Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(Color.accentColor) }
-            }.foregroundStyle(tint).padding(.horizontal, 9).frame(height: 32).contentShape(Rectangle())
-        }.buttonStyle(PanelButton(selected: selected))
-            .accessibilityAddTraits(selected ? .isSelected : []).help(title)
+        if let onDelete {
+            HStack(spacing: 4) {
+                Button(action: action) {
+                    label.padding(.leading, 9).frame(height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : []).help(title)
+                Button(action: onDelete) {
+                    Image(systemName: "trash").font(.system(size: 11, weight: .medium))
+                        .frame(width: 26, height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    .opacity(hover ? 1 : 0.55)
+                    .help("从库中删除「\(title)」")
+                    .accessibilityLabel("从库中删除\(title)")
+            }
+            .padding(.trailing, 4)
+            .background(selected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(hover ? 0.065 : 0),
+                        in: RoundedRectangle(cornerRadius: 7))
+            .onHover { hover = $0 }
+        } else {
+            Button(action: action) {
+                label.padding(.horizontal, 9).frame(height: 32).contentShape(Rectangle())
+            }.buttonStyle(PanelButton(selected: selected))
+                .accessibilityAddTraits(selected ? .isSelected : []).help(title)
+        }
     }
 }
 
