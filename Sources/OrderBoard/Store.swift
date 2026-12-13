@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-enum AppSection: Hashable, CaseIterable {
+enum AppSection: String, Hashable, CaseIterable {
     case sample, production, orders
 
     var title: String {
@@ -10,6 +10,13 @@ enum AppSection: Hashable, CaseIterable {
         case .production: BoardKind.production.label
         case .orders: "订单"
         }
+    }
+
+    func initialKind(in data: Snapshot) -> BoardKind {
+        let fallback = data.boards.first { $0.id == data.defaultBoardID } ?? data.boards.first
+        let desired: BoardKind = self == .production ? .production : .sample
+        if self != .orders, data.boards.contains(where: { $0.kind == desired }) { return desired }
+        return fallback?.kind ?? .sample
     }
 
     var icon: String {
@@ -25,8 +32,11 @@ enum AppSection: Hashable, CaseIterable {
 final class Store {
     private var database: Database?
     var data = Snapshot()
+    let preferences: AppPreferences
+    var showingSettings = false
     var section: AppSection = .sample {
         didSet {
+            showingSettings = false
             if section != .orders { kind = section == .production ? .production : .sample }
         }
     }
@@ -86,6 +96,10 @@ final class Store {
             .sorted { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }
     }
 
+    var menuBarUpcoming: [Card] {
+        upcoming.filter { ($0.due?.daysLeft() ?? Int.max) <= preferences.menuBarUpcomingDays }
+    }
+
     private var version = 0
     private var snapshotDay = Calendar.current.startOfDay(for: .now)
 
@@ -109,16 +123,14 @@ final class Store {
         }
     }
 
-    init(_ provider: any DatabasePathProvider = ApplicationSupportPath()) {
+    init(_ provider: any DatabasePathProvider = ApplicationSupportPath(), preferences: AppPreferences = AppPreferences()) {
+        self.preferences = preferences
         do {
             database = try Database(provider)
             version = try database!.dataVersion()
             data = try database!.snapshot()
-            if data.boards.first(where: { $0.id == data.defaultBoardID })?.kind == .production {
-                section = .production
-                kind = .production
-            }
-            selected = data.defaultBoardID ?? ""
+            kind = preferences.defaultSection.initialKind(in: data)
+            section = preferences.defaultSection == .orders ? .orders : (kind == .production ? .production : .sample)
             remind()
         } catch { self.error = error.localizedDescription }
     }
@@ -186,33 +198,49 @@ final class Store {
     }
 
     private var reminders: Task<Void, Never>?
-    private func remind() {
+    var notificationStatus = "尚未请求"
+
+    func refreshNotificationStatus() async {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral: notificationStatus = "已开启"
+        case .notDetermined: notificationStatus = "尚未请求"
+        default: notificationStatus = "未授权"
+        }
+    }
+
+    func remind() {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         reminders?.cancel()
         let previous = reminders
-        let cards = upcoming
+        let cards = preferences.notificationsEnabled ? upcoming : []
+        let lead = preferences.reminderLeadDays
         reminders = Task {
             await previous?.value
             guard !Task.isCancelled else { return }
             let center = UNUserNotificationCenter.current()
             center.removeAllPendingNotificationRequests()
             let calendar = Calendar.current
-            let dates = cards.compactMap { card -> (Card, Date)? in
+            let now = Date.now
+            let dates = cards.compactMap { card -> (Card, ReminderSchedule)? in
                 guard let due = card.due,
-                      let date = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: due),
-                      date > Date.now else { return nil }
-                return (card, date)
-            }
+                      let plan = ReminderSchedule.plan(for: due, leadDays: lead, now: now, calendar: calendar)
+                else { return nil }
+                return (card, plan)
+            }.sorted { $0.1.date < $1.1.date }
             guard !dates.isEmpty else { return }
             do {
-                guard try await center.requestAuthorization(options: [.alert, .sound]) else { return }
-                for (card, date) in dates.prefix(64) {
+                let granted = try await center.requestAuthorization(options: [.alert, .sound])
+                await self.refreshNotificationStatus()
+                guard granted else { return }
+                for (card, plan) in dates.prefix(64) {
                     guard !Task.isCancelled else { return }
                     let content = UNMutableNotificationContent()
-                    content.title = "订单今日到期"
+                    content.title = plan.title
                     content.body = card.title
                     content.sound = .default
-                    let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+                    let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: plan.date)
                     try await center.add(UNNotificationRequest(identifier: card.id, content: content,
                         trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)))
                 }

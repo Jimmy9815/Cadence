@@ -1,10 +1,10 @@
 import SwiftUI
 
 private enum Naming {
-    case stage(Stage?)
+    case stage(String, Stage?)
     var originalName: String {
         switch self {
-        case .stage(let stage): stage?.name ?? ""
+        case .stage(_, let stage): stage?.name ?? ""
         }
     }
 
@@ -12,7 +12,7 @@ private enum Naming {
 
     var title: String {
         switch self {
-        case .stage(nil): "添加阶段"
+        case .stage(_, nil): "添加阶段"
         case .stage: "重命名阶段"
         }
     }
@@ -46,7 +46,6 @@ struct BoardView: View {
             && BoardFilter.matches($0, client: client, brand: brand, tag: tag)
         }
     }
-    @ViewState private var pendingStageID: String?
     @ViewState private var naming: Naming?
     @ViewState private var name = ""
     @FocusState private var nameFocused: Bool
@@ -95,7 +94,15 @@ struct BoardView: View {
                 .background(Color(nsColor: .windowBackgroundColor))
 
                 Group {
-                    if store.section == .orders {
+                    if store.showingSettings {
+                        SettingsView(store: store, openArchive: { board in
+                            store.selectBoard(board)
+                            archive = ArchiveFilters()
+                        }, editStage: { boardID, stage in
+                            name = stage?.name ?? ""
+                            naming = .stage(boardID, stage)
+                        })
+                    } else if store.section == .orders {
                         ordersContent
                     } else {
                         boardContent
@@ -111,6 +118,9 @@ struct BoardView: View {
             Group {
                 Button("切换侧边栏", action: toggleSidebar)
                     .keyboardShortcut("s", modifiers: [.command, .option])
+                Button("设置") { store.showingSettings = true }
+                    .keyboardShortcut(",", modifiers: .command)
+                    .disabled(showingDialog)
                 Button("聚焦搜索") { searchFocused = true }
                     .keyboardShortcut("f", modifiers: .command)
             }
@@ -196,32 +206,22 @@ struct BoardView: View {
                 GeometryReader { proxy in
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
                     let history = Dictionary(grouping: archived, by: \.stageID)
-                    ScrollViewReader { reader in
-                        BoardScrollView(axes: .horizontal) {
-                            HStack(alignment: .top, spacing: 14) {
-                                ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
-                                    Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
-                                         tint: stage.tint(at: index),
-                                         editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
-                                         historyCount: history[stage.id]?.count ?? 0,
-                                         openHistory: { archive = filteredArchive(stageID: stage.id) }) { name = stage.name; naming = .stage(stage) }
-                                        .frame(width: max(264, (proxy.size.width - 82) / 4))
-                                        .id(stage.id)
-                                }
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.top, 10)
-                            .padding(.bottom, 20)
-                            .frame(height: proxy.size.height)
-                        }
-                        .onChange(of: pendingStageID) { _, target in
-                            guard let target else { return }
-                            withAnimation(.smooth(duration: 0.3)) {
-                                reader.scrollTo(target, anchor: .trailing)
-                            } completion: {
-                                if pendingStageID == target { pendingStageID = nil }
+                    BoardScrollView(axes: .horizontal) {
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
+                                Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
+                                     tint: stage.tint(at: index),
+                                     editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
+                                     historyCount: history[stage.id]?.count ?? 0,
+                                     openHistory: { archive = filteredArchive(stageID: stage.id) }) { name = stage.name; naming = .stage(stage.boardID, stage) }
+                                    .frame(width: max(264, (proxy.size.width - 82) / 4))
+                                    .id(stage.id)
                             }
                         }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 10)
+                        .padding(.bottom, 20)
+                        .frame(height: proxy.size.height)
                     }
                     .coordinateSpace(name: "board")
                     .overlay(alignment: .topLeading) { DragPreview(drag: drag, stages: store.stages) }
@@ -307,9 +307,6 @@ struct BoardView: View {
             .fixedSize()
             .help("当前看板归档库")
 
-            Button("添加阶段") { name = ""; naming = .stage(nil) }
-                .buttonStyle(BoardButton(height: 28))
-                .fixedSize()
             Button("新建订单", systemImage: "plus") {
                 if let first = store.stages.first { editor = Card(boardID: first.boardID, stageID: first.id) }
             }
@@ -380,11 +377,16 @@ struct BoardView: View {
         guard naming?.limit.exceeds(value) == false else { nameFocused = true; return }
         let saved: Bool
         switch naming {
-        case .stage(let existing):
-            var stage = existing ?? Stage(boardID: store.selected, name: value, order: (store.stages.last?.order ?? 0) + 1)
+        case .stage(let boardID, let existing):
+            let stages = store.data.stages.filter { $0.boardID == boardID }
+            guard store.data.boards.contains(where: { $0.id == boardID }),
+                  existing == nil || stages.contains(where: { $0.id == existing?.id }) else {
+                store.error = "看板或阶段已不存在。"
+                return
+            }
+            var stage = existing ?? Stage(boardID: boardID, name: value, order: (stages.last?.order ?? 0) + 1)
             stage.name = value
             saved = store.change { try $0.save(stage) }
-            if saved, existing == nil { pendingStageID = stage.id }
         case nil: return
         }
         if saved { naming = nil }

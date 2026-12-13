@@ -885,3 +885,111 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         #expect(store.selected == production && store.archived.map(\.id) == [b])
     }
 }
+
+@MainActor
+private func withPreferences(_ test: (UserDefaults, AppPreferences) throws -> Void) throws {
+    let suite = "OrderBoard.Tests." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try test(defaults, AppPreferences(defaults: defaults))
+}
+
+@Test @MainActor func preferenceDefaultsAndPersistence() throws {
+    try withPreferences { defaults, p in
+        #expect(p.appearance == .system)
+        #expect(p.appearance.colorScheme == nil)
+        #expect(p.defaultSection == .sample)
+        #expect(p.globalHotkeyEnabled && p.showMenuBarExtra && p.notificationsEnabled)
+        #expect(p.reminderLeadDays == 0 && p.menuBarUpcomingDays == 7)
+        p.appearance = .dark
+        p.defaultSection = .orders
+        p.globalHotkeyEnabled = false
+        p.showMenuBarExtra = false
+        p.notificationsEnabled = false
+        p.reminderLeadDays = 3
+        p.menuBarUpcomingDays = 14
+        let restored = AppPreferences(defaults: defaults)
+        #expect(restored.appearance.colorScheme == .dark)
+        #expect(restored.defaultSection == .orders)
+        #expect(!restored.globalHotkeyEnabled && !restored.showMenuBarExtra && !restored.notificationsEnabled)
+        #expect(restored.reminderLeadDays == 3 && restored.menuBarUpcomingDays == 14)
+    }
+}
+
+@Test @MainActor func invalidPreferencesFallBack() throws {
+    try withPreferences { defaults, p in
+        p.reminderLeadDays = -1
+        p.menuBarUpcomingDays = 20
+        #expect(p.reminderLeadDays == 0 && p.menuBarUpcomingDays == 7)
+        defaults.set("settings", forKey: "defaultSection")
+        defaults.set("auto", forKey: "appearance")
+        defaults.set(2, forKey: "reminderLeadDays")
+        defaults.set(1, forKey: "menuBarUpcomingDays")
+        let restored = AppPreferences(defaults: defaults)
+        #expect(restored.appearance == .system && restored.defaultSection == .sample)
+        #expect(restored.reminderLeadDays == 0 && restored.menuBarUpcomingDays == 7)
+    }
+}
+
+@Test func reminderMorningAndFallback() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+    func date(_ day: Int, _ hour: Int) throws -> Date {
+        try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: day, hour: hour)))
+    }
+    let due = try date(10, 18)
+    let morning = try date(10, 9)
+    for days in [0, 1, 3, 7] {
+        let target = try date(10 - days, 9)
+        let plan = ReminderSchedule.plan(for: due, leadDays: days, now: try date(1, 8), calendar: calendar)
+        #expect(plan?.date == target)
+        #expect(plan?.title == (days == 0 ? "订单今日到期" : "订单还有 \(days) 天到期"))
+        #expect(ReminderSchedule.plan(for: due, leadDays: days, now: morning, calendar: calendar) == nil)
+        if days > 0 {
+            let fallback = ReminderSchedule.plan(for: due, leadDays: days, now: target, calendar: calendar)
+            #expect(fallback?.date == morning && fallback?.title == "订单今日到期")
+        }
+    }
+}
+
+@Test @MainActor func startupWorkspaceAndSettingsNavigation() throws {
+    try withPreferences { _, p in
+        try fixture { path, db, _ in
+            p.defaultSection = .production
+            let store = Store(path, preferences: p)
+            let production = try #require(store.boards.first)
+            #expect(store.section == .production && production.kind == .production)
+            store.showingSettings = true
+            store.selectBoard(production)
+            #expect(!store.showingSettings && store.selected == production.id)
+            store.showingSettings = true
+            store.section = .orders
+            #expect(!store.showingSettings)
+            var sampleOnly = try db.snapshot()
+            sampleOnly.boards.removeAll { $0.kind == .production }
+            #expect(p.defaultSection.initialKind(in: sampleOnly) == .sample)
+            p.defaultSection = .orders
+            #expect(Store(path, preferences: p).section == .orders)
+        }
+    }
+}
+
+@Test @MainActor func menuBarRangeIncludesOverdueAndBoundary() throws {
+    try withPreferences { _, p in
+        try fixture { path, db, card in
+            for days in [-1, 3, 4, 7, 14, 15] {
+                var item = card
+                item.id = UUID().uuidString
+                item.title = String(days)
+                item.due = Calendar.current.date(byAdding: .day, value: days, to: .now)
+                try db.save(item)
+            }
+            let store = Store(path, preferences: p)
+            for days in [3, 7, 14] {
+                p.menuBarUpcomingDays = days
+                let expected = [-1, 3, 4, 7, 14, 15].filter { $0 <= days }.map(String.init)
+                #expect(store.menuBarUpcoming.map(\.title) == expected)
+            }
+        }
+    }
+}

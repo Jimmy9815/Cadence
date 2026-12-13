@@ -69,7 +69,7 @@ struct SidebarView: View {
                             title: section.title,
                             subtitle: subtitle(for: section),
                             icon: section.icon,
-                            selected: store.section == section
+                            selected: !store.showingSettings && store.section == section
                         ) {
                             store.section = section
                         }
@@ -89,6 +89,9 @@ struct SidebarView: View {
                     icon: "square.and.arrow.up",
                     action: onExport
                 )
+                SidebarItemRow(title: "设置", subtitle: nil, icon: "gearshape", selected: store.showingSettings) {
+                    store.showingSettings = true
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
@@ -133,9 +136,9 @@ struct SidebarView: View {
     }
 }
 
-private struct SidebarItemRow: View {
+struct SidebarItemRow: View {
     let title: String
-    let subtitle: String
+    let subtitle: String?
     let icon: String
     let selected: Bool
     let action: () -> Void
@@ -173,10 +176,12 @@ private struct SidebarItemRow: View {
                         .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.85))
                         .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
             }

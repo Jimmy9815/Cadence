@@ -1,0 +1,103 @@
+import SwiftUI
+import ServiceManagement
+
+enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色模式"
+        case .dark: "深色模式"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+@MainActor @Observable
+final class AppPreferences {
+    static let leadOptions = [0, 1, 3, 7]
+    static let upcomingOptions = [3, 7, 14]
+    private let defaults: UserDefaults
+
+    var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
+    var defaultSection: AppSection { didSet { defaults.set(defaultSection.rawValue, forKey: "defaultSection") } }
+    var globalHotkeyEnabled: Bool { didSet { defaults.set(globalHotkeyEnabled, forKey: "globalHotkeyEnabled") } }
+    var showMenuBarExtra: Bool { didSet { defaults.set(showMenuBarExtra, forKey: "showMenuBarExtra") } }
+    var notificationsEnabled: Bool { didSet { defaults.set(notificationsEnabled, forKey: "notificationsEnabled") } }
+
+    private var lead: Int
+    var reminderLeadDays: Int {
+        get { lead }
+        set {
+            lead = Self.leadOptions.contains(newValue) ? newValue : 0
+            defaults.set(lead, forKey: "reminderLeadDays")
+        }
+    }
+    private var range: Int
+    var menuBarUpcomingDays: Int {
+        get { range }
+        set {
+            range = Self.upcomingOptions.contains(newValue) ? newValue : 7
+            defaults.set(range, forKey: "menuBarUpcomingDays")
+        }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        defaultSection = AppSection(rawValue: defaults.string(forKey: "defaultSection") ?? "") ?? .sample
+        globalHotkeyEnabled = defaults.object(forKey: "globalHotkeyEnabled") as? Bool ?? true
+        showMenuBarExtra = defaults.object(forKey: "showMenuBarExtra") as? Bool ?? true
+        notificationsEnabled = defaults.object(forKey: "notificationsEnabled") as? Bool ?? true
+        let days = defaults.integer(forKey: "reminderLeadDays")
+        lead = Self.leadOptions.contains(days) ? days : 0
+        let upcoming = defaults.integer(forKey: "menuBarUpcomingDays")
+        range = Self.upcomingOptions.contains(upcoming) ? upcoming : 7
+    }
+}
+
+struct ReminderSchedule: Sendable {
+    let date: Date
+    let title: String
+
+    static func plan(for due: Date, leadDays: Int, now: Date = .now,
+                     calendar: Calendar = .current) -> Self? {
+        guard let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: due),
+              morning > now else { return nil }
+        if leadDays > 0, let earlier = calendar.date(byAdding: .day, value: -leadDays, to: morning),
+           earlier > now {
+            return Self(date: earlier, title: "订单还有 \(leadDays) 天到期")
+        }
+        return Self(date: morning, title: "订单今日到期")
+    }
+}
+
+@MainActor
+enum LaunchAtLogin {
+    static var isApp: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+    static var enabled: Bool { isApp && SMAppService.mainApp.status == .enabled }
+
+    static func setEnabled(_ value: Bool) -> String? {
+        guard isApp else { return "请从安装的 OrderBoard.app 中设置开机启动。" }
+        do {
+            let service = SMAppService.mainApp
+            if value {
+                if service.status != .requiresApproval { try service.register() }
+                guard enabled else { return "请在系统设置的“登录项”中允许 OrderBoard 自动启动。" }
+            } else {
+                try service.unregister()
+            }
+            return nil
+        } catch {
+            return "无法更改开机启动设置：\(error.localizedDescription)"
+        }
+    }
+}

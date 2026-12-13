@@ -20,12 +20,14 @@ struct OrderBoardApp: App {
         let model = Store()
         _store = State(initialValue: model)
         Task { await model.watchChanges() }
-        model.hotkeyAvailable = HotKey.shared.register(model)
+        HotKey.shared.configure(model)
     }
 
     var body: some Scene {
+        @Bindable var preferences = store.preferences
         Window("业务看板", id: "board") {
             BoardView(store: store)
+                .preferredColorScheme(preferences.appearance.colorScheme)
                 .onReceive(DistributedNotificationCenter.default().publisher(for: OrderCLI.didCommit)) { _ in
                     store.refreshIfChanged()
                 }
@@ -35,11 +37,15 @@ struct OrderBoardApp: App {
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .frame(minWidth: 1015, minHeight: 540)
         }
+        .onChange(of: preferences.globalHotkeyEnabled) { HotKey.shared.configure(store) }
+        .onChange(of: preferences.notificationsEnabled) { store.remind() }
+        .onChange(of: preferences.reminderLeadDays) { store.remind() }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1385, height: 760)
 
-        MenuBarExtra("业务看板", systemImage: "rectangle.split.3x1") {
+        MenuBarExtra("业务看板", systemImage: "rectangle.split.3x1", isInserted: $preferences.showMenuBarExtra) {
             MenuContent(store: store)
+                .preferredColorScheme(preferences.appearance.colorScheme)
         }
         .menuBarExtraStyle(.window)
     }
@@ -52,8 +58,23 @@ private final class HotKey {
     private var panel: NSPanel?
     private weak var store: Store?
 
-    func register(_ store: Store) -> Bool {
+    private var handlerInstalled = false
+
+    func configure(_ store: Store) {
         self.store = store
+        if !store.preferences.globalHotkeyEnabled {
+            if let key, UnregisterEventHotKey(key) == noErr { self.key = nil }
+            store.hotkeyAvailable = false
+            return
+        }
+        let target = GetApplicationEventTarget()
+        if !handlerInstalled { handlerInstalled = installHandler() }
+        guard handlerInstalled else { return }
+        store.hotkeyAvailable = key != nil || RegisterEventHotKey(UInt32(kVK_ANSI_N), UInt32(cmdKey | shiftKey | optionKey),
+            EventHotKeyID(signature: 0x4F424F44, id: 1), target, 0, &key) == noErr
+    }
+
+    private func installHandler() -> Bool {
         var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let target = GetApplicationEventTarget()
         let status = InstallEventHandler(target, { _, event, _ in
@@ -66,13 +87,11 @@ private final class HotKey {
             Task { @MainActor in HotKey.shared.show() }
             return noErr
         }, 1, &type, nil, nil)
-        guard status == noErr else { return false }
-        return RegisterEventHotKey(UInt32(kVK_ANSI_N), UInt32(cmdKey | shiftKey | optionKey),
-            EventHotKeyID(signature: 0x4F424F44, id: 1), target, 0, &key) == noErr
+        return status == noErr
     }
 
     func show() {
-        guard let store else { return }
+        guard let store, store.preferences.globalHotkeyEnabled else { return }
         if panel == nil {
             let window = CapturePanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 155),
                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -142,6 +161,7 @@ private struct Capture: View {
             }
             if let error = store.error { Text(error).font(.caption).foregroundStyle(.red) }
         }
+        .preferredColorScheme(store.preferences.appearance.colorScheme)
         .onAppear {
             focused = true
             panel?.requestClose = requestClose
@@ -190,14 +210,16 @@ private struct MenuContent: View {
             HStack {
                 Text("业务看板").font(.headline)
                 Spacer()
-                Text(store.hotkeyAvailable ? "⌥⇧⌘N" : "快捷键不可用").foregroundStyle(.secondary)
+                if store.preferences.globalHotkeyEnabled {
+                    Text(store.hotkeyAvailable ? "⌥⇧⌘N" : "快捷键不可用").foregroundStyle(.secondary)
+                }
             }
             Capture(store: store)
             Divider()
             Text("交期提醒 · 全部看板").font(.subheadline.bold())
             TimelineView(.periodic(from: .now, by: 60)) { _ in
-                let cards = store.upcoming.filter { ($0.due?.daysLeft() ?? 99) <= 7 }
-                if cards.isEmpty { Text("暂无逾期或一周内到期的订单").foregroundStyle(.secondary) }
+                let cards = store.menuBarUpcoming
+                if cards.isEmpty { Text("暂无逾期或\(store.preferences.menuBarUpcomingDays) 天内到期的订单").foregroundStyle(.secondary) }
                 else {
                     ScrollView {
                         ForEach(cards) { card in
