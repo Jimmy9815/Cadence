@@ -57,35 +57,42 @@ struct BoardView: View {
     }
 
     private func toggleSidebar() {
-        withAnimation(.easeOut(duration: 0.18)) {
+        withAnimation(.smooth(duration: 0.24)) {
             sidebarVisible.toggle()
+        }
+        if sidebarVisible {
+            expandHovering = false
         }
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            if sidebarVisible {
-                SidebarView(
-                    store: store,
-                    onCollapse: toggleSidebar,
-                    onExport: { store.export() }
-                )
-                .disabled(showingDialog)
-                .accessibilityHidden(showingDialog)
-                .transition(.move(edge: .leading))
-            }
+            SidebarView(
+                store: store,
+                onCollapse: toggleSidebar,
+                onExport: { store.export() }
+            )
+            .frame(width: 212)
+            .opacity(sidebarVisible ? 1 : 0)
+            .frame(width: sidebarVisible ? 212 : 0, alignment: .trailing)
+            .clipped()
+            .allowsHitTesting(sidebarVisible && !showingDialog)
+            .disabled(showingDialog || !sidebarVisible)
+            .accessibilityHidden(showingDialog || !sidebarVisible)
 
             VStack(spacing: 0) {
-                if !sidebarVisible {
-                    HStack(spacing: 0) {
-                        expandSidebarButton
-                        Spacer()
-                    }
-                    .padding(.leading, 76)
-                    .padding(.trailing, 10)
-                    .frame(height: 29)
-                    .background(Color(nsColor: .windowBackgroundColor))
+                HStack(spacing: 0) {
+                    expandSidebarButton
+                        .opacity(sidebarVisible ? 0 : 1)
+                        .allowsHitTesting(!sidebarVisible && !showingDialog)
+                        .accessibilityHidden(sidebarVisible || showingDialog)
+                    Spacer()
                 }
+                .padding(.leading, 76)
+                .padding(.trailing, 10)
+                .frame(height: 29)
+                .background(Color(nsColor: .windowBackgroundColor))
+
                 Group {
                     if store.section == .orders {
                         ordersContent
@@ -169,7 +176,7 @@ struct BoardView: View {
                 Spacer()
             }
             .padding(.horizontal, 20)
-            .padding(.top, sidebarVisible ? 12 : 4)
+            .padding(.top, 4)
             .padding(.bottom, 4)
             .background(Color(nsColor: .windowBackgroundColor))
 
@@ -299,7 +306,7 @@ struct BoardView: View {
             .disabled(store.stages.isEmpty)
         }
         .padding(.horizontal, 20)
-        .padding(.top, sidebarVisible ? 12 : 4)
+        .padding(.top, 4)
         .padding(.bottom, 4)
         .background(Color(nsColor: .windowBackgroundColor))
     }
