@@ -92,7 +92,7 @@ struct CardEditor: View {
             }.padding(20)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 17) {
+                VStack(alignment: .leading, spacing: 13) {
                     fields
                     Divider()
                     if store.data.boards.first(where: { $0.id == card.boardID })?.kind == .production {
@@ -108,69 +108,77 @@ struct CardEditor: View {
             }
         }
         .frame(width: 650).frame(maxHeight: 630)
-        .onAppear { titleFocused = card.title.isEmpty }
+        .task(id: phase) {
+            guard isNew, phase == .visible else { return }
+            await Task.yield()
+            guard !Task.isCancelled, card.title.isEmpty else { return }
+            titleFocused = true
+        }
     }
 
     private func row<Content: View>(_ title: String, _ symbol: String,
                                      @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 9) {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
                 Image(systemName: symbol).frame(width: 17)
                 Text(title)
-            }.foregroundStyle(.secondary).frame(width: 103, alignment: .leading)
+            }.foregroundStyle(.secondary).frame(width: 76, alignment: .leading)
             content()
-            Spacer(minLength: 0)
-        }.frame(minHeight: 34)
+        }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
     }
 
     private var fields: some View {
         VStack(spacing: 5) {
-            row("客户", "person") {
-                NamePicker(label: "客户", value: $card.client, names: store.data.cards.map(\.client),
-                           onDelete: deleteClient)
-                    .accessibilityIdentifier("order.client")
+            HStack(spacing: 14) {
+                row("客户", "person") {
+                    NamePicker(label: "客户", value: $card.client, names: store.data.cards.map(\.client),
+                               onDelete: deleteClient)
+                        .accessibilityIdentifier("order.client")
+                }.frame(width: 270)
+                row("品牌", "building.2") {
+                    NamePicker(label: "品牌", value: $card.brand, names: store.data.cards.map(\.brand),
+                               onDelete: deleteBrand)
+                        .accessibilityIdentifier("order.brand")
+                }
             }
-            row("品牌", "building.2") {
-                NamePicker(label: "品牌", value: $card.brand, names: store.data.cards.map(\.brand),
-                           onDelete: deleteBrand)
-                    .accessibilityIdentifier("order.brand")
-            }
-            row("阶段", "square.stack.3d.up") {
-                let index = store.stages.firstIndex { $0.id == card.stageID }
-                let stage = index.map { store.stages[$0] }
-                let tint = stage?.tint(at: index ?? 0) ?? .secondary
-                BoardDropdown {
-                    HStack(spacing: 8) {
-                        Circle().fill(tint).frame(width: 8, height: 8)
-                        Text(stage?.name ?? "选择阶段").lineLimit(1)
-                        DisclosureMark()
-                    }.padding(.horizontal, 10).frame(height: 29)
-                        .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
-                } content: { close in
-                    PanelList(count: store.stages.count) {
-                        ForEach(Array(store.stages.enumerated()), id: \.element.id) { i, item in
-                            PanelRow(title: item.name, dot: item.tint(at: i), selected: item.id == card.stageID) {
-                                card.stageID = item.id
-                                close()
+            HStack(spacing: 14) {
+                row("阶段", "square.stack.3d.up") {
+                    let index = store.stages.firstIndex { $0.id == card.stageID }
+                    let stage = index.map { store.stages[$0] }
+                    let tint = stage?.tint(at: index ?? 0) ?? .secondary
+                    BoardDropdown {
+                        HStack(spacing: 8) {
+                            Circle().fill(tint).frame(width: 8, height: 8)
+                            Text(stage?.name ?? "选择阶段").lineLimit(1)
+                            DisclosureMark()
+                        }.padding(.horizontal, 10).frame(height: 29)
+                            .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+                    } content: { close in
+                        PanelList(count: store.stages.count) {
+                            ForEach(Array(store.stages.enumerated()), id: \.element.id) { i, item in
+                                PanelRow(title: item.name, dot: item.tint(at: i), selected: item.id == card.stageID) {
+                                    card.stageID = item.id
+                                    close()
+                                }
                             }
                         }
                     }
-                }
-            }
-            row("优先级", "flag") {
-                HStack(spacing: 7) {
-                    ForEach(Priority.allCases, id: \.self) { priority in
-                        let selected = priority == card.priority
-                        Button { card.priority = priority } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: selected ? "checkmark" : "flag.fill")
-                                    .font(.caption.weight(.bold)).foregroundStyle(priority.tint)
-                                Text(priority.label).fontWeight(selected ? .semibold : .regular)
-                            }.frame(width: 70, height: 27)
-                                .background(selected ? priority.tint.opacity(0.13) : Color.secondary.opacity(0.055), in: Capsule())
-                                .overlay(Capsule().strokeBorder(selected ? priority.tint.opacity(0.45) : .clear))
-                                .contentShape(Capsule())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }.frame(width: 270)
+                row("优先级", "flag") {
+                    HStack(spacing: 4) {
+                        ForEach(Priority.allCases, id: \.self) { priority in
+                            let selected = priority == card.priority
+                            Button { card.priority = priority } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: selected ? "checkmark" : "flag.fill")
+                                        .font(.caption.weight(.bold)).foregroundStyle(priority.tint)
+                                    Text(priority.label).fontWeight(selected ? .semibold : .regular)
+                                }.frame(width: 55, height: 27)
+                                    .background(selected ? priority.tint.opacity(0.13) : Color.secondary.opacity(0.055), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(selected ? priority.tint.opacity(0.45) : .clear))
+                                    .contentShape(Capsule())
+                            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                        }
                     }
                 }
             }

@@ -39,8 +39,9 @@ struct NamePicker: View {
             HStack(spacing: 8) {
                 Text(value.isEmpty ? label + "名称" : value)
                     .foregroundStyle(value.isEmpty ? .tertiary : .primary).lineLimit(1)
-                DisclosureMark()
-            }.fixedSize(horizontal: true, vertical: false).padding(.horizontal, 8).frame(height: 30)
+                Spacer(minLength: 0)
+                DisclosureMark().fixedSize()
+            }.padding(.horizontal, 8).frame(height: 30)
         } content: { close in
             NameMenu(label: label, value: value, names: names, onDelete: onDelete) { value = $0; close() }
         }.accessibilityLabel(label).accessibilityValue(value.isEmpty ? "未选择" : value)

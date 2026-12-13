@@ -63,6 +63,60 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     }
 }
 
+@Test func stageRemovalReportsOrderCountsAndProtectsLastStage() throws {
+    try fixture { _, db, card in
+        let stages = try db.snapshot().stages.filter { $0.boardID == card.boardID }
+        let stage = try #require(stages.first)
+        func expectFailure(_ message: String) throws {
+            do {
+                try db.remove(stage)
+                Issue.record("不应删除阶段")
+            } catch let error as BoardError {
+                #expect(error.message == message)
+            }
+        }
+
+        try db.save(card)
+        try expectFailure("该阶段仍有 1 单进行中订单，请先移出。")
+        for title in ["归档一", "归档二"] {
+            try db.save(Card(boardID: card.boardID, stageID: stage.id, title: title, archived: true))
+        }
+        try expectFailure("该阶段仍有 1 单进行中及 2 单归档订单，请先移出。")
+        try db.delete(card)
+        try expectFailure("该阶段仍有 2 单归档订单，请先移出。")
+        for other in stages.dropFirst() { try db.remove(other) }
+        try expectFailure("请至少保留一个阶段。")
+        #expect(try db.snapshot().cards.count == 2)
+    }
+}
+
+@Test func stageRemovalCountsAutomaticallyArchivedOrders() throws {
+    try fixture { _, db, original in
+        let done = try #require(db.snapshot().stages.first { $0.boardID == original.boardID && $0.done })
+        var card = original
+        card.stageID = done.id
+        try db.save(card, now: Date(timeIntervalSince1970: 0))
+        do {
+            try db.remove(done)
+            Issue.record("不应删除含自动归档订单的阶段")
+        } catch let error as BoardError {
+            #expect(error.message == "该阶段仍有 1 单归档订单，请先移出。")
+        }
+    }
+}
+
+@Test func sampleSubtitleSkipsMissingFields() {
+    var card = Card(boardID: "sample", stageID: "stage", title: "款式")
+    #expect(SampleLinks.subtitle(card, stage: nil).isEmpty)
+    card.client = "客户"
+    card.brand = "  "
+    #expect(SampleLinks.subtitle(card, stage: "打样") == "客户 · 打样")
+    card.brand = "品牌"
+    let due = Date(timeIntervalSince1970: 1800000000)
+    card.due = due
+    #expect(SampleLinks.subtitle(card, stage: "打样") == "客户 · 品牌 · 打样 · " + due.formatted(date: .numeric, time: .omitted))
+}
+
 @Test func moveArchiveRestoreDelete() throws {
     try fixture { _, db, original in
         var card = original

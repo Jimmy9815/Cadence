@@ -46,6 +46,7 @@ struct BoardView: View {
             && BoardFilter.matches($0, client: client, brand: brand, tag: tag)
         }
     }
+    @ViewState private var pendingStageID: String?
     @ViewState private var naming: Naming?
     @ViewState private var name = ""
     @FocusState private var nameFocused: Bool
@@ -109,7 +110,7 @@ struct BoardView: View {
         .background {
             Group {
                 Button("切换侧边栏", action: toggleSidebar)
-                    .keyboardShortcut("\\", modifiers: .command)
+                    .keyboardShortcut("s", modifiers: [.command, .option])
                 Button("聚焦搜索") { searchFocused = true }
                     .keyboardShortcut("f", modifiers: .command)
             }
@@ -128,9 +129,10 @@ struct BoardView: View {
                             close: { self.naming = nil }) {
                     VStack(alignment: .leading, spacing: 16) {
                         Text(naming.title).font(.headline)
-                        TextField("名称", text: $name).focused($nameFocused).onSubmit(saveName)
+                        TextField("名称", text: $name).dialogField().focused($nameFocused).onSubmit(saveName)
                         LimitWarning(limit: naming.limit, text: name)
                         Button("保存", action: saveName)
+                            .buttonStyle(BoardButton(primary: true))
                             .keyboardShortcut(.defaultAction).disabled(!canSaveName)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }.padding(20).frame(width: 340).onAppear { nameFocused = true }
@@ -161,7 +163,7 @@ struct BoardView: View {
         }
         .buttonStyle(.plain)
         .onHover { expandHovering = $0 }
-        .help("展开侧边栏 (⌘\\)")
+        .help("展开侧边栏 (⌥⌘S)")
         .accessibilityLabel("展开侧边栏")
     }
 
@@ -181,7 +183,7 @@ struct BoardView: View {
             .background(Color(nsColor: .windowBackgroundColor))
 
             ContentUnavailableView("订单", systemImage: "list.clipboard",
-                description: Text("P1 将接入 Excel 订单导入与出货进度看板。"))
+                description: Text("订单导入与出货进度看板开发中。"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
@@ -194,21 +196,32 @@ struct BoardView: View {
                 GeometryReader { proxy in
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
                     let history = Dictionary(grouping: archived, by: \.stageID)
-                    BoardScrollView(axes: .horizontal) {
-                        HStack(alignment: .top, spacing: 14) {
-                            ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
-                                Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
-                                     tint: stage.tint(at: index),
-                                     editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
-                                     historyCount: history[stage.id]?.count ?? 0,
-                                     openHistory: { archive = filteredArchive(stageID: stage.id) }) { name = stage.name; naming = .stage(stage) }
-                                    .frame(width: max(264, (proxy.size.width - 82) / 4))
+                    ScrollViewReader { reader in
+                        BoardScrollView(axes: .horizontal) {
+                            HStack(alignment: .top, spacing: 14) {
+                                ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
+                                    Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
+                                         tint: stage.tint(at: index),
+                                         editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
+                                         historyCount: history[stage.id]?.count ?? 0,
+                                         openHistory: { archive = filteredArchive(stageID: stage.id) }) { name = stage.name; naming = .stage(stage) }
+                                        .frame(width: max(264, (proxy.size.width - 82) / 4))
+                                        .id(stage.id)
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.top, 10)
+                            .padding(.bottom, 20)
+                            .frame(height: proxy.size.height)
+                        }
+                        .onChange(of: pendingStageID) { _, target in
+                            guard let target else { return }
+                            withAnimation(.smooth(duration: 0.3)) {
+                                reader.scrollTo(target, anchor: .trailing)
+                            } completion: {
+                                if pendingStageID == target { pendingStageID = nil }
                             }
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 10)
-                        .padding(.bottom, 20)
-                        .frame(height: proxy.size.height)
                     }
                     .coordinateSpace(name: "board")
                     .overlay(alignment: .topLeading) { DragPreview(drag: drag, stages: store.stages) }
@@ -371,6 +384,7 @@ struct BoardView: View {
             var stage = existing ?? Stage(boardID: store.selected, name: value, order: (store.stages.last?.order ?? 0) + 1)
             stage.name = value
             saved = store.change { try $0.save(stage) }
+            if saved, existing == nil { pendingStageID = stage.id }
         case nil: return
         }
         if saved { naming = nil }
@@ -714,22 +728,29 @@ private struct Face: View {
     private var countdown: Date? { card.countdownDate(in: stage) }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: 5) {
                 Text(card.title).font(.system(size: 15, weight: .semibold)).lineLimit(3)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
                 if stage.done {
-                    Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle").foregroundStyle(.green).fixedSize()
                 } else {
                     Text(card.priority.label).badge(card.priority.tint).fixedSize()
                 }
             }
-            if !card.client.isEmpty || !card.brand.isEmpty || countdown != nil {
-                HStack {
-                    if !card.client.isEmpty { Text(card.client).badge(.indigo).lineLimit(1) }
-                    if !card.brand.isEmpty { Text(card.brand).badge(.teal).lineLimit(1) }
-                    Spacer()
-                    if let date = countdown { DueBadge(date: date).fixedSize() }
+            if let date = countdown {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) {
+                        names
+                        Spacer(minLength: 0)
+                        DueBadge(date: date).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        names
+                        DueBadge(date: date)
+                    }
                 }
+            } else if !card.client.isEmpty || !card.brand.isEmpty {
+                names
             }
             if !card.tags.isEmpty {
                 Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -751,10 +772,29 @@ private struct Face: View {
                 }.font(.caption).foregroundStyle(.secondary)
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if stage.done {
+                    RoundedRectangle(cornerRadius: 11).fill(Color.green.opacity(0.055))
+                        .strokeBorder(Color.green.opacity(0.2))
+                }
+            }
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
             .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-            .saturation(stage.done ? 0.4 : 1)
-            .opacity(stage.done ? 0.65 : 1)
+    }
+
+    private var names: some View {
+        HStack(spacing: 5) {
+            if !card.client.isEmpty { Text(card.client).badge(.indigo).lineLimit(1).help(card.client) }
+            if !card.brand.isEmpty { Text(card.brand).badge(.teal).lineLimit(1).help(card.brand) }
+        }
+    }
+}
+
+private extension View {
+    func dialogField() -> some View {
+        textFieldStyle(.plain)
+            .padding(.horizontal, 10).frame(height: 31)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
     }
 }
 
@@ -781,8 +821,8 @@ private struct Archive: View {
         VStack {
             HStack {
                 Text(filters.stageID == nil ? "归档库" : "历史归档").font(.title2.bold())
-                TextField("搜索当前看板", text: $filters.query)
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                TextField("搜索当前看板", text: $filters.query).dialogField()
+                Button("完成", action: dismiss).buttonStyle(BoardButton(primary: true)).keyboardShortcut(.cancelAction)
             }.padding()
             let summary = filters.summary
             if !summary.isEmpty || !filters.query.trimmed.isEmpty {
@@ -790,6 +830,7 @@ private struct Archive: View {
                     Text(summary).foregroundStyle(.secondary).lineLimit(2).help(summary)
                     Spacer()
                     Button("清除筛选") { filters = ArchiveFilters(stageID: filters.stageID) }
+                        .buttonStyle(BoardButton(height: 28))
                 }.padding(.horizontal)
             }
             let rows = store.archived.filter {
@@ -807,7 +848,7 @@ private struct Archive: View {
                     }
                     Button("恢复") { if store.update(card, archived: false) { dismiss() } }
                     Button("永久删除", role: .destructive) { store.delete(card) }
-                }.padding(.vertical, 5)
+                }.buttonStyle(BoardButton(height: 28)).padding(.vertical, 5)
             }.overlay { if rows.isEmpty { ContentUnavailableView("暂无匹配订单", systemImage: "archivebox") } }
         }.frame(width: 630, height: 440)
     }

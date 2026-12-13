@@ -8,8 +8,9 @@ struct SampleLinks: View {
     @ViewState private var preview: Card?
 
     var body: some View {
-        let boards = Dictionary(uniqueKeysWithValues: data.boards.filter { $0.kind == .sample }.map { ($0.id, $0.name) })
-        let samples = data.cards.filter { boards[$0.boardID] != nil }
+        let boards = Set(data.boards.filter { $0.kind == .sample }.map(\.id))
+        let stages = Dictionary(uniqueKeysWithValues: data.stages.map { ($0.id, $0.name) })
+        let samples = data.cards.filter { boards.contains($0.boardID) }
         let linked = Set(ids)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -32,7 +33,7 @@ struct SampleLinks: View {
                                 HStack {
                                     Image(systemName: linked.contains(sample.id) ? "checkmark.circle.fill" : "circle")
                                         .foregroundStyle(Color.accentColor)
-                                    summary(sample, board: boards[sample.boardID])
+                                    summary(sample, stage: stages[sample.stageID])
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         }
@@ -44,7 +45,7 @@ struct SampleLinks: View {
             ForEach(samples.filter { linked.contains($0.id) }) { sample in
                 HStack {
                     Button { preview = sample } label: {
-                        summary(sample, board: boards[sample.boardID])
+                        summary(sample, stage: stages[sample.stageID])
                     }.buttonStyle(.plain).help("查看样品开发资料")
                     Button("取消关联", systemImage: "xmark.circle") { unlink(sample) }
                         .labelStyle(.iconOnly).buttonStyle(.borderless).help("取消关联")
@@ -58,12 +59,20 @@ struct SampleLinks: View {
 
     private func unlink(_ card: Card) { ids.removeAll { $0 == card.id } }
 
-    private func summary(_ card: Card, board: String?) -> some View {
+    nonisolated static func subtitle(_ card: Card, stage: String?) -> String {
+        let due = card.due?.formatted(date: .numeric, time: .omitted)
+        return [card.client, card.brand, stage ?? "", due ?? ""]
+            .map(\.trimmed).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func summary(_ card: Card, stage: String?) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(card.title).lineLimit(1)
-                Text([board ?? "", card.client, card.brand].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                let detail = Self.subtitle(card, stage: stage)
+                if !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(detail)
+                }
             }
             Spacer()
             if card.archived {

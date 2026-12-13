@@ -124,7 +124,7 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
             .onHover { collapseHovering = $0 }
-            .help("收起侧边栏 (⌘\\)")
+            .help("收起侧边栏 (⌥⌘S)")
             .accessibilityLabel("收起侧边栏")
         }
         .padding(.leading, 76)

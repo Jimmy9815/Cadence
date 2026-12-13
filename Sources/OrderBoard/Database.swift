@@ -251,11 +251,28 @@ final class Database {
     }
 
     func remove(_ stage: Stage) throws {
-        try run("""
-        DELETE FROM columns WHERE id=? AND EXISTS(SELECT 1 FROM columns WHERE board_id=? AND id<>?)
-        AND NOT EXISTS(SELECT 1 FROM cards WHERE column_id=?)
-        """, stage.id, stage.boardID, stage.id, stage.id)
-        guard sqlite3_changes(db) == 1 else { throw BoardError("请保留至少一个阶段，并先移走该阶段的所有订单（含归档）。") }
+        try transaction {
+            try run("""
+            DELETE FROM columns WHERE id=? AND board_id=?
+            AND EXISTS(SELECT 1 FROM columns WHERE board_id=? AND id<>?)
+            AND NOT EXISTS(SELECT 1 FROM cards WHERE column_id=?)
+            """, stage.id, stage.boardID, stage.boardID, stage.id, stage.id)
+            guard sqlite3_changes(db) == 0 else { return }
+
+            // Use the same automatic archive policy as the board.
+            let data = try readSnapshot(now: .now)
+            let stages = data.stages.filter { $0.boardID == stage.boardID }
+            guard stages.contains(where: { $0.id == stage.id }) else { throw BoardError("该阶段已不存在。") }
+            guard stages.count > 1 else { throw BoardError("请至少保留一个阶段。") }
+            let cards = data.cards.filter { $0.stageID == stage.id }
+            let archived = cards.filter(\.archived).count
+            let active = cards.count - archived
+            let counts = [
+                active > 0 ? "\(active) 单进行中" : nil,
+                archived > 0 ? "\(archived) 单归档" : nil
+            ].compactMap { $0 }.joined(separator: "及 ")
+            throw BoardError("该阶段仍有 \(counts)订单，请先移出。")
+        }
     }
 
     // A GUI draft may predate an external CLI edit.
