@@ -166,7 +166,7 @@ struct SidebarItemRow: View {
             HStack(spacing: 8) {
                 Capsule()
                     .fill(selected ? Color.accentColor : .clear)
-                    .frame(width: 3, height: 18)
+                    .frame(width: 3, height: subtitle == nil ? 15 : 18)
                 Image(systemName: icon)
                     .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Color.primary : Color.secondary)
@@ -187,7 +187,7 @@ struct SidebarItemRow: View {
             }
             .padding(.leading, 5)
             .padding(.trailing, 9)
-            .padding(.vertical, 7)
+            .padding(.vertical, subtitle == nil ? 6.5 : 7)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(backgroundFill)
@@ -215,6 +215,8 @@ private struct SidebarUtilityRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
+                Color.clear
+                    .frame(width: 3, height: 15)
                 Image(systemName: icon)
                     .font(.system(size: 12.5))
                     .frame(width: 16)
@@ -224,11 +226,12 @@ private struct SidebarUtilityRow: View {
                 Spacer(minLength: 4)
             }
             .foregroundStyle(hovering ? Color.primary : Color.secondary)
-            .padding(.horizontal, 10)
+            .padding(.leading, 5)
+            .padding(.trailing, 9)
             .padding(.vertical, 6.5)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(hovering ? (colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.045)) : .clear)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(hovering ? (colorScheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.04)) : .clear)
             )
             .contentShape(Rectangle())
         }

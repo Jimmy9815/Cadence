@@ -21,6 +21,7 @@ struct OrderBoardApp: App {
         _store = State(initialValue: model)
         Task { await model.watchChanges() }
         HotKey.shared.configure(model)
+        NSApp?.appearance = model.preferences.appearance.nsAppearance
     }
 
     var body: some Scene {
@@ -28,6 +29,7 @@ struct OrderBoardApp: App {
         Window("业务看板", id: "board") {
             BoardView(store: store)
                 .preferredColorScheme(preferences.appearance.colorScheme)
+                .onAppear { NSApp?.appearance = preferences.appearance.nsAppearance }
                 .onReceive(DistributedNotificationCenter.default().publisher(for: OrderCLI.didCommit)) { _ in
                     store.refreshIfChanged()
                 }
@@ -37,6 +39,7 @@ struct OrderBoardApp: App {
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .frame(minWidth: 1015, minHeight: 540)
         }
+        .onChange(of: preferences.appearance) { NSApp?.appearance = preferences.appearance.nsAppearance }
         .onChange(of: preferences.globalHotkeyEnabled) { HotKey.shared.configure(store) }
         .onChange(of: preferences.notificationsEnabled) { store.remind() }
         .onChange(of: preferences.reminderLeadDays) { store.remind() }

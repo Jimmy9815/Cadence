@@ -81,17 +81,29 @@ struct BoardView: View {
             .accessibilityHidden(showingDialog || !sidebarVisible)
 
             VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    expandSidebarButton
-                        .opacity(sidebarVisible ? 0 : 1)
-                        .allowsHitTesting(!sidebarVisible && !showingDialog)
-                        .accessibilityHidden(sidebarVisible || showingDialog)
+                HStack(spacing: 8) {
+                    if !sidebarVisible {
+                        expandSidebarButton
+                            .allowsHitTesting(!showingDialog)
+                            .accessibilityHidden(showingDialog)
+                    }
+                    if store.showingSettings {
+                        Text("设置")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.leading, sidebarVisible ? 20 : 0)
+                    }
                     Spacer()
                 }
-                .padding(.leading, 76)
-                .padding(.trailing, 10)
+                .padding(.leading, sidebarVisible ? 0 : 76)
+                .padding(.trailing, 12)
                 .frame(height: 29)
                 .background(Color(nsColor: .windowBackgroundColor))
+                .overlay(alignment: .bottom) {
+                    if store.showingSettings {
+                        hairline.frame(height: 1)
+                    }
+                }
 
                 Group {
                     if store.showingSettings {

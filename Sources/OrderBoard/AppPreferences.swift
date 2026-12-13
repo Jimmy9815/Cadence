@@ -19,6 +19,30 @@ enum AppAppearance: String, CaseIterable {
         case .dark: .dark
         }
     }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .system: "自动适配 macOS 外观"
+        case .light: "始终使用浅色界面"
+        case .dark: "始终使用深色界面"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon"
+        }
+    }
 }
 
 @MainActor @Observable

@@ -15,9 +15,9 @@ private enum SettingsPage: String, CaseIterable {
 
     var detail: String {
         switch self {
-        case .general: "选择外观、启动视图和与 macOS 的集成方式。"
-        case .boards: "设置各看板的归档周期，查看订单数量并管理阶段。"
-        case .notifications: "设置交期通知时间和菜单栏中显示的订单范围。"
+        case .general: "管理外观模式、默认启动视图与系统集成。"
+        case .boards: "统一配置各看板自动归档规则、归档库与阶段。"
+        case .notifications: "配置交期系统通知时间与菜单栏临期范围。"
         }
     }
 }
@@ -27,220 +27,520 @@ struct SettingsView: View {
     let openArchive: (Board) -> Void
     let editStage: (String, Stage?) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var phase
     @ViewState private var page = SettingsPage.general
     @ViewState private var boardID = ""
     @ViewState private var login = LaunchAtLogin.enabled
     @ViewState private var loginError: String?
-    @Environment(\.scenePhase) private var phase
+
+    private var hairline: Color {
+        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)
+    }
+
+    private var navBackground: Color {
+        colorScheme == .dark ? Color.white.opacity(0.015) : Color.black.opacity(0.015)
+    }
+
+    private var cardFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.038) : Color.white.opacity(0.78)
+    }
+
+    private var cardStroke: Color {
+        colorScheme == .dark ? Color.white.opacity(0.085) : Color.black.opacity(0.075)
+    }
+
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text("设置").font(.system(size: 15, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading).padding(.horizontal, 20)
-            Divider()
-            HStack(spacing: 0) {
-                VStack(spacing: 5) {
-                    ForEach(SettingsPage.allCases, id: \.self) { item in
-                        SidebarItemRow(title: item.rawValue, subtitle: nil, icon: item.icon,
-                                       selected: item == page) { page = item }
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(SettingsPage.allCases, id: \.self) { item in
+                    SidebarItemRow(
+                        title: item.rawValue,
+                        subtitle: nil,
+                        icon: item.icon,
+                        selected: item == page
+                    ) {
+                        page = item
                     }
-                    Spacer()
-                    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-                    Text("版本 \(version ?? "1.0")").font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 18).frame(width: 184)
-                .background(Color.primary.opacity(0.025))
-                Color.primary.opacity(0.1).frame(width: 1)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(page.rawValue).font(.title.bold())
-                            Text(page.detail).foregroundStyle(.secondary)
-                        }
-                        switch page {
-                        case .general: general
-                        case .boards: boards
-                        case .notifications: notifications
-                        }
-                    }
-                    .frame(maxWidth: 660, alignment: .leading)
-                    .padding(28).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .id(page)
+                Spacer()
+                Text("OrderBoard \(appVersion)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary.opacity(0.8))
+                    .padding(.leading, 16)
+                    .padding(.bottom, 4)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 14)
+            .frame(width: 184, alignment: .leading)
+            .background(navBackground)
+
+            hairline.frame(width: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(page.rawValue)
+                            .font(.system(size: 20, weight: .semibold))
+                        Text(page.detail)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    switch page {
+                    case .general: general
+                    case .boards: boards
+                    case .notifications: notifications
+                    }
+                }
+                .frame(maxWidth: 660, alignment: .leading)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .id(page)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .onChange(of: phase) { if phase == .active { login = LaunchAtLogin.enabled } }
-    }
-
-    private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title).font(.headline)
-            VStack(alignment: .leading, spacing: 12, content: content)
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.1)))
+        .dropdownHost()
+        .onChange(of: phase) {
+            if phase == .active {
+                login = LaunchAtLogin.enabled
+            }
         }
     }
 
-    private func row<Control: View>(_ title: String, _ detail: String? = nil,
-                                    @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).lineLimit(2)
-                if let detail { Text(detail).font(.callout).foregroundStyle(.secondary) }
+    // MARK: - Section Primitives
+
+    private func card<Content: View>(
+        _ title: String,
+        subtitle: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
             }
-            Spacer(minLength: 0)
-            control().labelsHidden().fixedSize().accessibilityLabel(title)
-        }.frame(minHeight: 28)
+            VStack(alignment: .leading, spacing: 0, content: content)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(cardFill)
+                        .shadow(color: colorScheme == .light ? Color.black.opacity(0.03) : .clear, radius: 3, y: 1)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(cardStroke, lineWidth: 1)
+                )
+        }
     }
+
+    private var rowDivider: some View {
+        hairline.frame(height: 1).padding(.vertical, 12)
+    }
+
+    private func settingRow<Control: View>(
+        _ title: String,
+        subtitle: String? = nil,
+        statusDot: Color? = nil,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                if let subtitle {
+                    HStack(spacing: 5) {
+                        if let statusDot {
+                            Circle()
+                                .fill(statusDot)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            Spacer(minLength: 12)
+            control()
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel(title)
+        }
+        .frame(minHeight: 28)
+    }
+
+    private func dropdownButton(title: String, width: CGFloat = 120) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            DisclosureMark()
+        }
+        .padding(.horizontal, 10)
+        .frame(width: width, height: 28)
+        .background(
+            colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.045),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(hairline, lineWidth: 0.75)
+        )
+    }
+
+    // MARK: - 1. 通用
 
     private var general: some View {
         @Bindable var preferences = store.preferences
-        let status = !preferences.globalHotkeyEnabled ? "已关闭" :
-            (store.hotkeyAvailable ? "已启用" : "快捷键已被其他应用占用")
+        let hotkeyDot: Color = !preferences.globalHotkeyEnabled
+            ? .secondary.opacity(0.6)
+            : (store.hotkeyAvailable ? .green : .orange)
+        let hotkeyStatus = !preferences.globalHotkeyEnabled
+            ? "已关闭"
+            : (store.hotkeyAvailable ? "已启用，任意界面按下即可快速新建订单" : "快捷键已被其他应用占用")
+
         return Group {
-            card("外观与启动") {
-                Text("外观模式")
-                HStack(spacing: 10) {
+            card("外观模式") {
+                VStack(spacing: 8) {
                     ForEach(AppAppearance.allCases, id: \.self) { mode in
-                        let selected = preferences.appearance == mode
-                        Button {
+                        AppearanceOptionCard(
+                            mode: mode,
+                            selected: preferences.appearance == mode
+                        ) {
                             preferences.appearance = mode
-                        } label: {
-                            HStack {
-                                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                                    .foregroundStyle(selected ? Color.accentColor : .secondary)
-                                Text(mode.title)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(Color.accentColor.opacity(selected ? 0.09 : 0))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(
-                                selected ? Color.accentColor : Color.primary.opacity(0.14),
-                                lineWidth: selected ? 1.5 : 1))
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                Divider()
-                row("启动默认视图") {
-                    Picker("启动默认视图", selection: $preferences.defaultSection) {
-                        ForEach(AppSection.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.frame(width: 140)
-                }
             }
-            card("系统集成") {
-                row("全局快捷新建  ⌥⇧⌘N", status) {
+
+            card("启动与系统集成") {
+                settingRow("启动默认视图", subtitle: "打开业务看板时默认进入的工作区") {
+                    BoardDropdown(width: 148) {
+                        dropdownButton(title: preferences.defaultSection.title, width: 126)
+                    } content: { close in
+                        ForEach(AppSection.allCases, id: \.self) { section in
+                            PanelRow(title: section.title, selected: preferences.defaultSection == section) {
+                                preferences.defaultSection = section
+                                close()
+                            }
+                        }
+                    }
+                }
+
+                rowDivider
+
+                settingRow("全局快捷新建  ⌥⇧⌘N", subtitle: hotkeyStatus, statusDot: hotkeyDot) {
                     Toggle("全局快捷新建", isOn: $preferences.globalHotkeyEnabled)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                 }
-                Divider()
-                row("顶部菜单栏图标") {
+
+                rowDivider
+
+                settingRow("顶部菜单栏图标", subtitle: "在屏幕右上角菜单栏快速查看临期订单与新建") {
                     Toggle("顶部菜单栏图标", isOn: $preferences.showMenuBarExtra)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                 }
-                Divider()
-                row("开机自动启动", "登录 Mac 时自动打开业务看板") {
-                    Toggle("开机自动启动", isOn: Binding(get: { login }, set: {
-                        loginError = LaunchAtLogin.setEnabled($0)
-                        login = LaunchAtLogin.enabled
-                    }))
+
+                rowDivider
+
+                settingRow("开机自动启动", subtitle: "登录 macOS 时自动打开业务看板") {
+                    Toggle("开机自动启动", isOn: Binding(
+                        get: { login },
+                        set: { value in
+                            loginError = LaunchAtLogin.setEnabled(value)
+                            login = LaunchAtLogin.enabled
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
                 }
-                if let loginError { Text(loginError).font(.callout).foregroundStyle(.red) }
+
+                if let loginError {
+                    Text(loginError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                        .padding(.top, 8)
+                }
             }
-        }.toggleStyle(.switch)
+        }
     }
 
-    @ViewBuilder private var boards: some View {
+    // MARK: - 2. 看板与归档
+
+    @ViewBuilder
+    private var boards: some View {
         let all = store.data.boards
-        if let current = all.first(where: { $0.id == boardID }) ?? all.first(where: { $0.id == store.selected }) ?? all.first {
-            card("自动归档规则") {
+        if let current = all.first(where: { $0.id == boardID })
+            ?? all.first(where: { $0.id == store.selected })
+            ?? all.first
+        {
+            card("自动归档与归档库", subtitle: "订单进入完成阶段超过指定天数后自动归档") {
                 ForEach(all) { board in
-                    if board.id != all.first?.id { Divider() }
-                    row(board.name, "完成 \(board.archiveDays) 天后自动归档") {
-                        Picker("归档周期", selection: Binding(get: { board.archiveDays }, set: { days in
-                            store.change { try $0.setArchiveDays(days, boardID: board.id) }
-                        })) {
-                            ForEach(Board.archivePeriods, id: \.self) { Text("\($0) 天").tag($0) }
-                        }.frame(width: 100)
-                    }
-                }
-            }
-            card("归档库统计") {
-                ForEach(all) { board in
-                    if board.id != all.first?.id { Divider() }
+                    if board.id != all.first?.id { rowDivider }
                     let active = store.activeCardCount(for: board.id)
                     let archived = store.data.cards.filter { $0.boardID == board.id && $0.archived }.count
-                    row(board.name, "进行中 \(active) 单 · 已归档 \(archived) 单") {
-                        Button("打开归档库") { openArchive(board) }
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(board.name)
+                                .font(.system(size: 13, weight: .medium))
+                            Text("进行中 \(active) 单 · 已归档 \(archived) 单")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        BoardDropdown(width: 112) {
+                            dropdownButton(title: "\(board.archiveDays) 天后", width: 92)
+                        } content: { close in
+                            ForEach(Board.archivePeriods, id: \.self) { days in
+                                PanelRow(title: "\(days) 天后", selected: board.archiveDays == days) {
+                                    store.change { try $0.setArchiveDays(days, boardID: board.id) }
+                                    close()
+                                }
+                            }
+                        }
+                        Button("归档库") { openArchive(board) }
+                            .buttonStyle(BoardButton(height: 28))
                     }
+                    .frame(minHeight: 32)
                 }
             }
+
             stageManager(current)
         } else {
-            Text("暂无看板").foregroundStyle(.secondary)
+            Text("暂无看板")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
         }
     }
 
     private func stageManager(_ board: Board) -> some View {
         let stages = store.data.stages.filter { $0.boardID == board.id }
-        return card("阶段管理") {
-            HStack {
-                Picker("看板", selection: Binding(get: { board.id }, set: { boardID = $0 })) {
-                    ForEach(store.data.boards) { Text($0.name).tag($0.id) }
-                }.frame(maxWidth: 260)
+        return card("阶段管理", subtitle: "按看板添加、重命名或清理无订单的空闲阶段") {
+            HStack(spacing: 10) {
+                BoardDropdown(width: 180) {
+                    dropdownButton(title: board.name, width: 156)
+                } content: { close in
+                    ForEach(store.data.boards) { item in
+                        PanelRow(title: item.name, selected: item.id == board.id) {
+                            boardID = item.id
+                            close()
+                        }
+                    }
+                }
                 Spacer()
                 Button("添加阶段", systemImage: "plus") { editStage(board.id, nil) }
+                    .buttonStyle(BoardButton(primary: true, height: 28))
             }
-            ForEach(stages) { stage in
-                Divider()
+
+            ForEach(Array(stages.enumerated()), id: \.element.id) { index, stage in
+                rowDivider
                 let count = store.data.cards.filter { $0.stageID == stage.id }.count
-                HStack {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(stage.tint(at: index))
+                        .frame(width: 7, height: 7)
                     Text(stage.name)
-                    if stage.done { Image(systemName: "checkmark.circle").help("完成阶段") }
-                    Spacer()
-                    Text("\(count) 单").foregroundStyle(.secondary).help("包含归档订单")
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    if stage.done {
+                        Text("完成阶段")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.12), in: Capsule())
+                    }
+                    Spacer(minLength: 8)
+                    Text("\(count) 单")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help("包含归档订单")
                     Button("重命名") { editStage(board.id, stage) }
-                    Button("删除", role: .destructive) { store.change { try $0.remove(stage) } }
+                        .buttonStyle(BoardButton(height: 26))
+                    Button("删除") { store.change { try $0.remove(stage) } }
+                        .buttonStyle(SettingsDestructiveButton())
                         .disabled(count > 0 || stages.count <= 1)
                         .help("只能删除无订单阶段，至少保留一个阶段")
                 }
+                .frame(minHeight: 28)
             }
         }
     }
 
+    // MARK: - 3. 通知与提醒
+
     private var notifications: some View {
         @Bindable var preferences = store.preferences
+        let permissionDot: Color = switch store.notificationStatus {
+        case "已开启": .green
+        case "未授权": .orange
+        default: .secondary.opacity(0.6)
+        }
+        let leadTitle = preferences.reminderLeadDays == 0 ? "到期当天" : "提前 \(preferences.reminderLeadDays) 天"
+
         return Group {
             card("交期系统通知") {
-                row("启用交期到期通知") {
-                    Toggle("启用交期到期通知", isOn: $preferences.notificationsEnabled).toggleStyle(.switch)
+                settingRow("启用交期到期通知", subtitle: "在设定日期上午 09:00 推送系统通知") {
+                    Toggle("启用交期到期通知", isOn: $preferences.notificationsEnabled)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                 }
-                Divider()
-                row("系统通知权限", store.notificationStatus) {
+
+                rowDivider
+
+                settingRow("系统通知权限", subtitle: store.notificationStatus, statusDot: permissionDot) {
                     Button("打开系统设置") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
                             NSWorkspace.shared.open(url)
                         }
                     }
+                    .buttonStyle(BoardButton(height: 28))
                 }
-                Divider()
-                row("提前提醒时间", "上午 09:00 发送通知") {
-                    Picker("提前提醒时间", selection: $preferences.reminderLeadDays) {
+
+                rowDivider
+
+                settingRow("提前提醒时间", subtitle: "提前提醒已过时将自动回退至到期当天 09:00") {
+                    BoardDropdown(width: 140) {
+                        dropdownButton(title: leadTitle, width: 118)
+                    } content: { close in
                         ForEach(AppPreferences.leadOptions, id: \.self) { days in
-                            Text(days == 0 ? "到期当天" : "提前 \(days) 天").tag(days)
+                            let label = days == 0 ? "到期当天" : "提前 \(days) 天"
+                            PanelRow(title: label, selected: preferences.reminderLeadDays == days) {
+                                preferences.reminderLeadDays = days
+                                close()
+                            }
                         }
-                    }.frame(width: 140).disabled(!preferences.notificationsEnabled)
+                    }
+                    .disabled(!preferences.notificationsEnabled)
+                    .opacity(preferences.notificationsEnabled ? 1 : 0.45)
                 }
             }
+
             card("菜单栏临期提醒") {
-                row("临期显示范围", "同时显示已逾期的未完成订单") {
-                    Picker("临期显示范围", selection: $preferences.menuBarUpcomingDays) {
-                        ForEach(AppPreferences.upcomingOptions, id: \.self) { Text("\($0) 天内").tag($0) }
-                    }.frame(width: 140)
+                settingRow("临期显示范围", subtitle: "菜单栏列表将同时展示已逾期的未完成订单") {
+                    BoardDropdown(width: 124) {
+                        dropdownButton(title: "\(preferences.menuBarUpcomingDays) 天内", width: 102)
+                    } content: { close in
+                        ForEach(AppPreferences.upcomingOptions, id: \.self) { days in
+                            PanelRow(title: "\(days) 天内", selected: preferences.menuBarUpcomingDays == days) {
+                                preferences.menuBarUpcomingDays = days
+                                close()
+                            }
+                        }
+                    }
                 }
             }
-        }.task(id: phase) { await store.refreshNotificationStatus() }
+        }
+        .task(id: phase) {
+            await store.refreshNotificationStatus()
+        }
+    }
+}
+
+private struct AppearanceOptionCard: View {
+    let mode: AppAppearance
+    let selected: Bool
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @ViewState private var hovering = false
+
+    private var fill: Color {
+        if selected {
+            return Color.accentColor.opacity(colorScheme == .dark ? 0.13 : 0.08)
+        }
+        if hovering {
+            return colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.02) : Color.black.opacity(0.015)
+    }
+
+    private var stroke: Color {
+        if selected {
+            return Color.accentColor.opacity(0.8)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 11) {
+                ZStack {
+                    Circle()
+                        .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.45), lineWidth: 1.5)
+                        .frame(width: 15, height: 15)
+                    if selected {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 7, height: 7)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mode.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(mode.summary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: mode.icon)
+                    .font(.system(size: 14))
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(stroke, lineWidth: selected ? 1.5 : 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct SettingsDestructiveButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @ViewState private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: .medium))
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .foregroundStyle(enabled ? (hovering ? Color.red : Color.secondary) : Color.secondary)
+            .background(
+                (hovering && enabled ? Color.red.opacity(0.12) : Color.secondary.opacity(0.08)),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.38)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
     }
 }
