@@ -27,14 +27,15 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>com.jimmylau.OrderBoard</string>
-    <key>CFBundleName</key><string>业务看板</string>
-    <key>CFBundleDisplayName</key><string>业务看板</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>OrderBoard</string>
+    <key>CFBundleDisplayName</key><string>OrderBoard</string>
     <key>LSHasLocalizedDisplayName</key><true/>
     <key>CFBundleIconFile</key><string>AppIcon.icns</string>
     <key>CFBundleExecutable</key><string>OrderBoard</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
-    <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>zh-Hant</string><string>zh_CN</string><string>en</string></array>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -42,12 +43,13 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-for lang in zh-Hans Base; do
+for lang in zh-Hans zh-Hant zh_CN en Base; do
     mkdir -p "$app/Contents/Resources/${lang}.lproj"
     cat > "$app/Contents/Resources/${lang}.lproj/InfoPlist.strings" <<'STRINGS'
 "CFBundleDisplayName" = "业务看板";
 "CFBundleName" = "业务看板";
 STRINGS
+    plutil -convert binary1 "$app/Contents/Resources/${lang}.lproj/InfoPlist.strings"
 done
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
