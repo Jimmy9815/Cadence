@@ -2,6 +2,7 @@ import SwiftUI
 
 private struct Presentation {
     let anchor: Anchor<CGRect>
+    let alignment: HorizontalAlignment
     let panel: AnyView
     let close: () -> Void
 }
@@ -15,12 +16,25 @@ private enum PanelKey: PreferenceKey {
 
 struct PanelPlacement: Layout {
     let trigger: CGRect
+    var alignment: HorizontalAlignment = .leading
 
     func origin(in size: CGSize, panel: CGSize) -> CGPoint {
         let below = trigger.maxY + 6
         let above = trigger.minY - 6 - panel.height
-        let y = below + panel.height <= size.height - 10 || trigger.midY < size.height / 2 ? below : above
-        return CGPoint(x: max(10, min(trigger.minX, size.width - panel.width - 10)),
+        let fitsBelow = below + panel.height <= size.height - 10
+        let fitsAbove = above >= 10
+        let y: CGFloat
+        if fitsBelow {
+            y = below
+        } else if fitsAbove {
+            y = above
+        } else {
+            let spaceBelow = size.height - 10 - below
+            let spaceAbove = trigger.minY - 16
+            y = spaceBelow >= spaceAbove ? below : above
+        }
+        let rawX = alignment == .trailing ? trigger.maxX - panel.width : trigger.minX
+        return CGPoint(x: max(10, min(rawX, size.width - panel.width - 10)),
                        y: max(10, min(y, size.height - panel.height - 10)))
     }
 
@@ -41,7 +55,7 @@ extension View {
             if let p = presentation {
                 GeometryReader { geometry in
                     Color.clear.contentShape(Rectangle()).onTapGesture(perform: p.close)
-                    PanelPlacement(trigger: geometry[p.anchor]) {
+                    PanelPlacement(trigger: geometry[p.anchor], alignment: p.alignment) {
                         p.panel
                     }
                 }
@@ -55,6 +69,7 @@ extension View {
 
 struct BoardDropdown<Label: View, Content: View>: View {
     var width: CGFloat? = 224
+    var alignment: HorizontalAlignment = .leading
     @ViewBuilder var label: () -> Label
     @ViewBuilder var content: (@escaping () -> Void) -> Content
     @ViewState private var open = false
@@ -80,7 +95,7 @@ struct BoardDropdown<Label: View, Content: View>: View {
                     .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.1)))
                     .modifier(PanelEscape(close: close))
                     .onExitCommand(perform: close)
-                return Presentation(anchor: anchor, panel: AnyView(panel), close: close)
+                return Presentation(anchor: anchor, alignment: alignment, panel: AnyView(panel), close: close)
             }
     }
 }

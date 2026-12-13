@@ -25,6 +25,8 @@ import Testing
     #expect(top.origin(in: window, panel: panel) == CGPoint(x: 20, y: 46))
     let bottom = PanelPlacement(trigger: CGRect(x: 760, y: 430, width: 80, height: 30))
     #expect(bottom.origin(in: window, panel: panel) == CGPoint(x: 544, y: 104))
+    let trailing = PanelPlacement(trigger: CGRect(x: 520, y: 340, width: 90, height: 28), alignment: .trailing)
+    #expect(trailing.origin(in: CGSize(width: 850, height: 600), panel: CGSize(width: 400, height: 300)) == CGPoint(x: 210, y: 34))
 }
 
 @MainActor

@@ -40,7 +40,7 @@ struct SampleLinks: View {
                         .background(Color.accentColor.opacity(0.12), in: Capsule())
                 }
                 Spacer()
-                BoardDropdown(width: 400) {
+                BoardDropdown(width: 400, alignment: .trailing) {
                     HStack(spacing: 5) {
                         Image(systemName: "plus")
                             .font(.system(size: 11, weight: .semibold))
@@ -134,8 +134,8 @@ struct SampleLinks: View {
         var body: some View {
             let matches = filtered
             let linked = Set(ids)
-            let rowHeight: CGFloat = 54
-            let listHeight = min(296, max(120, CGFloat(matches.count) * rowHeight + max(0, CGFloat(matches.count - 1)) * 3))
+            let rowHeight: CGFloat = 52
+            let listHeight = min(240, max(112, CGFloat(matches.count) * rowHeight + max(0, CGFloat(matches.count - 1)) * 3))
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
@@ -243,7 +243,6 @@ struct SampleLinks: View {
                 }
                 .padding(.horizontal, 2)
             }
-            .padding(4)
         }
     }
 
