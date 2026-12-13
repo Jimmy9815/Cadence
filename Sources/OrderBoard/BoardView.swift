@@ -77,18 +77,7 @@ struct BoardView: View {
             if sidebarVisible {
                 SidebarView(
                     store: store,
-                    archivedCount: store.archived.count,
-                    canExport: board != nil,
                     onCollapse: toggleSidebar,
-                    onCreateBoard: { kind in
-                        name = ""
-                        naming = .newBoard(kind)
-                    },
-                    onRenameBoard: { item in
-                        name = item.name
-                        naming = .renameBoard(item)
-                    },
-                    onOpenArchive: { archive = ArchiveFilters() },
                     onExport: { store.export() }
                 )
                 .disabled(showingDialog)
@@ -237,33 +226,47 @@ struct BoardView: View {
 
     private var header: some View {
         let boardName = board?.name ?? "看板"
-        let displayName = boardName.count > 18 ? String(boardName.prefix(18)) + "…" : boardName
-        return HStack(spacing: 10) {
+        let displayName = boardName.count > 16 ? String(boardName.prefix(16)) + "…" : boardName
+        return HStack(spacing: 8) {
             if !sidebarVisible {
                 expandSidebarButton
             }
-            Text(displayName)
-                .font(.system(size: 15, weight: .semibold))
-                .lineLimit(1)
-                .help(boardName)
-            Text(store.kind.label)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            if let board {
-                BoardDropdown(width: 196) {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                } content: { close in
-                    PanelRow(title: "新建\(store.kind.label)", icon: "plus") {
-                        close(); name = ""; naming = .newBoard(store.kind)
+            BoardDropdown(width: 224) {
+                HStack(spacing: 6) {
+                    Text(displayName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                    if store.boards.count > 1 {
+                        Text("\(store.boards.count)")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
+                    DisclosureMark()
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 28)
+                .contentShape(Rectangle())
+            } content: { close in
+                if store.boards.count > 1 {
+                    PanelList(count: store.boards.count) {
+                        ForEach(store.boards) { item in
+                            PanelRow(title: item.name,
+                                     icon: item.id == store.data.defaultBoardID ? "star.fill" : "rectangle.split.3x1",
+                                     selected: item.id == store.selected) {
+                                store.selected = item.id
+                                close()
+                            }
+                        }
+                    }
+                    Divider()
+                }
+                PanelRow(title: "新建\(store.kind.label)", icon: "plus") {
+                    close(); name = ""; naming = .newBoard(store.kind)
+                }
+                if let board {
                     PanelRow(title: "重命名看板", icon: "pencil") {
                         close(); name = board.name; naming = .renameBoard(board)
                     }
-                    Divider()
                     if board.id == store.data.defaultBoardID {
                         PanelRow(title: "当前为默认看板", icon: "star.fill", tint: .secondary) {}.disabled(true)
                     } else {
@@ -277,11 +280,10 @@ struct BoardView: View {
                         }
                     }
                 }
-                .help("看板操作")
-                .accessibilityLabel("看板操作")
             }
+            .help(boardName)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -302,7 +304,7 @@ struct BoardView: View {
                 }
             }
             .padding(.horizontal, 9)
-            .frame(width: 210, height: 28)
+            .frame(width: 196, height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
@@ -311,6 +313,23 @@ struct BoardView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(searchFocused ? Color.accentColor.opacity(0.65) : hairline, lineWidth: 0.75)
             )
+
+            Button {
+                archive = ArchiveFilters()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "archivebox")
+                        .font(.system(size: 12))
+                    Text("归档库")
+                    if !store.archived.isEmpty {
+                        Text("\(store.archived.count)")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .buttonStyle(BoardButton(height: 28))
+            .help("当前看板归档库")
 
             Button("添加阶段") { name = ""; naming = .stage(nil) }
                 .buttonStyle(BoardButton(height: 28))
@@ -321,7 +340,7 @@ struct BoardView: View {
             .keyboardShortcut("n")
             .disabled(store.stages.isEmpty)
         }
-        .padding(.leading, sidebarVisible ? 20 : 78)
+        .padding(.leading, sidebarVisible ? 16 : 76)
         .padding(.trailing, 20)
         .frame(height: 46)
         .background(Color(nsColor: .windowBackgroundColor))
