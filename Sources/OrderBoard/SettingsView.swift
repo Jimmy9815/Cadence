@@ -71,7 +71,7 @@ struct SettingsView: View {
                 Text("OrderBoard \(appVersion)")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary.opacity(0.8))
-                    .padding(.leading, 16)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 4)
             }
             .padding(.horizontal, 10)
@@ -231,8 +231,8 @@ struct SettingsView: View {
 
             card("启动与系统集成") {
                 settingRow("启动默认视图", subtitle: "打开业务看板时默认进入的工作区") {
-                    BoardDropdown(width: 148) {
-                        dropdownButton(title: preferences.defaultSection.title, width: 126)
+                    BoardDropdown(width: 144) {
+                        dropdownButton(title: preferences.defaultSection.title)
                     } content: { close in
                         ForEach(AppSection.allCases, id: \.self) { section in
                             PanelRow(title: section.title, selected: preferences.defaultSection == section) {
@@ -306,8 +306,8 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
-                        BoardDropdown(width: 112) {
-                            dropdownButton(title: "\(board.archiveDays) 天后", width: 92)
+                        BoardDropdown(width: 144) {
+                            dropdownButton(title: "\(board.archiveDays) 天后")
                         } content: { close in
                             ForEach(Board.archivePeriods, id: \.self) { days in
                                 PanelRow(title: "\(days) 天后", selected: board.archiveDays == days) {
@@ -418,8 +418,8 @@ struct SettingsView: View {
                 rowDivider
 
                 settingRow("提前提醒时间", subtitle: "提前提醒已过时将自动回退至到期当天 09:00") {
-                    BoardDropdown(width: 140) {
-                        dropdownButton(title: leadTitle, width: 118)
+                    BoardDropdown(width: 144) {
+                        dropdownButton(title: leadTitle)
                     } content: { close in
                         ForEach(AppPreferences.leadOptions, id: \.self) { days in
                             let label = days == 0 ? "到期当天" : "提前 \(days) 天"
@@ -436,8 +436,8 @@ struct SettingsView: View {
 
             card("菜单栏临期提醒") {
                 settingRow("临期显示范围", subtitle: "菜单栏列表将同时展示已逾期的未完成订单") {
-                    BoardDropdown(width: 124) {
-                        dropdownButton(title: "\(preferences.menuBarUpcomingDays) 天内", width: 102)
+                    BoardDropdown(width: 144) {
+                        dropdownButton(title: "\(preferences.menuBarUpcomingDays) 天内")
                     } content: { close in
                         ForEach(AppPreferences.upcomingOptions, id: \.self) { days in
                             PanelRow(title: "\(days) 天内", selected: preferences.menuBarUpcomingDays == days) {
