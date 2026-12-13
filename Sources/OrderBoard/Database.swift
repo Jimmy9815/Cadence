@@ -45,7 +45,7 @@ final class Database {
                 try run("ALTER TABLE cards ADD COLUMN completed_at REAL")
                 try run("ALTER TABLE cards ADD COLUMN restored_at REAL")
                 // Older versions did not record when cards entered the completed stage.
-                try run("UPDATE cards SET completed_at=? WHERE column_id IN (SELECT id FROM columns WHERE is_done_column=1)", Date())
+                try run("UPDATE cards SET completed_at=? WHERE column_id IN (SELECT id FROM columns WHERE is_done_column=1) AND is_archived=0", Date())
             }
             if try query("SELECT id FROM boards LIMIT 1", { $0.string(0) }).isEmpty {
                 try insert(Board(name: "主业务看板", order: 0))
@@ -304,7 +304,11 @@ final class Database {
             Stage(id: $0.string(0), boardID: $0.string(1), name: $0.string(2), order: $0.int(3), done: $0.int(4) != 0)
         }
         let periods = Dictionary(uniqueKeysWithValues: boards.map { ($0.id, $0.archiveDays) })
-        let cards = try query("SELECT * FROM cards ORDER BY sort_order,created_at DESC") { r in
+        let cards = try query("""
+        SELECT id,board_id,column_id,title,client_name,due_date,priority,tags_json,notes,is_archived,
+               sort_order,created_at,updated_at,brand,completed_at,restored_at
+        FROM cards ORDER BY sort_order,created_at DESC
+        """) { r in
             guard let priority = Priority(rawValue: r.string(6)) else { throw BoardError("优先级无效") }
             var card = Card(id: r.string(0), boardID: r.string(1), stageID: r.string(2), title: r.string(3),
                         client: r.string(4), brand: r.string(13), due: sqlite3_column_type(r.statement, 5) == SQLITE_NULL ? nil : r.date(5),

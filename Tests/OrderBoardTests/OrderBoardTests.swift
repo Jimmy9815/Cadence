@@ -618,6 +618,54 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     }
 }
 
+@Test func migrationDatesOnlyUnarchivedCompletedCards() throws {
+    try fixture { path, db, original in
+        let stages = try db.snapshot().stages
+        let done = try #require(stages.first { $0.done })
+        var active = original
+        active.stageID = done.id
+        try db.save(active)
+        var manual = Card(boardID: done.boardID, stageID: done.id, title: "历史归档")
+        manual.archived = true
+        try db.save(manual)
+
+        var handle: OpaquePointer?
+        try #require(sqlite3_open(path.databaseURL().path, &handle) == SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        let downgrade = """
+        ALTER TABLE cards DROP COLUMN restored_at;
+        ALTER TABLE cards DROP COLUMN completed_at;
+        """
+        try #require(sqlite3_exec(handle, downgrade, nil, nil, nil) == SQLITE_OK)
+
+        let cards = try Database(path).snapshot().cards
+        let migrated = try #require(cards.first { $0.id == active.id })
+        let archived = try #require(cards.first { $0.id == manual.id })
+        #expect(!migrated.archived && migrated.completedAt != nil)
+        #expect(archived.archived && archived.completedAt == nil)
+    }
+}
+
+@MainActor
+@Test func storePersistsManualArchiveOfAutoArchivedCard() throws {
+    try fixture { path, db, original in
+        var card = original
+        let stages = try db.snapshot().stages
+        card.stageID = try #require(stages.first { $0.done }).id
+        let completed = try #require(Calendar.current.date(byAdding: .day, value: -40, to: Date()))
+        try db.save(card, now: completed)
+        let store = Store(path)
+        let automatic = try #require(store.data.cards.first)
+        try #require(automatic.autoArchived)
+        try #require(store.update(automatic, archived: true))
+        for days in [15, 60] {
+            try db.setArchiveDays(days, boardID: card.boardID)
+            let saved = try #require(Database(path).snapshot().cards.first)
+            #expect(saved.archived && !saved.autoArchived)
+        }
+    }
+}
+
 @Test func completionAgingAndRestore() throws {
     try fixture { path, db, original in
         let stages = try db.snapshot().stages

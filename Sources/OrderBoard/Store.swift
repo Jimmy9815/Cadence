@@ -74,7 +74,7 @@ final class Store {
         var copy = card
         copy.stageID = stage ?? card.stageID
         if archived == false { copy.restore() }
-        if archived == true { copy.archived = true }
+        if archived == true { copy.archived = true; copy.autoArchived = false }
         return change { try $0.applyDraft(copy) }
     }
 

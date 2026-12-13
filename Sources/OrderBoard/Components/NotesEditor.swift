@@ -36,7 +36,8 @@ struct NotesInput: NSViewRepresentable {
         let scroll = NotesTextView.scrollableTextView()
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.hasHorizontalScroller = false
 
         let editor = scroll.documentView as! NSTextView
@@ -90,6 +91,11 @@ final class NotesTextView: NSTextView {
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        needsDisplay = true
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
         needsDisplay = true
     }
 

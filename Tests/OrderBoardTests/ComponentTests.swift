@@ -42,7 +42,8 @@ import Testing
                                                            dy: editor.textContainerOrigin.y)
     #expect(bounds.minY >= 10)
     #expect(bounds.maxY < scroll.contentSize.height)
-    #expect(!scroll.hasVerticalScroller)
+    #expect(scroll.hasVerticalScroller)
+    #expect(scroll.autohidesScrollers)
     #expect(editor.defaultParagraphStyle?.lineSpacing == 4)
     editor.string = String(repeating: "长备注换行测试", count: 100)
     layout.ensureLayout(for: container)
@@ -63,6 +64,27 @@ import Testing
     #expect(editor.showsPlaceholder)
     editor.insertText("大", replacementRange: selection)
     #expect(!editor.showsPlaceholder)
+}
+
+@MainActor
+@Test func notesPlaceholderRedrawsAfterCancellingComposition() throws {
+    _ = NSApplication.shared
+    let scroll = NotesInput.makeScrollView()
+    scroll.frame = NSRect(x: 0, y: 0, width: 602, height: 108)
+    let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = scroll
+    defer { window.contentView = nil }
+    scroll.layoutSubtreeIfNeeded()
+    let editor = try #require(scroll.documentView as? NotesTextView)
+    let selection = NSRange(location: NSNotFound, length: 0)
+    editor.setMarkedText("da", selectedRange: NSRange(location: 2, length: 0), replacementRange: selection)
+    #expect(!editor.showsPlaceholder)
+    // Cancelling removes the composing text before ending the input session.
+    editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: selection)
+    editor.needsDisplay = false
+    editor.unmarkText()
+    #expect(editor.showsPlaceholder)
+    #expect(editor.needsDisplay)
 }
 
 @Test func completionHidesCountdownAndPreservesDeliveryDate() {

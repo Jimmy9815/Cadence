@@ -34,8 +34,12 @@ struct BoardView: View {
     @ViewState private var brand = ""
     @ViewState private var tag = ""
     @ViewState private var editor: Card?
-    @ViewState private var archive = false
-    @ViewState private var archiveStage: String?
+    @ViewState private var archive: ArchiveFilters?
+
+    private func filteredArchive(stageID: String? = nil) -> ArchiveFilters {
+        ArchiveFilters(stageID: stageID, query: search, client: client, brand: brand, tag: tag)
+    }
+
     private var archived: [Card] {
         store.data.cards.filter {
             $0.boardID == store.selected && $0.archived && $0.matches(search)
@@ -45,7 +49,7 @@ struct BoardView: View {
     @ViewState private var naming: Naming?
     @ViewState private var name = ""
     @FocusState private var nameFocused: Bool
-    private var showingDialog: Bool { editor != nil || naming != nil || archive }
+    private var showingDialog: Bool { editor != nil || naming != nil || archive != nil }
     private var board: Board? { store.data.boards.first { $0.id == store.selected } }
     private var filtered: [Card] {
         store.active.filter {
@@ -68,7 +72,7 @@ struct BoardView: View {
                                      tint: stage.tint(at: index),
                                      editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
                                      historyCount: history[stage.id]?.count ?? 0,
-                                     openHistory: { archiveStage = stage.id; archive = true }) { name = stage.name; naming = .stage(stage) }
+                                     openHistory: { archive = filteredArchive(stageID: stage.id) }) { name = stage.name; naming = .stage(stage) }
                                     .frame(width: max(264, (proxy.size.width - 82) / 4))
                             }
                         }.padding(20).frame(height: proxy.size.height)
@@ -85,7 +89,7 @@ struct BoardView: View {
             }.background(Color(nsColor: .windowBackgroundColor))
         }
         .toolbar {
-            Button("归档库", systemImage: "archivebox") { archiveStage = nil; archive = true }
+            Button("归档库", systemImage: "archivebox") { archive = ArchiveFilters() }
             Button("导出备份", systemImage: "square.and.arrow.up") { store.export() }
                 .disabled(board == nil)
         }
@@ -111,10 +115,9 @@ struct BoardView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }.padding(20).frame(width: 340).onAppear { nameFocused = true }
                 }
-            } else if archive {
-                BoardDialog(close: { archive = false }) {
-                    Archive(store: store, stageID: archiveStage, initialQuery: search,
-                            client: client, brand: brand, tag: tag) { archive = false }
+            } else if let filters = archive {
+                BoardDialog(close: { archive = nil }) {
+                    Archive(store: store, filters: filters) { archive = nil }
                 }
             }
         }
@@ -167,7 +170,7 @@ struct BoardView: View {
             filter("标签", store.active.flatMap(\.tags), $tag)
             if !client.isEmpty || !brand.isEmpty || !tag.isEmpty || !search.isEmpty {
                 if !search.trimmed.isEmpty && !archived.isEmpty {
-                    Button("归档匹配 \(archived.count) 单") { archiveStage = nil; archive = true }.buttonStyle(.link)
+                    Button("归档匹配 \(archived.count) 单") { archive = filteredArchive() }.buttonStyle(.link)
                 }
                 Button("清除", action: reset).buttonStyle(.link)
             }
@@ -399,7 +402,7 @@ private struct Lane: View {
             HStack {
                 Circle().fill(tint).frame(width: 9, height: 9)
                 Text(stage.name).font(.headline).lineLimit(1)
-                Text("\(recent.count)").monospacedDigit().foregroundStyle(.secondary)
+                Text("\(cards.count)").monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
                 sortMenu
                 BoardDropdown(width: 168) {
@@ -620,26 +623,44 @@ private struct Face: View {
     }
 }
 
+private struct ArchiveFilters {
+    var stageID: String?
+    var query = ""
+    var client = ""
+    var brand = ""
+    var tag = ""
+
+    var summary: String {
+        [("客户", client), ("品牌", brand), ("标签", tag)]
+            .filter { !$0.1.isEmpty }
+            .map { label, value in "\(label) \(value == BoardFilter.uncategorized ? "未分类" : value)" }
+            .joined(separator: " · ")
+    }
+}
+
 private struct Archive: View {
     let store: Store
-    let stageID: String?
-    let initialQuery: String
-    let client: String
-    let brand: String
-    let tag: String
-    @ViewState private var query = ""
+    @ViewState var filters: ArchiveFilters
     let dismiss: () -> Void
     var body: some View {
         VStack {
             HStack {
-                Text(stageID == nil ? "归档库" : "历史归档").font(.title2.bold())
-                TextField("搜索当前看板", text: $query)
+                Text(filters.stageID == nil ? "归档库" : "历史归档").font(.title2.bold())
+                TextField("搜索当前看板", text: $filters.query)
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding()
+            let summary = filters.summary
+            if !summary.isEmpty || !filters.query.trimmed.isEmpty {
+                HStack {
+                    Text(summary).foregroundStyle(.secondary).lineLimit(2).help(summary)
+                    Spacer()
+                    Button("清除筛选") { filters = ArchiveFilters(stageID: filters.stageID) }
+                }.padding(.horizontal)
+            }
             let rows = store.data.cards.filter {
-                $0.boardID == store.selected && $0.archived && $0.matches(query)
-                && (stageID == nil || $0.stageID == stageID)
-                && BoardFilter.matches($0, client: client, brand: brand, tag: tag)
+                $0.boardID == store.selected && $0.archived && $0.matches(filters.query)
+                && (filters.stageID == nil || $0.stageID == filters.stageID)
+                && BoardFilter.matches($0, client: filters.client, brand: filters.brand, tag: filters.tag)
             }.sorted { ($0.completedAt ?? $0.updated) > ($1.completedAt ?? $1.updated) }
             List(rows) { card in
                 HStack {
@@ -653,6 +674,6 @@ private struct Archive: View {
                     Button("永久删除", role: .destructive) { store.delete(card) }
                 }.padding(.vertical, 5)
             }.overlay { if rows.isEmpty { ContentUnavailableView("暂无匹配订单", systemImage: "archivebox") } }
-        }.frame(width: 630, height: 440).onAppear { query = initialQuery }
+        }.frame(width: 630, height: 440)
     }
 }
