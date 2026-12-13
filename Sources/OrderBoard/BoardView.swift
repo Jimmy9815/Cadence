@@ -260,9 +260,6 @@ struct BoardView: View {
                     }
                     Divider()
                 }
-                PanelRow(title: "新建\(store.kind.label)", icon: "plus") {
-                    close(); name = ""; naming = .newBoard(store.kind)
-                }
                 if let board {
                     PanelRow(title: "重命名看板", icon: "pencil") {
                         close(); name = board.name; naming = .renameBoard(board)
