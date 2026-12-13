@@ -35,6 +35,7 @@ struct OrderBoardApp: App {
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .frame(minWidth: 1015, minHeight: 540)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1385, height: 760)
 
         MenuBarExtra("业务看板", systemImage: "rectangle.split.3x1") {

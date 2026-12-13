@@ -33,7 +33,20 @@ final class Store {
     private(set) var kind: BoardKind = .sample
     private var selections: [BoardKind: String] = [:]
 
-    var boards: [Board] { data.boards.filter { $0.kind == kind } }
+    var boards: [Board] { boards(of: kind) }
+    func boards(of kind: BoardKind) -> [Board] {
+        data.boards.filter { $0.kind == kind }
+    }
+
+    func activeCardCount(for boardID: String) -> Int {
+        data.cards.filter { $0.boardID == boardID && !$0.archived }.count
+    }
+
+    func selectBoard(_ board: Board) {
+        section = board.kind == .production ? .production : .sample
+        selected = board.id
+    }
+
     var selected: String {
         get {
             let choices = boards
@@ -52,10 +65,11 @@ final class Store {
         return data.cards.filter { $0.boardID == id && $0.archived == archived }
     }
 
-    func createBoard(name: String) -> Bool {
-        let board = Board(name: name, order: (data.boards.last?.order ?? -1) + 1, kind: kind)
+    func createBoard(name: String, kind targetKind: BoardKind? = nil) -> Bool {
+        let boardKind = targetKind ?? kind
+        let board = Board(name: name, order: (data.boards.last?.order ?? -1) + 1, kind: boardKind)
         guard change({ try $0.create(board) }) else { return false }
-        selected = board.id
+        selectBoard(board)
         return true
     }
 
