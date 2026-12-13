@@ -75,11 +75,23 @@ struct BoardView: View {
                 .transition(.move(edge: .leading))
             }
 
-            Group {
-                if store.section == .orders {
-                    ordersContent
-                } else {
-                    boardContent
+            VStack(spacing: 0) {
+                if !sidebarVisible {
+                    HStack(spacing: 0) {
+                        expandSidebarButton
+                        Spacer()
+                    }
+                    .padding(.leading, 76)
+                    .padding(.trailing, 10)
+                    .frame(height: 29)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                }
+                Group {
+                    if store.section == .orders {
+                        ordersContent
+                    } else {
+                        boardContent
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -131,9 +143,9 @@ struct BoardView: View {
     private var expandSidebarButton: some View {
         Button(action: toggleSidebar) {
             Image(systemName: "sidebar.left")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(expandHovering ? .primary : .secondary)
-                .frame(width: 26, height: 26)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(expandHovering ? Color.primary : Color.secondary)
+                .frame(width: 24, height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(expandHovering ? Color.primary.opacity(0.07) : .clear)
@@ -149,9 +161,6 @@ struct BoardView: View {
     private var ordersContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                if !sidebarVisible {
-                    expandSidebarButton
-                }
                 Text("订单")
                     .font(.system(size: 15, weight: .semibold))
                 Text("出货进度")
@@ -159,9 +168,8 @@ struct BoardView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
             }
-            .padding(.leading, sidebarVisible ? 20 : 76)
-            .padding(.trailing, 20)
-            .padding(.top, 12)
+            .padding(.horizontal, 20)
+            .padding(.top, sidebarVisible ? 12 : 4)
             .padding(.bottom, 4)
             .background(Color(nsColor: .windowBackgroundColor))
 
@@ -213,9 +221,6 @@ struct BoardView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            if !sidebarVisible {
-                expandSidebarButton
-            }
             filter("客户", store.active.map(\.client), $client)
             filter("品牌", store.active.map(\.brand), $brand)
             filter("标签", store.active.flatMap(\.tags), $tag)
@@ -293,9 +298,8 @@ struct BoardView: View {
             .keyboardShortcut("n")
             .disabled(store.stages.isEmpty)
         }
-        .padding(.leading, sidebarVisible ? 20 : 76)
-        .padding(.trailing, 20)
-        .padding(.top, 12)
+        .padding(.horizontal, 20)
+        .padding(.top, sidebarVisible ? 12 : 4)
         .padding(.bottom, 4)
         .background(Color(nsColor: .windowBackgroundColor))
     }
