@@ -1,26 +1,17 @@
 import SwiftUI
 
 private enum Naming {
-    case newBoard(BoardKind), renameBoard(Board), stage(Stage?)
+    case stage(Stage?)
     var originalName: String {
         switch self {
-        case .newBoard: ""
-        case .renameBoard(let board): board.name
         case .stage(let stage): stage?.name ?? ""
         }
     }
 
-    var limit: TextLimit {
-        switch self {
-        case .newBoard, .renameBoard: .board
-        case .stage: .stage
-        }
-    }
+    var limit: TextLimit { .stage }
 
     var title: String {
         switch self {
-        case .newBoard(let kind): "新建\(kind.label)"
-        case .renameBoard: "重命名看板"
         case .stage(nil): "添加阶段"
         case .stage: "重命名阶段"
         }
@@ -59,7 +50,6 @@ struct BoardView: View {
     @ViewState private var name = ""
     @FocusState private var nameFocused: Bool
     private var showingDialog: Bool { editor != nil || naming != nil || archive != nil }
-    private var board: Board? { store.data.boards.first { $0.id == store.selected } }
     private var filtered: [Card] {
         store.active.filter {
             BoardFilter.matches($0, client: client, brand: brand, tag: tag) && $0.matches(search)
@@ -169,12 +159,11 @@ struct BoardView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
             }
-            .padding(.leading, sidebarVisible ? 20 : 78)
+            .padding(.leading, sidebarVisible ? 20 : 76)
             .padding(.trailing, 20)
-            .frame(height: 46)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
             .background(Color(nsColor: .windowBackgroundColor))
-
-            hairline.frame(height: 1)
 
             ContentUnavailableView("订单", systemImage: "list.clipboard",
                 description: Text("P1 将接入 Excel 订单导入与出货进度看板。"))
@@ -185,9 +174,7 @@ struct BoardView: View {
 
     private var boardContent: some View {
         VStack(spacing: 0) {
-            header
-            hairline.frame(height: 1)
-            filterBar
+            toolbar
             TimelineView(.periodic(from: .now, by: 60)) { timeline in
                 GeometryReader { proxy in
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
@@ -224,63 +211,28 @@ struct BoardView: View {
         .dropdownHost()
     }
 
-    private var header: some View {
-        let boardName = board?.name ?? "看板"
-        let displayName = boardName.count > 16 ? String(boardName.prefix(16)) + "…" : boardName
-        return HStack(spacing: 8) {
+    private var toolbar: some View {
+        HStack(spacing: 8) {
             if !sidebarVisible {
                 expandSidebarButton
             }
-            BoardDropdown(width: 224) {
-                HStack(spacing: 6) {
-                    Text(displayName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                    if store.boards.count > 1 {
-                        Text("\(store.boards.count)")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    DisclosureMark()
+            filter("客户", store.active.map(\.client), $client)
+            filter("品牌", store.active.map(\.brand), $brand)
+            filter("标签", store.active.flatMap(\.tags), $tag)
+            if !client.isEmpty || !brand.isEmpty || !tag.isEmpty || !search.isEmpty {
+                if !search.trimmed.isEmpty && !archived.isEmpty {
+                    Button("归档匹配 \(archived.count) 单") { archive = filteredArchive() }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12.5))
+                        .fixedSize()
                 }
-                .padding(.horizontal, 6)
-                .frame(height: 28)
-                .contentShape(Rectangle())
-            } content: { close in
-                if store.boards.count > 1 {
-                    PanelList(count: store.boards.count) {
-                        ForEach(store.boards) { item in
-                            PanelRow(title: item.name,
-                                     icon: item.id == store.data.defaultBoardID ? "star.fill" : "rectangle.split.3x1",
-                                     selected: item.id == store.selected) {
-                                store.selected = item.id
-                                close()
-                            }
-                        }
-                    }
-                    Divider()
-                }
-                if let board {
-                    PanelRow(title: "重命名看板", icon: "pencil") {
-                        close(); name = board.name; naming = .renameBoard(board)
-                    }
-                    if board.id == store.data.defaultBoardID {
-                        PanelRow(title: "当前为默认看板", icon: "star.fill", tint: .secondary) {}.disabled(true)
-                    } else {
-                        PanelRow(title: "设为默认看板", icon: "star") {
-                            close()
-                            store.change { try $0.setDefault(board) }
-                        }
-                        PanelRow(title: "删除看板", icon: "trash", tint: .red) {
-                            close()
-                            store.delete(board)
-                        }
-                    }
-                }
+                Button("清除", action: reset)
+                    .buttonStyle(.link)
+                    .font(.system(size: 12.5))
+                    .fixedSize()
             }
-            .help(boardName)
 
-            Spacer(minLength: 10)
+            Spacer(minLength: 8)
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -301,7 +253,8 @@ struct BoardView: View {
                 }
             }
             .padding(.horizontal, 9)
-            .frame(width: 196, height: 28)
+            .frame(minWidth: 132, idealWidth: 186, maxWidth: 210)
+            .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
@@ -326,43 +279,24 @@ struct BoardView: View {
                 }
             }
             .buttonStyle(BoardButton(height: 28))
+            .fixedSize()
             .help("当前看板归档库")
 
             Button("添加阶段") { name = ""; naming = .stage(nil) }
                 .buttonStyle(BoardButton(height: 28))
+                .fixedSize()
             Button("新建订单", systemImage: "plus") {
                 if let first = store.stages.first { editor = Card(boardID: first.boardID, stageID: first.id) }
             }
             .buttonStyle(BoardButton(primary: true, height: 28))
+            .fixedSize()
             .keyboardShortcut("n")
             .disabled(store.stages.isEmpty)
         }
-        .padding(.leading, sidebarVisible ? 16 : 76)
+        .padding(.leading, sidebarVisible ? 20 : 76)
         .padding(.trailing, 20)
-        .frame(height: 46)
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var filterBar: some View {
-        HStack(spacing: 8) {
-            filter("客户", store.active.map(\.client), $client)
-            filter("品牌", store.active.map(\.brand), $brand)
-            filter("标签", store.active.flatMap(\.tags), $tag)
-            if !client.isEmpty || !brand.isEmpty || !tag.isEmpty || !search.isEmpty {
-                if !search.trimmed.isEmpty && !archived.isEmpty {
-                    Button("归档匹配 \(archived.count) 单") { archive = filteredArchive() }
-                        .buttonStyle(.link)
-                        .font(.system(size: 12.5))
-                }
-                Button("清除", action: reset)
-                    .buttonStyle(.link)
-                    .font(.system(size: 12.5))
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 20)
         .padding(.top, 12)
-        .padding(.bottom, 2)
+        .padding(.bottom, 4)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -381,9 +315,9 @@ struct BoardView: View {
                 DisclosureMark()
             }
             .font(.system(size: 12.5))
-            .frame(width: 100)
+            .frame(width: 90)
             .padding(.horizontal, 9)
-            .frame(height: 27)
+            .frame(height: 28)
             .background(
                 value.wrappedValue.isEmpty
                     ? (colorScheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.045))
@@ -422,10 +356,6 @@ struct BoardView: View {
         guard naming?.limit.exceeds(value) == false else { nameFocused = true; return }
         let saved: Bool
         switch naming {
-        case .renameBoard(let existing):
-            saved = store.change { try $0.rename(existing, to: value) }
-        case .newBoard(let kind):
-            saved = store.createBoard(name: value, kind: kind)
         case .stage(let existing):
             var stage = existing ?? Stage(boardID: store.selected, name: value, order: (store.stages.last?.order ?? 0) + 1)
             stage.name = value
