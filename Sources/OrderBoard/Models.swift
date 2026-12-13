@@ -12,12 +12,19 @@ struct ApplicationSupportPath: DatabasePathProvider {
     }
 }
 
+enum BoardKind: String, CaseIterable, Codable, Sendable {
+    case sample, production
+
+    var label: String { self == .sample ? "样品看板" : "量产看板" }
+}
+
 struct Board: Identifiable, Codable, Sendable {
     var id = UUID().uuidString
     var name: String
     var order: Int
     var created = Date()
     var archiveDays = 30
+    var kind: BoardKind = .sample
     static let archivePeriods = [7, 15, 30, 60]
 }
 
@@ -144,6 +151,7 @@ struct Card: Equatable, Identifiable, Codable, Sendable {
 
     var items: [CheckItem] = []
     var files: [Attachment] = []
+    var linkedSampleCardIDs: [String] = []
 
     func matches(_ query: String) -> Bool {
         query.trimmed.isEmpty || ([title, client, brand, notes] + tags).contains {
@@ -260,5 +268,43 @@ extension Card {
             draft.items.append(CheckItem(title: pendingItem.trimmed))
         }
         return draft
+    }
+}
+
+extension Board {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        order = try values.decode(Int.self, forKey: .order)
+        created = try values.decode(Date.self, forKey: .created)
+        archiveDays = try values.decode(Int.self, forKey: .archiveDays)
+        kind = try values.decodeIfPresent(BoardKind.self, forKey: .kind) ?? .sample
+    }
+}
+
+extension Card {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        boardID = try values.decode(String.self, forKey: .boardID)
+        stageID = try values.decode(String.self, forKey: .stageID)
+        title = try values.decode(String.self, forKey: .title)
+        client = try values.decode(String.self, forKey: .client)
+        brand = try values.decode(String.self, forKey: .brand)
+        due = try values.decodeIfPresent(Date.self, forKey: .due)
+        priority = try values.decode(Priority.self, forKey: .priority)
+        tags = try values.decode([String].self, forKey: .tags)
+        notes = try values.decode(String.self, forKey: .notes)
+        archived = try values.decode(Bool.self, forKey: .archived)
+        order = try values.decode(Int.self, forKey: .order)
+        created = try values.decode(Date.self, forKey: .created)
+        updated = try values.decode(Date.self, forKey: .updated)
+        completedAt = try values.decodeIfPresent(Date.self, forKey: .completedAt)
+        restoredAt = try values.decodeIfPresent(Date.self, forKey: .restoredAt)
+        autoArchived = try values.decode(Bool.self, forKey: .autoArchived)
+        items = try values.decode([CheckItem].self, forKey: .items)
+        files = try values.decode([Attachment].self, forKey: .files)
+        linkedSampleCardIDs = try values.decodeIfPresent([String].self, forKey: .linkedSampleCardIDs) ?? []
     }
 }

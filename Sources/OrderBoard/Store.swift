@@ -1,21 +1,71 @@
 import SwiftUI
 import UserNotifications
 
+enum AppSection: Hashable, CaseIterable {
+    case sample, production, orders
+
+    var title: String {
+        switch self {
+        case .sample: BoardKind.sample.label
+        case .production: BoardKind.production.label
+        case .orders: "订单"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .sample: "square.stack.3d.up"
+        case .production: "shippingbox"
+        case .orders: "list.clipboard"
+        }
+    }
+}
+
 @MainActor @Observable
 final class Store {
     private var database: Database?
-    var data = Snapshot() {
+    var data = Snapshot()
+    var section: AppSection = .sample {
         didSet {
-            if !data.boards.contains(where: { $0.id == selected }) {
-                selected = data.defaultBoardID ?? ""
-            }
+            if section != .orders { kind = section == .production ? .production : .sample }
         }
     }
-    var selected = ""
+    private(set) var kind: BoardKind = .sample
+    private var selections: [BoardKind: String] = [:]
+
+    var boards: [Board] { data.boards.filter { $0.kind == kind } }
+    var selected: String {
+        get {
+            let choices = boards
+            return choices.first { $0.id == selections[kind] }?.id
+                ?? choices.first { $0.id == data.defaultBoardID }?.id
+                ?? choices.first?.id ?? ""
+        }
+        set {
+            if boards.contains(where: { $0.id == newValue }) { selections[kind] = newValue }
+        }
+    }
+
+    var archived: [Card] { cards(archived: true) }
+    private func cards(archived: Bool) -> [Card] {
+        let id = selected
+        return data.cards.filter { $0.boardID == id && $0.archived == archived }
+    }
+
+    func createBoard(name: String) -> Bool {
+        let board = Board(name: name, order: (data.boards.last?.order ?? -1) + 1, kind: kind)
+        guard change({ try $0.create(board) }) else { return false }
+        selected = board.id
+        return true
+    }
+
     var error: String?
     var hotkeyAvailable = false
-    var stages: [Stage] { data.stages.filter { $0.boardID == selected } }
-    var active: [Card] { data.cards.filter { $0.boardID == selected && !$0.archived } }
+    var stages: [Stage] {
+        let id = selected
+        return data.stages.filter { $0.boardID == id }
+    }
+    var active: [Card] { cards(archived: false) }
     var upcoming: [Card] {
         let done = Set(data.stages.filter(\.done).map(\.id))
         return data.cards.filter { !$0.archived && !done.contains($0.stageID) && $0.due != nil }
@@ -50,6 +100,10 @@ final class Store {
             database = try Database(provider)
             version = try database!.dataVersion()
             data = try database!.snapshot()
+            if data.boards.first(where: { $0.id == data.defaultBoardID })?.kind == .production {
+                section = .production
+                kind = .production
+            }
             selected = data.defaultBoardID ?? ""
             remind()
         } catch { self.error = error.localizedDescription }

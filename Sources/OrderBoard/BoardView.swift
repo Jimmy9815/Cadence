@@ -41,8 +41,8 @@ struct BoardView: View {
     }
 
     private var archived: [Card] {
-        store.data.cards.filter {
-            $0.boardID == store.selected && $0.archived && $0.matches(search)
+        store.archived.filter {
+            $0.matches(search)
             && BoardFilter.matches($0, client: client, brand: brand, tag: tag)
         }
     }
@@ -58,6 +58,25 @@ struct BoardView: View {
     }
 
     var body: some View {
+        NavigationSplitView {
+            List(AppSection.allCases, id: \.self, selection: $store.section) { section in
+                Label(section.title, systemImage: section.icon)
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 135, ideal: 165, max: 220)
+            .disabled(showingDialog)
+        } detail: {
+            if store.section == .orders {
+                ContentUnavailableView("订单", systemImage: "list.clipboard",
+                    description: Text("P1 将接入 Excel 订单导入与出货进度看板。"))
+            } else {
+                boardContent
+            }
+        }
+        .onChange(of: store.section) { reset() }
+    }
+
+    private var boardContent: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -137,8 +156,8 @@ struct BoardView: View {
                     DisclosureMark()
                 }.padding(.horizontal, 6).frame(height: 31)
             } content: { close in
-                PanelList(count: store.data.boards.count) {
-                    ForEach(store.data.boards) { item in
+                PanelList(count: store.boards.count) {
+                    ForEach(store.boards) { item in
                         PanelRow(title: item.name,
                                  icon: item.id == store.data.defaultBoardID ? "star.fill" : "rectangle.split.3x1",
                                  selected: item.id == store.selected) {
@@ -232,9 +251,7 @@ struct BoardView: View {
         case .board(let existing?):
             saved = store.change { try $0.rename(existing, to: value) }
         case .board(nil):
-            let new = Board(name: value, order: (store.data.boards.last?.order ?? -1) + 1)
-            saved = store.change { try $0.create(new) }
-            if saved { store.selected = new.id }
+            saved = store.createBoard(name: value)
         case .stage(let existing):
             var stage = existing ?? Stage(boardID: store.selected, name: value, order: (store.stages.last?.order ?? 0) + 1)
             stage.name = value
@@ -602,8 +619,11 @@ private struct Face: View {
             if !card.tags.isEmpty {
                 Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             }
-            if stage.done || !card.items.isEmpty || !card.files.isEmpty {
+            if stage.done || !card.items.isEmpty || !card.files.isEmpty || !card.linkedSampleCardIDs.isEmpty {
                 HStack(spacing: 14) {
+                    if !card.linkedSampleCardIDs.isEmpty {
+                        Text("样品×\(card.linkedSampleCardIDs.count)").foregroundStyle(Color.accentColor)
+                    }
                     if !card.items.isEmpty { Label("\(card.items.filter(\.done).count)/\(card.items.count)", systemImage: "checklist") }
                     if !card.files.isEmpty { Label("\(card.files.count)", systemImage: "paperclip") }
                     Spacer()
@@ -657,8 +677,8 @@ private struct Archive: View {
                     Button("清除筛选") { filters = ArchiveFilters(stageID: filters.stageID) }
                 }.padding(.horizontal)
             }
-            let rows = store.data.cards.filter {
-                $0.boardID == store.selected && $0.archived && $0.matches(filters.query)
+            let rows = store.archived.filter {
+                $0.matches(filters.query)
                 && (filters.stageID == nil || $0.stageID == filters.stageID)
                 && BoardFilter.matches($0, client: filters.client, brand: filters.brand, tag: filters.tag)
             }.sorted { ($0.completedAt ?? $0.updated) > ($1.completedAt ?? $1.updated) }

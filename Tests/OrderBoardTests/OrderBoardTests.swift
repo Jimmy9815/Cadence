@@ -19,9 +19,9 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
 @Test func seedAndReopen() throws {
     try fixture { path, db, card in
         let original = try db.snapshot()
-        #expect(original.boards.map(\.name) == ["主业务看板"])
-        #expect(original.stages.map(\.name) == ["询价/打样", "生产中", "待出货", "已完成"])
-        #expect(original.stages.filter(\.done).map(\.order) == [3])
+        #expect(original.boards.map(\.name) == ["主业务看板", "量产看板"])
+        #expect(original.stages.filter { $0.boardID == card.boardID }.map(\.name) == ["询价/打样", "生产中", "待出货", "已完成"])
+        #expect(original.stages.filter(\.done).map(\.order) == [3, 3])
         var edited = card
         edited.client = "客户"
         edited.notes = "第一行\n第二行"
@@ -30,8 +30,8 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         edited.due = Date(timeIntervalSince1970: 1800000000)
         try db.save(edited)
         let data = try Database(path).snapshot()
-        #expect(data.boards.count == 1)
-        #expect(data.stages.count == 4)
+        #expect(data.boards.count == 2)
+        #expect(data.stages.count == 8)
         let saved = try #require(data.cards.first)
         #expect(saved.id == edited.id)
         #expect(saved.title == edited.title)
@@ -59,7 +59,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         invalid.stageID = stage.id
         #expect(throws: BoardError.self) { try db.save(invalid) }
         try db.remove(stage)
-        #expect(try db.snapshot().stages.count == 8)
+        #expect(try db.snapshot().stages.count == 12)
     }
 }
 
@@ -140,7 +140,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         try data.export(to: backup)
         let copy = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: backup))
         #expect(copy.boards.first?.id == card.boardID)
-        #expect(copy.stages.count == 4)
+        #expect(copy.stages.count == 8)
         let decoded = try #require(copy.cards.first)
         #expect(decoded.archived)
         #expect(decoded.items.first?.done == true)
@@ -156,7 +156,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
             try OrderCLI.Request(args).execute(db)
         }
         let boards = try JSONSerialization.jsonObject(with: run("boards")) as? [String: Any]
-        #expect((boards?["stages"] as? [Any])?.count == 4)
+        #expect((boards?["stages"] as? [Any])?.count == 8)
         let output = try run("create", "--title", original.title, "--client", "李", "--brand", " Kempa ", "--priority", "urgent",
                              "--tags", "红，蓝", "--due", "2028-02-29", "--add-item", "验收")
         let card = try #require(db.snapshot().cards.first)
@@ -328,7 +328,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         stage.name += "九"
         #expect(throws: BoardError.self) { try db.save(stage) }
         let data = try db.snapshot()
-        #expect(data.boards.count == 2)
+        #expect(data.boards.count == 3)
         #expect(data.boards.last?.name == name)
         #expect(data.stages.first { $0.id == stage.id }?.name == "一二三四五六七八")
     }
@@ -612,8 +612,8 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         #expect(store.change { try $0.remove(first) })
         #expect(store.selected == second.id)
         #expect(store.data.cards.isEmpty)
-        #expect(store.data.stages.map(\.boardID) == Array(repeating: second.id, count: 4))
-        #expect(try db.snapshot().boards.map(\.id) == [second.id])
+        #expect(store.stages.map(\.boardID) == Array(repeating: second.id, count: 4))
+        #expect(try db.snapshot().boards.filter { $0.kind == .sample }.map(\.id) == [second.id])
         #expect(throws: BoardError.self) { try db.remove(second) }
     }
 }
@@ -711,7 +711,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         try db.save(card, now: Calendar.current.date(byAdding: .day, value: -16, to: Date())!)
         try db.setArchiveDays(15, boardID: card.boardID)
         let snapshot = try Database(path).snapshot()
-        #expect(snapshot.boards.map(\.archiveDays) == [15, 30])
+        #expect(snapshot.boards.map(\.archiveDays) == [15, 30, 30])
         #expect(snapshot.cards[0].autoArchived)
         #expect(throws: BoardError.self) { try db.setArchiveDays(0, boardID: card.boardID) }
         try db.setArchiveDays(60, boardID: card.boardID)
@@ -720,5 +720,114 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         try db.save(card)
         let manual = try #require(db.snapshot().cards.first)
         #expect(manual.archived && !manual.autoArchived)
+    }
+}
+
+@Test func legacyBoardMigrationIsIdempotent() throws {
+    let path = Path()
+    defer { try? FileManager.default.removeItem(at: path.root) }
+    try FileManager.default.createDirectory(at: path.root, withIntermediateDirectories: true)
+    var handle: OpaquePointer?
+    try #require(sqlite3_open(path.databaseURL().path, &handle) == SQLITE_OK)
+    defer { sqlite3_close(handle) }
+    let sql = """
+    CREATE TABLE boards(id TEXT PRIMARY KEY,name TEXT NOT NULL,sort_order INTEGER,created_at REAL);
+    CREATE TABLE columns(id TEXT PRIMARY KEY,board_id TEXT REFERENCES boards(id),name TEXT NOT NULL,
+        sort_order INTEGER,is_done_column INTEGER,UNIQUE(board_id,id));
+    CREATE TABLE cards(id TEXT PRIMARY KEY,board_id TEXT NOT NULL,column_id TEXT NOT NULL,title TEXT NOT NULL,
+        client_name TEXT,due_date REAL,priority TEXT,tags_json TEXT,notes TEXT,is_archived INTEGER,
+        sort_order INTEGER,created_at REAL,updated_at REAL,FOREIGN KEY(board_id,column_id) REFERENCES columns(board_id,id));
+    INSERT INTO boards VALUES('old','原看板',7,100);
+    INSERT INTO columns VALUES('stage','old','打样',0,0);
+    INSERT INTO cards VALUES('card','old','stage','旧样品','客户',NULL,'medium','[]','资料',1,0,100,200);
+    """
+    try #require(sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK)
+    let first = try Database(path).snapshot()
+    let reopened = try Database(path).snapshot()
+    #expect(first.boards.map(\.id) == reopened.boards.map(\.id))
+    #expect(reopened.boards.map(\.kind) == [.sample, .production])
+    #expect(reopened.defaultBoardID == "old")
+    #expect(reopened.cards.count == 1)
+    let card = try #require(reopened.cards.first)
+    #expect(card.id == "card" && card.boardID == "old" && card.stageID == "stage")
+    #expect(card.archived && card.notes == "资料" && card.updated.timeIntervalSince1970 == 200)
+    let production = try #require(reopened.boards.first { $0.kind == .production })
+    let stages = reopened.stages.filter { $0.boardID == production.id }
+    #expect(stages.map(\.name) == ["待排产", "生产中", "待出货", "已完成"])
+    #expect(stages.filter(\.done).map(\.name) == ["已完成"])
+}
+
+@Test func sampleLinksPersistAndCascade() throws {
+    try fixture { path, db, sample in
+        try db.save(sample)
+        let second = Board(name: "其他样品", order: 2)
+        try db.create(second)
+        let data = try db.snapshot()
+        let stage = try #require(data.stages.first { $0.boardID == second.id })
+        let archived = Card(boardID: second.id, stageID: stage.id, title: "历史样品", archived: true)
+        try db.save(archived)
+        let production = try #require(data.boards.first { $0.kind == .production })
+        let target = try #require(data.stages.first { $0.boardID == production.id })
+        var draft = Card(boardID: production.id, stageID: target.id, title: "量产")
+        draft.linkedSampleCardIDs = [archived.id, sample.id, sample.id]
+        try db.applyDraft(draft)
+        func reload() throws -> Card {
+            try #require(Database(path).snapshot().cards.first { $0.id == draft.id })
+        }
+        draft = try reload()
+        #expect(draft.linkedSampleCardIDs == [archived.id, sample.id])
+        let url = path.root.appending(path: "backup.json")
+        try db.snapshot().export(to: url)
+        let backup = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
+        #expect(backup.cards.first { $0.id == draft.id }?.linkedSampleCardIDs == [archived.id, sample.id])
+        #expect(backup.boards.first { $0.id == production.id }?.kind == .production)
+        draft.linkedSampleCardIDs.removeLast()
+        try db.applyDraft(draft)
+        draft = try reload()
+        #expect(draft.linkedSampleCardIDs == [archived.id])
+        try db.delete(archived)
+        #expect(try reload().linkedSampleCardIDs.isEmpty)
+        draft.notes = "删除样品前已打开"
+        try db.applyDraft(draft)
+        #expect(try reload().linkedSampleCardIDs.isEmpty)
+    }
+}
+
+@Test func legacyJSONDefaults() throws {
+    func legacy<T: Codable>(_ value: T, removing key: String) throws -> T {
+        let encoded = try JSONEncoder().encode(value)
+        var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object.removeValue(forKey: key)
+        return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+    let board = try legacy(Board(name: "旧", order: 0), removing: "kind")
+    let card = try legacy(Card(boardID: board.id, stageID: "s"), removing: "linkedSampleCardIDs")
+    #expect(board.kind == .sample && card.linkedSampleCardIDs.isEmpty)
+}
+
+@MainActor @Test func boardNavigationKeepsSelectionsAndArchivesSeparate() throws {
+    try fixture { path, _, _ in
+        let store = Store(path)
+        @MainActor func archiveCard() throws -> String {
+            let stage = try #require(store.stages.first)
+            let card = Card(boardID: store.selected, stageID: stage.id, title: "归档", archived: true)
+            try #require(store.change { try $0.applyDraft(card) })
+            return card.id
+        }
+        try #require(store.createBoard(name: "样品二"))
+        let sample = store.selected
+        let a = try archiveCard()
+        store.section = .production
+        #expect(store.archived.isEmpty)
+        try #require(store.createBoard(name: "量产二"))
+        let production = store.selected
+        let b = try archiveCard()
+        #expect(store.boards.map(\.kind) == [.production, .production])
+        store.section = .orders
+        store.section = .sample
+        #expect(store.boards.map(\.kind) == [.sample, .sample])
+        #expect(store.selected == sample && store.archived.map(\.id) == [a])
+        store.section = .production
+        #expect(store.selected == production && store.archived.map(\.id) == [b])
     }
 }

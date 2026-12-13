@@ -33,9 +33,9 @@ struct OrderBoardApp: App {
                     store.refreshIfChanged()
                 }
                 .environment(\.locale, Locale(identifier: "zh_CN"))
-                .frame(minWidth: 850, minHeight: 540)
+                .frame(minWidth: 1015, minHeight: 540)
         }
-        .defaultSize(width: 1220, height: 760)
+        .defaultSize(width: 1385, height: 760)
 
         MenuBarExtra("业务看板", systemImage: "rectangle.split.3x1") {
             MenuContent(store: store)

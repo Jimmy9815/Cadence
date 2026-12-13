@@ -37,6 +37,11 @@ final class Database {
         try run("PRAGMA foreign_keys=ON")
         try transaction {
             for sql in Self.schema { try run(sql) }
+            let boardColumns = try query("PRAGMA table_info(boards)") { $0.string(1) }
+            if !boardColumns.contains("kind") {
+                try run("ALTER TABLE boards ADD COLUMN kind TEXT NOT NULL DEFAULT 'sample'")
+            }
+            try run("CREATE INDEX IF NOT EXISTS boards_kind ON boards(kind,sort_order)")
             let columns = try query("PRAGMA table_info(cards)") { $0.string(1) }
             if !columns.contains("brand") {
                 try run("ALTER TABLE cards ADD COLUMN brand TEXT NOT NULL DEFAULT ''")
@@ -47,8 +52,12 @@ final class Database {
                 // Older versions did not record when cards entered the completed stage.
                 try run("UPDATE cards SET completed_at=? WHERE column_id IN (SELECT id FROM columns WHERE is_done_column=1) AND is_archived=0", Date())
             }
-            if try query("SELECT id FROM boards LIMIT 1", { $0.string(0) }).isEmpty {
+            if try query("SELECT id FROM boards WHERE kind='sample' LIMIT 1", { $0.string(0) }).isEmpty {
                 try insert(Board(name: "主业务看板", order: 0))
+            }
+            if try query("SELECT id FROM boards WHERE kind='production' LIMIT 1", { $0.string(0) }).isEmpty {
+                let order = try query("SELECT COALESCE(MAX(sort_order),-1)+1 FROM boards") { $0.int(0) }[0]
+                try insert(Board(name: BoardKind.production.label, order: order, kind: .production))
             }
             try run("""
             INSERT INTO default_board(slot,board_id)
@@ -86,6 +95,57 @@ final class Database {
         is_project_folder INTEGER,created_at REAL)
         """,
         "CREATE TABLE IF NOT EXISTS archive_policy(board_id TEXT PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE, days INTEGER NOT NULL)",
+        """
+        CREATE TABLE IF NOT EXISTS card_sample_links(
+            production_card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            sample_card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            created_at REAL NOT NULL, PRIMARY KEY(production_card_id,sample_card_id))
+        """,
+        "CREATE INDEX IF NOT EXISTS sample_links_target ON card_sample_links(sample_card_id)",
+        """
+        CREATE TABLE IF NOT EXISTS production_orders(
+            id TEXT PRIMARY KEY, po_number TEXT NOT NULL, client_name TEXT NOT NULL, brand TEXT,
+            due_date REAL, notes TEXT, archived INTEGER NOT NULL DEFAULT 0, auto_archived INTEGER NOT NULL DEFAULT 0,
+            completed_at REAL, restored_at REAL, import_batch_id TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL)
+        """,
+        "CREATE INDEX IF NOT EXISTS orders_client_po ON production_orders(client_name,po_number)",
+        "CREATE INDEX IF NOT EXISTS orders_due ON production_orders(archived,due_date)",
+        "CREATE INDEX IF NOT EXISTS orders_import ON production_orders(import_batch_id)",
+        """
+        CREATE TABLE IF NOT EXISTS production_order_items(
+            id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES production_orders(id) ON DELETE CASCADE,
+            sku TEXT, item_name TEXT, ordered_qty REAL NOT NULL, unit TEXT, due_date REAL, notes TEXT, sort_order INTEGER)
+        """,
+        "CREATE INDEX IF NOT EXISTS order_items_parent ON production_order_items(order_id,sort_order)",
+        "CREATE INDEX IF NOT EXISTS order_items_sku ON production_order_items(sku)",
+        """
+        CREATE TABLE IF NOT EXISTS shipment_batches(
+            id TEXT PRIMARY KEY, batch_number TEXT, client_name TEXT, shipped_at REAL,
+            source_file_name TEXT, source_file_hash TEXT, notes TEXT, created_at REAL NOT NULL)
+        """,
+        "CREATE INDEX IF NOT EXISTS batches_hash ON shipment_batches(source_file_hash)",
+        "CREATE INDEX IF NOT EXISTS batches_client ON shipment_batches(client_name,shipped_at)",
+        """
+        CREATE TABLE IF NOT EXISTS shipment_allocations(
+            id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES shipment_batches(id) ON DELETE CASCADE,
+            order_item_id TEXT NOT NULL REFERENCES production_order_items(id) ON DELETE CASCADE,
+            quantity REAL NOT NULL, match_mode TEXT, notes TEXT)
+        """,
+        "CREATE INDEX IF NOT EXISTS allocations_batch ON shipment_allocations(batch_id)",
+        "CREATE INDEX IF NOT EXISTS allocations_item ON shipment_allocations(order_item_id)",
+        """
+        CREATE TABLE IF NOT EXISTS card_order_links(
+            card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            order_id TEXT NOT NULL REFERENCES production_orders(id) ON DELETE CASCADE,
+            created_at REAL NOT NULL, PRIMARY KEY(card_id,order_id))
+        """,
+        "CREATE INDEX IF NOT EXISTS order_links_target ON card_order_links(order_id)",
+        """
+        CREATE TABLE IF NOT EXISTS client_import_templates(
+            id TEXT PRIMARY KEY, client_name TEXT NOT NULL, kind TEXT NOT NULL, mapping_json TEXT NOT NULL,
+            updated_at REAL NOT NULL, UNIQUE(client_name,kind))
+        """,
+        "CREATE TABLE IF NOT EXISTS order_archive_policy(slot INTEGER PRIMARY KEY CHECK(slot=1),days INTEGER NOT NULL)",
         "CREATE INDEX IF NOT EXISTS items_parent ON checklist_items(card_id)",
         "CREATE INDEX IF NOT EXISTS files_parent ON file_attachments(card_id)"
     ]
@@ -140,8 +200,10 @@ final class Database {
 
     private func insert(_ board: Board) throws {
         try TextLimit.board.validate(board.name)
-        try run("INSERT INTO boards VALUES(?,?,?,?)", board.id, board.name, board.order, board.created)
-        for (i, name) in ["询价/打样", "生产中", "待出货", "已完成"].enumerated() {
+        try run("INSERT INTO boards(id,name,sort_order,created_at,kind) VALUES(?,?,?,?,?)",
+                board.id, board.name, board.order, board.created, board.kind.rawValue)
+        let first = board.kind == .production ? "待排产" : "询价/打样"
+        for (i, name) in [first, "生产中", "待出货", "已完成"].enumerated() {
             try save(Stage(boardID: board.id, name: name, order: i, done: i == 3))
         }
     }
@@ -163,6 +225,11 @@ final class Database {
         try transaction {
             guard try defaultBoardID() != board.id else {
                 throw BoardError("请先将其他看板设为默认看板。")
+            }
+            let siblings = try query("SELECT COUNT(*) FROM boards WHERE kind=? AND id<>?",
+                                     args: [board.kind.rawValue, board.id]) { $0.int(0) }[0]
+            guard siblings > 0 else {
+                throw BoardError("请至少保留一个\(board.kind.label)。")
             }
             try run("DELETE FROM cards WHERE board_id=?", board.id)
             try run("DELETE FROM columns WHERE board_id=?", board.id)
@@ -245,6 +312,7 @@ final class Database {
             completed_at=excluded.completed_at,restored_at=excluded.restored_at
             """, c.id, c.boardID, c.stageID, c.title, c.client, c.due, c.priority.rawValue,
                     tags, c.notes, c.archived && !c.autoArchived, c.order, c.created, now, c.brand, completedAt, restoredAt)
+            try syncSampleLinks(c, now: now)
             try run("DELETE FROM checklist_items WHERE card_id=?", c.id)
             try run("DELETE FROM file_attachments WHERE card_id=?", c.id)
             for (i, item) in c.items.enumerated() {
@@ -254,6 +322,24 @@ final class Database {
                 try run("INSERT INTO file_attachments VALUES(?,?,?,?,?,?,?,?)", f.id, c.id, f.name,
                         f.path, f.bookmark, f.directory, f.project, f.created)
             }
+        }
+    }
+
+    private func syncSampleLinks(_ card: Card, now: Date) throws {
+        let existing = Set(try query("SELECT sample_card_id FROM card_sample_links WHERE production_card_id=?",
+                                     args: [card.id]) { $0.string(0) })
+        for id in existing.subtracting(card.linkedSampleCardIDs) {
+            try run("DELETE FROM card_sample_links WHERE production_card_id=? AND sample_card_id=?", card.id, id)
+        }
+        // A sample may have been deleted while the production draft was open.
+        var seen = existing
+        for id in card.linkedSampleCardIDs where seen.insert(id).inserted {
+            try run("""
+            INSERT INTO card_sample_links(production_card_id,sample_card_id,created_at)
+            SELECT p.id,s.id,? FROM cards p JOIN boards pb ON pb.id=p.board_id
+            JOIN cards s ON s.id=? JOIN boards sb ON sb.id=s.board_id
+            WHERE p.id=? AND pb.kind='production' AND sb.kind='sample'
+            """, now, id, card.id)
         }
     }
 
@@ -297,10 +383,11 @@ final class Database {
     }
 
     private func readSnapshot(now: Date) throws -> Snapshot {
-        let boards = try query("SELECT b.*,COALESCE(p.days,30) FROM boards b LEFT JOIN archive_policy p ON p.board_id=b.id ORDER BY sort_order") {
-            Board(id: $0.string(0), name: $0.string(1), order: $0.int(2), created: $0.date(3), archiveDays: $0.int(4))
+        let boards = try query("SELECT b.id,b.name,b.sort_order,b.created_at,COALESCE(p.days,30),b.kind FROM boards b LEFT JOIN archive_policy p ON p.board_id=b.id ORDER BY b.sort_order,b.rowid") {
+            guard let kind = BoardKind(rawValue: $0.string(5)) else { throw BoardError("看板类型无效") }
+            return Board(id: $0.string(0), name: $0.string(1), order: $0.int(2), created: $0.date(3), archiveDays: $0.int(4), kind: kind)
         }
-        let stages = try query("SELECT * FROM columns ORDER BY sort_order,rowid") {
+        let stages = try query("SELECT * FROM columns ORDER BY (SELECT rowid FROM boards WHERE id=columns.board_id),sort_order,rowid") {
             Stage(id: $0.string(0), boardID: $0.string(1), name: $0.string(2), order: $0.int(3), done: $0.int(4) != 0)
         }
         let periods = Dictionary(uniqueKeysWithValues: boards.map { ($0.id, $0.archiveDays) })
@@ -321,6 +408,11 @@ final class Database {
         }
         var result = Snapshot(boards: boards, defaultBoardID: try defaultBoardID(), stages: stages, cards: cards)
         let indices = Dictionary(uniqueKeysWithValues: cards.enumerated().map { ($1.id, $0) })
+        let _: [Void] = try query("SELECT production_card_id,sample_card_id FROM card_sample_links ORDER BY created_at,rowid") { r in
+            if let i = indices[r.string(0)] {
+                result.cards[i].linkedSampleCardIDs.append(r.string(1))
+            }
+        }
         let _: [Void] = try query("SELECT * FROM checklist_items ORDER BY sort_order") { r in
             if let i = indices[r.string(1)] {
                 result.cards[i].items.append(CheckItem(id: r.string(0), title: r.string(2), done: r.int(3) != 0))

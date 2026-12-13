@@ -95,6 +95,9 @@ struct CardEditor: View {
                 VStack(alignment: .leading, spacing: 17) {
                     fields
                     Divider()
+                    if store.data.boards.first(where: { $0.id == card.boardID })?.kind == .production {
+                        SampleLinks(data: store.data, ids: $card.linkedSampleCardIDs)
+                    }
                     checklist
                     attachments
                     VStack(alignment: .leading, spacing: 8) {

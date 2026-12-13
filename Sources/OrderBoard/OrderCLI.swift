@@ -11,7 +11,7 @@ enum OrderCLI {
     orderboard move ID --stage ID
     字段支持 --client TEXT --brand TEXT --priority low|medium|high|urgent --due YYYY-MM-DD|none
              --tags A,B --notes TEXT --add-item TEXT --done ITEM_ID --undo ITEM_ID
-    boards 返回看板和阶段 ID。多看板时新建需指定看板或阶段。list 默认查询全部看板的未归档订单。
+    boards 返回看板和阶段 ID。每类仅一个看板时新建使用默认看板，否则需指定看板或阶段。list 默认查询全部看板的未归档订单。
     """
 
     static func run(_ args: [String]) {
@@ -111,10 +111,10 @@ enum OrderCLI {
                     }
                     return try encoder.encode(cards.map { Output($0, dates) })
                 case .create:
-                    guard board != nil || stage != nil || data.boards.count == 1 else {
+                    guard board != nil || stage != nil || Set(data.boards.map(\.kind)).count == data.boards.count else {
                         throw BoardError("存在多个看板，请指定 --board 或 --stage")
                     }
-                    guard let target = stage ?? stages.first else { throw BoardError("缺少阶段") }
+                    guard let target = stage ?? stages.first(where: { $0.boardID == (board ?? data.defaultBoardID) }) else { throw BoardError("缺少阶段") }
                     card = Card(boardID: target.boardID, stageID: target.id)
                 default:
                     guard let found = data.cards.first(where: { $0.id == id }) else { throw BoardError("订单不存在") }
