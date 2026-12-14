@@ -15,6 +15,7 @@ final class Store {
     var data = Snapshot()
     let preferences: AppPreferences
     var showingSettings = false
+    var openAISettings = false
     var section: AppSection = .boards {
         didSet { showingSettings = false }
     }

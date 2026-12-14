@@ -143,9 +143,8 @@ struct DeepSeekService: Sendable {
                 headerLines = cleaned.filter { $0.index <= headerEnd }.map(\.line)
                 dataLines = cleaned.filter { $0.index > headerEnd }.map(\.line)
             } else {
-                let prefixCount = min(3, cleaned.count)
-                headerLines = cleaned.prefix(prefixCount).map(\.line)
-                dataLines = cleaned.dropFirst(prefixCount).map(\.line)
+                headerLines = []
+                dataLines = cleaned.map(\.line)
             }
 
             if dataLines.isEmpty {
@@ -183,20 +182,40 @@ struct DeepSeekService: Sendable {
     }
 
     static func mergeOrders(_ groups: [[ProductionOrder]]) -> [ProductionOrder] {
+        var warnings: [String] = []
+        return mergeOrders(groups, warnings: &warnings)
+    }
+
+    static func mergeOrders(_ groups: [[ProductionOrder]], warnings: inout [String]) -> [ProductionOrder] {
+        func normalized(_ text: String) -> String { text.trimmed.lowercased() }
+        func conflicts(_ lhs: String, _ rhs: String) -> Bool {
+            let a = normalized(lhs), b = normalized(rhs)
+            return !a.isEmpty && !b.isEmpty && a != b
+        }
         var merged: [ProductionOrder] = []
-        var keyToIndex: [String: Int] = [:]
+        var indices: [String: [Int]] = [:]
+        var warned = Set<String>()
         for group in groups {
             for order in group {
-                let normalizedPO = order.po.trimmed.lowercased()
-                let dueKey = order.due.map { String(Int($0.timeIntervalSince1970)) } ?? ""
-                let mergeKey = normalizedPO.isEmpty ? "" : "\(normalizedPO)|\(dueKey)"
-                if !mergeKey.isEmpty, let idx = keyToIndex[mergeKey] {
+                let po = normalized(order.po)
+                let candidates = (indices[po] ?? []).filter { i in
+                    let other = merged[i]
+                    if conflicts(other.client, order.client) || conflicts(other.brand, order.brand) {
+                        if warned.insert(po).inserted {
+                            warnings.append("同 PO（\(order.po)）存在客户或品牌冲突，已分开保留，请核对。")
+                        }
+                        return false
+                    }
+                    return other.due == order.due
+                }
+                // An unspecified client must not bridge two conflicting customers.
+                if candidates.count == 1, let idx = candidates.first {
                     merged[idx].items.append(contentsOf: order.items)
                     if merged[idx].client.trimmed.isEmpty { merged[idx].client = order.client }
                     if merged[idx].brand.trimmed.isEmpty { merged[idx].brand = order.brand }
                     if merged[idx].notes.trimmed.isEmpty { merged[idx].notes = order.notes }
                 } else {
-                    if !mergeKey.isEmpty { keyToIndex[mergeKey] = merged.count }
+                    if !po.isEmpty { indices[po, default: []].append(merged.count) }
                     merged.append(order)
                 }
             }
@@ -358,52 +377,89 @@ struct DeepSeekService: Sendable {
                              clients: clients, brands: brands, allowEmpty: false)
     }
 
+    typealias Progress = @Sendable (Int, Int) async -> Void
+    fileprivate struct ChunkResult: Sendable {
+        var orders: [ProductionOrder] = []
+        var warnings: [String] = []
+        var error: String?
+    }
+
+    struct Batch: Sendable {
+        fileprivate let chunks: [String]
+        fileprivate let fileName: String
+        fileprivate let instruction: String
+        fileprivate let clients: [String]
+        fileprivate let brands: [String]
+        fileprivate var results: [ChunkResult]
+        var orders: [ProductionOrder] = []
+        var warnings: [String] = []
+        var failures: [(index: Int, message: String)] {
+            results.enumerated().compactMap { i, result in
+                result.error.map { (i, $0) }
+            }
+        }
+    }
+
     func parseSheets(_ sheets: [ImportSheet], fileName: String = "", instruction: String = "",
-                     clients: [String] = [], brands: [String] = []) async throws
-        -> (orders: [ProductionOrder], warnings: [String]) {
+                     clients: [String] = [], brands: [String] = [],
+                     progress: @escaping Progress = { _, _ in }) async throws -> Batch {
+        try Task.checkCancellation()
         let chunks = Self.chunkSheets(sheets)
         guard !chunks.isEmpty else { throw BoardError("没有找到可读取的数据行。") }
-        if chunks.count == 1 {
-            return try await parseChunk(chunks[0], fileName: fileName, instruction: instruction,
-                                        clients: clients, brands: brands, allowEmpty: false)
-        }
+        let batch = Batch(chunks: chunks, fileName: fileName, instruction: instruction,
+                          clients: clients, brands: brands,
+                          results: Array(repeating: ChunkResult(), count: chunks.count))
+        return try await run(batch, indices: Array(chunks.indices), progress: progress)
+    }
 
-        let maxConcurrency = 3
-        var results = Array<(orders: [ProductionOrder], warnings: [String])?>(repeating: nil, count: chunks.count)
-        try await withThrowingTaskGroup(of: (Int, [ProductionOrder], [String]).self) { group in
-            var nextIndex = 0
+    func retryFailed(_ batch: Batch, progress: @escaping Progress = { _, _ in }) async throws -> Batch {
+        try await run(batch, indices: batch.failures.map(\.index), progress: progress)
+    }
+
+    private func run(_ batch: Batch, indices: [Int], progress: @escaping Progress) async throws -> Batch {
+        var output = batch
+        try Task.checkCancellation()
+        await progress(0, indices.count)
+        try await withThrowingTaskGroup(of: (Int, ChunkResult).self) { group in
+            var pending = indices.makeIterator()
             func enqueue() {
-                guard nextIndex < chunks.count else { return }
-                let idx = nextIndex
-                let chunk = chunks[idx]
-                nextIndex += 1
+                guard let i = pending.next() else { return }
                 group.addTask {
-                    let parsed = try await self.parseChunk(
-                        chunk, fileName: "", instruction: instruction,
-                        clients: clients, brands: brands, allowEmpty: true
-                    )
-                    return (idx, parsed.orders, parsed.warnings)
+                    try Task.checkCancellation()
+                    do {
+                        let parsed = try await parseChunk(batch.chunks[i], fileName: "",
+                            instruction: batch.instruction, clients: batch.clients, brands: batch.brands,
+                            allowEmpty: batch.chunks.count > 1)
+                        return (i, ChunkResult(orders: parsed.orders, warnings: parsed.warnings))
+                    } catch {
+                        try Task.checkCancellation()
+                        return (i, ChunkResult(error: error.localizedDescription))
+                    }
                 }
             }
-            for _ in 0..<min(maxConcurrency, chunks.count) { enqueue() }
-            while let (idx, orders, warnings) = try await group.next() {
-                results[idx] = (orders, warnings)
+            for _ in 0..<min(3, indices.count) { enqueue() }
+            var completed = 0
+            while let (i, result) = try await group.next() {
+                try Task.checkCancellation()
+                output.results[i] = result
+                completed += 1
+                await progress(completed, indices.count)
                 enqueue()
             }
         }
-
-        let orderedGroups = results.compactMap { $0?.orders }
-        var merged = Self.mergeOrders(orderedGroups)
-        var seenWarnings = Set<String>()
-        var allWarnings: [String] = []
-        for entry in results.compactMap({ $0 }) {
-            for w in entry.warnings where seenWarnings.insert(w).inserted {
-                allWarnings.append(w)
-            }
+        try Task.checkCancellation()
+        var seen = Set<String>()
+        output.warnings = output.results.flatMap(\.warnings).filter { seen.insert($0).inserted }
+        let merged = Self.mergeOrders(output.results.map(\.orders), warnings: &output.warnings)
+        // A single response may deliberately split one PO per the user's instruction.
+        output.orders = output.results.count == 1 ? output.results[0].orders : merged
+        if output.orders.isEmpty && output.failures.isEmpty {
+            throw BoardError(output.warnings.first ?? "未识别到有效订单。")
         }
-        guard !merged.isEmpty else { throw BoardError(allWarnings.first ?? "未识别到有效订单。") }
-        if merged.count == 1 && merged[0].po.isEmpty { merged[0].po = fileName }
-        return (merged, allWarnings)
+        if output.orders.count == 1 && output.orders[0].po.isEmpty {
+            output.orders[0].po = batch.fileName
+        }
+        return output
     }
 
     private func parseChunk(_ text: String, fileName: String, instruction: String,

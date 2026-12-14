@@ -79,9 +79,11 @@ struct BoardView: View {
         }
     }
     @ViewState private var settingsBoard: String?
+    @ViewState private var settingsPage = SettingsPage.general
     @ViewState private var settingsID = UUID()
 
     private func openSettings(_ board: Board? = nil) {
+        settingsPage = board == nil ? .general : .boards
         settingsBoard = board?.id
         settingsID = UUID()
         store.showingSettings = true
@@ -154,7 +156,7 @@ struct BoardView: View {
                 Group {
                     if store.showingSettings {
                         SettingsView(store: store, boardID: settingsBoard ?? "",
-                                     page: settingsBoard == nil ? .general : .boards, openArchive: { board in
+                                     page: settingsPage, openArchive: { board in
                             store.selectBoard(board)
                             archive = ArchiveFilters()
                         }, editStage: { boardID, stage in
@@ -197,6 +199,12 @@ struct BoardView: View {
             }
             .hidden()
             .accessibilityHidden(true)
+        }
+        .onChange(of: store.openAISettings) {
+            guard store.openAISettings else { return }
+            store.openAISettings = false
+            openSettings()
+            settingsPage = .ai
         }
         .onChange(of: store.section) { reset() }
         .onChange(of: store.selected) { reset() }

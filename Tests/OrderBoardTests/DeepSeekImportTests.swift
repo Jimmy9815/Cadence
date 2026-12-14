@@ -189,4 +189,67 @@ struct DeepSeekImportTests {
         #expect(parsed.orders[0].po == "PO-99")
         #expect(parsed.orders[0].items.map(\.code) == ["SKU-1", "SKU-2"])
     }
+
+    @Test func localGroupsAndInheritsPO() {
+        let sheet = ImportSheet(name: "订单", rows: [
+            ["PO: A"], ["PO", "型号", "数量", "客户"], ["", "X", "2", "甲"],
+            ["B", "Y", "3", "乙"], ["", "Z", "5"], ["A", "W", "7"]
+        ])
+        var mapping = OrderMapping.detect(sheet)
+        let result = OrderImportParser.previewOrders(sheet, mapping)
+        #expect(result.orders.map(\.po) == ["A", "B"])
+        #expect(result.orders.map(\.client) == ["甲", "乙"])
+        #expect(result.orders.map(\.total) == [9, 8])
+        #expect(result.warnings.isEmpty)
+        mapping.columns["PO 号"] = nil
+        #expect(!OrderImportParser.previewOrders(sheet, mapping).warnings.isEmpty)
+    }
+
+    @Test func conflictingCustomersAndBrandsStaySeparate() {
+        var warnings: [String] = []
+        let orders = DeepSeekService.mergeOrders([
+            [ProductionOrder(po: "A", client: "Alpha", brand: "X")],
+            [ProductionOrder(po: "a", client: "Beta", brand: "X")],
+            [ProductionOrder(po: "A", client: " ALPHA ", brand: "Y")],
+            [ProductionOrder(po: "A", client: " beta ", brand: "x", notes: "第二单")],
+            [ProductionOrder(po: "A", client: "Beta", brand: "X", due: Date())]
+        ], warnings: &warnings)
+        #expect(orders.count == 4)
+        #expect(orders[1].notes == "第二单")
+        #expect(warnings.first?.contains("客户或品牌冲突") == true)
+    }
+
+    @Test func headerlessChunksKeepEveryRow() {
+        let rows = (1...12).map { ["Z-\($0)", "100"] }
+        let chunks = DeepSeekService.chunkSheets([ImportSheet(name: "S", rows: rows)], maxRowsPerChunk: 5)
+        let lines = chunks.flatMap { $0.components(separatedBy: "\n").dropFirst() }
+        #expect(lines == rows.map { $0.joined(separator: "\t") })
+    }
+
+    @Test func partialFailureProgressAndRetry() async throws {
+        actor Recorder {
+            var values: [Int] = []
+            func record(_ n: Int) { values.append(n) }
+        }
+        let recorder = Recorder()
+        let api = service(#"{"orders":[{"po":"P","items":[{"code":"A","ordered":1}]}]}"#) { request in
+            if String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("Sheet: bad") {
+                throw BoardError("网络异常")
+            }
+        }
+        let result = try await api.parseSheets(["ok", "bad", "last"].map { ImportSheet(name: $0, rows: [["1"]]) }) { n, total in
+            #expect(total == 3)
+            await recorder.record(n)
+        }
+        #expect(await recorder.values == [0, 1, 2, 3])
+        #expect(result.orders.first?.total == 2)
+        #expect(result.failures.map(\.index) == [1])
+        #expect(result.failures.first?.message.contains("网络异常") == true)
+        let retry = service(#"{"orders":[{"po":"P","items":[{"code":"B","ordered":2}]}]}"#) { request in
+            #expect(String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("Sheet: bad"))
+        }
+        let recovered = try await retry.retryFailed(result)
+        #expect(recovered.failures.isEmpty)
+        #expect(recovered.orders.first?.items.map(\.code) == ["A", "B", "A"])
+    }
 }

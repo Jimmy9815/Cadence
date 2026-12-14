@@ -17,7 +17,7 @@ struct OrderMapping: Codable, Equatable {
         ["品名", "规格", "尺码", "名称", "描述", "spec", "description", "size", "itemname", "productname", "name", "item", "product"],
         ["订购数", "订单数", "下单数", "订货数", "数量", "qty", "quantity", "ordered", "orderqty"],
         ["单位", "unit", "uom"], ["备注", "说明", "remark", "note"],
-        ["po", "ponumber", "pono", "订单号", "采购单号", "订单编号"], ["客户", "客人", "client", "customer", "buyer"],
+        ["po", "po号", "ponumber", "pono", "订单号", "采购单号", "订单编号"], ["客户", "客人", "client", "customer", "buyer"],
         ["品牌", "brand"], ["交付日期", "交货日期", "交期", "交货期", "duedate", "deliverydate", "delivery"]
     ]
 
@@ -71,10 +71,12 @@ enum OrderImportParser {
     }
 
     static func parse(_ url: URL) throws -> [ImportSheet] {
+        try Task.checkCancellation()
         let sheets: [ImportSheet]
         switch url.pathExtension.lowercased() {
         case "csv":
             let data = try Data(contentsOf: url)
+            try Task.checkCancellation()
             guard let raw = String(data: data, encoding: .utf8) ?? String(data: data, encoding: gbk) else {
                 throw BoardError("无法识别 CSV 编码，请另存为 UTF-8。")
             }
@@ -89,13 +91,18 @@ enum OrderImportParser {
                 let html = try run("/usr/bin/textutil", ["-convert", "html", "-stdout", url.path])
                 let document = try XMLDocument(data: html, options: [.documentTidyHTML])
                 let rows = try document.nodes(forXPath: "//tr").map { row in
-                    try row.nodes(forXPath: "./td|./th").map { $0.stringValue?.trimmed ?? "" }
+                    try Task.checkCancellation()
+                    return try row.nodes(forXPath: "./td|./th").map { $0.stringValue?.trimmed ?? "" }
                 }
                 guard !rows.isEmpty else { throw BoardError("无表格") }
                 sheets = [ImportSheet(name: url.lastPathComponent, rows: rows)]
-            } catch { throw BoardError("无法读取旧版 XLS 表格，请用 Excel 另存为 .xlsx 或 .csv 后重试。") }
+            } catch {
+                try Task.checkCancellation()
+                throw BoardError("无法读取旧版 XLS 表格，请用 Excel 另存为 .xlsx 或 .csv 后重试。")
+            }
         default: throw BoardError("请选择 .xlsx、.csv 或 .xls 文件。")
         }
+        try Task.checkCancellation()
         let valid = sheets.filter { !$0.rows.isEmpty }
         guard !valid.isEmpty else { throw BoardError("没有找到可读取的数据行。") }
         return valid
@@ -113,6 +120,7 @@ enum OrderImportParser {
         var iterator = text.makeIterator()
         var next = iterator.next()
         while let c = next {
+            if Task.isCancelled { return [] }
             next = iterator.next()
             if c == "\"" {
                 if quoted && next == "\"" { field.append(c); next = iterator.next() }
@@ -160,20 +168,40 @@ enum OrderImportParser {
     }
 
     static func preview(_ sheet: ImportSheet, _ mapping: OrderMapping) -> ProductionOrder {
+        previewOrders(sheet, mapping).orders[0]
+    }
+
+    static func previewOrders(_ sheet: ImportSheet, _ mapping: OrderMapping)
+        -> (orders: [ProductionOrder], warnings: [String]) {
         var info: [String: String] = [:]
-        var order = ProductionOrder()
+        var detectedPOs = Set<String>()
+        let header = sheet.rows.indices.contains(mapping.header) ? sheet.rows[mapping.header] : []
+        let poColumns = header.indices.filter { OrderMapping.field(header[$0]) == "PO 号" }
+        var orders: [ProductionOrder] = []
+        var indices: [String: Int] = [:]
         for row in sheet.rows.prefix(mapping.header) {
             for (i, cell) in row.enumerated() where !cell.isEmpty {
                 let parts = cell.split(maxSplits: 1, whereSeparator: { $0 == ":" || $0 == "：" })
                 if let label = parts.first, let key = OrderMapping.field(String(label)) {
                     info[key] = parts.count > 1 ? String(parts[1]).trimmed : row.dropFirst(i + 1).first { !$0.isEmpty && $0 != cell }
+                    if key == "PO 号", let po = info[key], !po.isEmpty { detectedPOs.insert(po) }
                 }
             }
         }
+        var po = info["PO 号"] ?? ""
         for row in sheet.rows.dropFirst(mapping.header + 1) {
             func value(_ field: String) -> String {
                 guard let i = mapping.columns[field], row.indices.contains(i) else { return "" }
                 return row[i].trimmed
+            }
+            if Task.isCancelled { break }
+            for i in poColumns where row.indices.contains(i) && !row[i].trimmed.isEmpty {
+                detectedPOs.insert(row[i].trimmed)
+            }
+            let rowPO = value("PO 号")
+            if !rowPO.isEmpty {
+                po = rowPO
+                detectedPOs.insert(po)
             }
             let code = value("型号 / 料号"), spec = value("品名 / 规格尺码")
             guard !code.isEmpty || !spec.isEmpty,
@@ -181,20 +209,35 @@ enum OrderImportParser {
                       let key = text.lowercased().filter { !$0.isWhitespace }
                       return ["合计","总计","小计","total","subtotal","grandtotal"].contains { key.hasPrefix($0) }
                   }), let (number, unit) = quantity(value("订购数")) else { continue }
-            for field in OrderMapping.fields.suffix(4) where !value(field).isEmpty && info[field] == nil {
-                info[field] = value(field)
+            if indices[po] == nil {
+                indices[po] = orders.count
+                orders.append(ProductionOrder(po: po))
             }
-            order.items.append(OrderItem(code: code, spec: spec, ordered: number,
-                                         unit: value("单位").isEmpty ? unit : value("单位"), notes: value("备注")))
+            guard let i = indices[po] else { continue }
+            if orders[i].client.isEmpty { orders[i].client = value("客户") }
+            if orders[i].brand.isEmpty { orders[i].brand = value("品牌") }
+            if orders[i].due == nil { orders[i].due = date(value("交付日期"), date1904: sheet.date1904) }
+            orders[i].items.append(OrderItem(code: code, spec: spec, ordered: number,
+                unit: value("单位").isEmpty ? unit : value("单位"), notes: value("备注")))
         }
-        order.po = info["PO 号"] ?? ""
-        order.client = info["客户"] ?? ""
-        order.brand = info["品牌"] ?? ""
-        order.due = date(info["交付日期"] ?? "", date1904: sheet.date1904)
-        return order
+        if orders.isEmpty { orders.append(ProductionOrder(po: po)) }
+        for i in orders.indices {
+            if orders[i].client.isEmpty { orders[i].client = info["客户"] ?? "" }
+            if orders[i].brand.isEmpty { orders[i].brand = info["品牌"] ?? "" }
+            if orders[i].due == nil { orders[i].due = date(info["交付日期"] ?? "", date1904: sheet.date1904) }
+        }
+        var warnings: [String] = []
+        if detectedPOs.count > 1 && !detectedPOs.isSubset(of: Set(orders.map(\.po))) {
+            warnings.append("检测到多个 PO，部分订单无法按当前映射拆分，请核对 PO 号列和明细。")
+        }
+        if orders.count > 1 && indices[""] != nil {
+            warnings.append("开头的明细缺少可继承的 PO，已单独列出，请补填。")
+        }
+        return (orders, warnings)
     }
 
     private static func run(_ path: String, _ arguments: [String]) throws -> Data {
+        try Task.checkCancellation()
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
@@ -202,8 +245,19 @@ enum OrderImportParser {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
+        var data = Data()
+        while true {
+            if Task.isCancelled {
+                if process.isRunning { process.terminate() }
+                output.fileHandleForReading.closeFile()
+                throw CancellationError()
+            }
+            let block = output.fileHandleForReading.availableData
+            if block.isEmpty { break }
+            data.append(block)
+        }
         process.waitUntilExit()
+        try Task.checkCancellation()
         guard process.terminationStatus == 0 else { throw BoardError("无法解压工作簿，请确认文件完整且未加密。") }
         return data
     }
@@ -226,7 +280,9 @@ enum OrderImportParser {
             guard let parser = XMLParser(contentsOf: file) else { throw BoardError("无法读取工作簿。") }
             parser.delegate = reader
             parser.shouldResolveExternalEntities = false
-            guard parser.parse() else { throw BoardError("工作表格式错误或数据范围过大。") }
+            let parsed = parser.parse()
+            try Task.checkCancellation()
+            guard parsed else { throw BoardError("工作表格式错误或数据范围过大。") }
             return reader
         }
         let book = try load("xl/workbook.xml")
@@ -237,7 +293,7 @@ enum OrderImportParser {
             let path = target.hasPrefix("/") ? String(target.dropFirst()) : "xl/" + target
             guard path.hasPrefix("xl/worksheets/") else { return nil }
             let xml = try load(path, shared: shared)
-            return ImportSheet(name: name, rows: xml.rows(), date1904: book.date1904)
+            return ImportSheet(name: name, rows: try xml.rows(), date1904: book.date1904)
         }
     }
 }
@@ -263,6 +319,7 @@ private final class ExcelXML: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                 qualifiedName: String?, attributes a: [String: String]) {
+        if Task.isCancelled { parser.abortParsing(); return }
         switch elementName.split(separator: ":").last {
         case "workbookPr": date1904 = ["true","1"].contains(a["date1904"] ?? "")
         case "sheet": sheets.append((a["name"] ?? "工作表", a["r:id"] ?? ""))
@@ -302,14 +359,16 @@ private final class ExcelXML: NSObject, XMLParserDelegate {
         }
     }
 
-    func rows() -> [[String]] {
+    func rows() throws -> [[String]] {
         for (r,c,y,x) in merges {
             guard let text = cells[r]?[c] else { continue }
             for i in r...y {
+                try Task.checkCancellation()
                 for j in c...x { cells[i, default: [:]][j] = text }
             }
         }
-        return cells.keys.sorted().map { i in
+        return try cells.keys.sorted().map { i in
+            try Task.checkCancellation()
             let row = cells[i] ?? [:]
             return (0...(row.keys.max() ?? 0)).map { row[$0] ?? "" }
         }
