@@ -14,6 +14,7 @@ enum EntryPoint {
 }
 
 struct OrderBoardApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @ViewState private var store: Store
 
     init() {
@@ -28,8 +29,12 @@ struct OrderBoardApp: App {
         @Bindable var preferences = store.preferences
         Window("业务看板", id: "board") {
             BoardView(store: store)
+                .background(BoardWindowGuard(store: store))
                 .preferredColorScheme(preferences.appearance.colorScheme)
-                .onAppear { NSApp?.appearance = preferences.appearance.nsAppearance }
+                .onAppear {
+                    appDelegate.store = store
+                    NSApp?.appearance = preferences.appearance.nsAppearance
+                }
                 .onReceive(DistributedNotificationCenter.default().publisher(for: OrderCLI.didCommit)) { _ in
                     store.refreshIfChanged()
                 }
@@ -51,6 +56,68 @@ struct OrderBoardApp: App {
                 .preferredColorScheme(preferences.appearance.colorScheme)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var store: Store?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        store?.unsavedDraftGuard?() == false ? .terminateCancel : .terminateNow
+    }
+}
+
+struct BoardWindowGuard: NSViewRepresentable {
+    let store: Store
+
+    func makeNSView(context: Context) -> GuardView {
+        let view = GuardView()
+        view.proxy.store = store
+        return view
+    }
+
+    func updateNSView(_ nsView: GuardView, context: Context) {
+        nsView.install()
+    }
+
+    // Preserve SwiftUI's window delegate and forward its other callbacks.
+    final class GuardView: NSView {
+        let proxy = WindowDelegate()
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let window, window.delegate === proxy { window.delegate = proxy.previous }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            install()
+        }
+
+        func install() {
+            guard let window, window.delegate !== proxy else { return }
+            proxy.previous = window.delegate
+            window.delegate = proxy
+        }
+    }
+
+    final class WindowDelegate: NSObject, NSWindowDelegate {
+        weak var store: Store?
+        nonisolated(unsafe) weak var previous: (any NSWindowDelegate)?
+
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            guard previous?.windowShouldClose?(sender) != false else { return false }
+            return store?.unsavedDraftGuard?() != false
+        }
+
+        nonisolated override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || previous?.responds(to: selector) == true
+        }
+
+        nonisolated override func forwardingTarget(for selector: Selector!) -> Any? {
+            previous
+        }
     }
 }
 

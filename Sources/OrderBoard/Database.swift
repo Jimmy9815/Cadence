@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLite3
 
@@ -21,10 +22,11 @@ private struct Row {
 // A connection stays on its owner's executor. Never share it between tasks.
 final class Database {
     private let db: OpaquePointer
+    private let url: URL
     private var failure: BoardError { BoardError(String(cString: sqlite3_errmsg(db))) }
 
     init(_ provider: any DatabasePathProvider = ApplicationSupportPath()) throws {
-        let url = try provider.databaseURL()
+        url = try provider.databaseURL()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         var handle: OpaquePointer?
@@ -198,10 +200,14 @@ final class Database {
         }
     }
 
-    private func insert(_ board: Board) throws {
-        try TextLimit.board.validate(board.name)
+    private func insertBoardRow(_ board: Board) throws {
         try run("INSERT INTO boards(id,name,sort_order,created_at,kind) VALUES(?,?,?,?,?)",
                 board.id, board.name, board.order, board.created, board.kind.rawValue)
+    }
+
+    private func insert(_ board: Board) throws {
+        try TextLimit.board.validate(board.name)
+        try insertBoardRow(board)
         let first = board.kind == .production ? "待排产" : "询价/打样"
         for (i, name) in [first, "生产中", "待出货", "已完成"].enumerated() {
             try save(Stage(boardID: board.id, name: name, order: i, done: i == 3))
@@ -252,6 +258,9 @@ final class Database {
 
     func remove(_ stage: Stage) throws {
         try transaction {
+            let doneIDs = try query("SELECT id FROM columns WHERE board_id=? AND is_done_column=1",
+                                    args: [stage.boardID]) { $0.string(0) }
+            guard doneIDs != [stage.id] else { throw BoardError("请至少保留一个完成阶段。") }
             try run("""
             DELETE FROM columns WHERE id=? AND board_id=?
             AND EXISTS(SELECT 1 FROM columns WHERE board_id=? AND id<>?)
@@ -276,11 +285,14 @@ final class Database {
     }
 
     // A GUI draft may predate an external CLI edit.
-    func applyDraft(_ card: Card, deleting: Bool = false) throws {
+    func applyDraft(_ card: Card, isNew: Bool = false, deleting: Bool = false) throws {
         try transaction {
             let versions = try query("SELECT updated_at FROM cards WHERE id=?", args: [card.id]) { $0.date(0) }
-            guard versions.first == card.updated || (versions.isEmpty && !deleting) else {
-                throw BoardError("订单已被修改，请重新打开订单后再操作。")
+            if isNew {
+                guard versions.isEmpty else { throw BoardError("订单已存在，请刷新后重试。") }
+            } else {
+                guard let version = versions.first else { throw BoardError("原订单已被删除，无法保存修改。") }
+                guard version == card.updated else { throw BoardError("订单已被修改，请重新打开订单后再操作。") }
             }
             if deleting { try delete(card) } else { try save(card) }
         }
@@ -293,7 +305,6 @@ final class Database {
 
     func save(_ c: Card, now: Date = .now) throws {
         guard !c.title.trimmed.isEmpty else { throw BoardError("请输入订单名称") }
-        let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
         try transaction {
             let previous = try query("SELECT title,client_name,brand,tags_json FROM cards WHERE id=?", args: [c.id]) { r in
                 (title: r.string(0), client: r.string(1), brand: r.string(2),
@@ -319,37 +330,43 @@ final class Database {
                                        args: [c.id]) { $0.date(0) }.first
             let completedAt = done ? (completion ?? now) : nil
             let restoredAt = done && completion != nil && !c.archived ? c.restoredAt : nil
-            try run("""
-            INSERT INTO cards (id,board_id,column_id,title,client_name,due_date,priority,tags_json,
-                notes,is_archived,sort_order,created_at,updated_at,brand,completed_at,restored_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET column_id=excluded.column_id,title=excluded.title,
-            client_name=excluded.client_name,brand=excluded.brand,due_date=excluded.due_date,priority=excluded.priority,
-            tags_json=excluded.tags_json,notes=excluded.notes,is_archived=excluded.is_archived,
-            sort_order=excluded.sort_order,updated_at=excluded.updated_at,
-            completed_at=excluded.completed_at,restored_at=excluded.restored_at
-            """, c.id, c.boardID, c.stageID, c.title, c.client, c.due, c.priority.rawValue,
-                    tags, c.notes, c.archived && !c.autoArchived, c.order, c.created, now, c.brand, completedAt, restoredAt)
+            try writeCard(c, updated: now, completedAt: completedAt, restoredAt: restoredAt)
             try syncSampleLinks(c, now: now)
-            try run("DELETE FROM checklist_items WHERE card_id=?", c.id)
-            try run("DELETE FROM file_attachments WHERE card_id=?", c.id)
-            for (i, item) in c.items.enumerated() {
-                try run("INSERT INTO checklist_items VALUES(?,?,?,?,?)", item.id, c.id, item.title, item.done, i)
-            }
-            for f in c.files {
-                try run("INSERT INTO file_attachments VALUES(?,?,?,?,?,?,?,?)", f.id, c.id, f.name,
-                        f.path, f.bookmark, f.directory, f.project, f.created)
-            }
+        }
+    }
+
+    private func writeCard(_ c: Card, updated: Date, completedAt: Date?, restoredAt: Date?) throws {
+        let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
+        try run("""
+        INSERT INTO cards (id,board_id,column_id,title,client_name,due_date,priority,tags_json,
+            notes,is_archived,sort_order,created_at,updated_at,brand,completed_at,restored_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET column_id=excluded.column_id,title=excluded.title,
+        client_name=excluded.client_name,brand=excluded.brand,due_date=excluded.due_date,priority=excluded.priority,
+        tags_json=excluded.tags_json,notes=excluded.notes,is_archived=excluded.is_archived,
+        sort_order=excluded.sort_order,updated_at=excluded.updated_at,
+        completed_at=excluded.completed_at,restored_at=excluded.restored_at
+        """, c.id, c.boardID, c.stageID, c.title, c.client, c.due, c.priority.rawValue,
+                tags, c.notes, c.archived && !c.autoArchived, c.order, c.created, updated, c.brand, completedAt, restoredAt)
+        try run("DELETE FROM checklist_items WHERE card_id=?", c.id)
+        try run("DELETE FROM file_attachments WHERE card_id=?", c.id)
+        for (i, item) in c.items.enumerated() {
+            try run("INSERT INTO checklist_items VALUES(?,?,?,?,?)", item.id, c.id, item.title, item.done, i)
+        }
+        for f in c.files {
+            try run("INSERT INTO file_attachments VALUES(?,?,?,?,?,?,?,?)", f.id, c.id, f.name,
+                    f.path, f.bookmark, f.directory, f.project, f.created)
         }
     }
 
     private func syncSampleLinks(_ card: Card, now: Date) throws {
-        let existing = Set(try query("SELECT sample_card_id FROM card_sample_links WHERE production_card_id=?",
-                                     args: [card.id]) { $0.string(0) })
-        for id in existing.subtracting(card.linkedSampleCardIDs) {
-            try run("DELETE FROM card_sample_links WHERE production_card_id=? AND sample_card_id=?", card.id, id)
-        }
+        let existing = try query("""
+            SELECT sample_card_id FROM card_sample_links WHERE production_card_id=? ORDER BY created_at,rowid
+            """, args: [card.id]) { $0.string(0) }
+        guard existing != card.linkedSampleCardIDs else { return }
+        // Preserve the requested order, including changes to the order of existing links.
+        try run("DELETE FROM card_sample_links WHERE production_card_id=?", card.id)
         // A sample may have been deleted while the production draft was open.
-        var seen = existing
+        var seen = Set<String>()
         for id in card.linkedSampleCardIDs where seen.insert(id).inserted {
             try run("""
             INSERT INTO card_sample_links(production_card_id,sample_card_id,created_at)
@@ -387,6 +404,62 @@ final class Database {
             let rows = try query("SELECT id,\(column) FROM cards") { ($0.string(0), $0.string(1)) }
             for (id, value) in rows where value.trimmed == target {
                 try run("UPDATE cards SET \(column)='' WHERE id=?", id)
+            }
+        }
+    }
+
+    // Hold the writer lock across backup and restore. The backup API needs a separate reader.
+    private func backupBeforeRestore() throws {
+        let temporary = url.deletingLastPathComponent().appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try backup(to: temporary)
+        let destination = url.appendingPathExtension("bak")
+        guard Darwin.rename(temporary.path, destination.path) == 0 else {
+            throw BoardError("无法保存数据库备份，已取消恢复。")
+        }
+    }
+
+    private func backup(to target: URL) throws {
+        var reader, writer: OpaquePointer?
+        defer { sqlite3_close(reader); sqlite3_close(writer) }
+        let error = BoardError("数据库备份失败，已取消恢复。")
+        guard sqlite3_open_v2(url.path, &reader, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+              sqlite3_open(target.path, &writer) == SQLITE_OK,
+              let copy = sqlite3_backup_init(writer, "main", reader, "main") else { throw error }
+        let result = sqlite3_backup_step(copy, -1)
+        guard sqlite3_backup_finish(copy) == SQLITE_OK, result == SQLITE_DONE else { throw error }
+    }
+
+    func restore(from snapshot: Snapshot) throws {
+        try restore(from: snapshot, keepingBackup: false)
+    }
+
+    func restore(from snapshot: Snapshot, keepingBackup: Bool) throws {
+        try snapshot.validateBackup()
+        try transaction {
+            if keepingBackup { try backupBeforeRestore() }
+            // Cards and boards cascade to checklist items, attachments, sample links and policies.
+            try run("DELETE FROM default_board")
+            try run("DELETE FROM cards")
+            try run("DELETE FROM columns")
+            try run("DELETE FROM boards")
+            for board in snapshot.boards {
+                try insertBoardRow(board)
+                try setArchiveDays(board.archiveDays, boardID: board.id)
+            }
+            try run("INSERT INTO default_board(slot,board_id) VALUES(1,?)",
+                    snapshot.defaultBoardID ?? snapshot.boards[0].id)
+            for stage in snapshot.stages {
+                try run("INSERT INTO columns VALUES(?,?,?,?,?)", stage.id, stage.boardID,
+                        stage.name, stage.order, stage.done)
+            }
+            for card in snapshot.cards {
+                try writeCard(card, updated: card.updated, completedAt: card.completedAt, restoredAt: card.restoredAt)
+            }
+            for card in snapshot.cards {
+                for sample in card.linkedSampleCardIDs {
+                    try run("INSERT INTO card_sample_links VALUES(?,?,?)", card.id, sample, card.updated)
+                }
             }
         }
     }

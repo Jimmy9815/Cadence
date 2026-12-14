@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SQLite3
 import Testing
@@ -84,7 +85,11 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         try expectFailure("该阶段仍有 1 单进行中及 2 单归档订单，请先移出。")
         try db.delete(card)
         try expectFailure("该阶段仍有 2 单归档订单，请先移出。")
-        for other in stages.dropFirst() { try db.remove(other) }
+        // A legacy board without a completion column still needs one ordinary stage.
+        var legacy = try db.snapshot()
+        legacy.stages.removeAll { $0.boardID == card.boardID && $0.done }
+        try db.restore(from: legacy)
+        for other in stages.dropFirst() where !other.done { try db.remove(other) }
         try expectFailure("请至少保留一个阶段。")
         #expect(try db.snapshot().cards.count == 2)
     }
@@ -94,6 +99,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     try fixture { _, db, original in
         let done = try #require(db.snapshot().stages.first { $0.boardID == original.boardID && $0.done })
         var card = original
+        try db.save(Stage(boardID: original.boardID, name: "其他完成", order: 4, done: true))
         card.stageID = done.id
         try db.save(card, now: Date(timeIntervalSince1970: 0))
         do {
@@ -264,7 +270,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     try fixture { path, db, original in
         var card = original
         card.files = [try Attachment(url: path.root)]
-        try db.applyDraft(card)
+        try db.applyDraft(card, isNew: true)
         let draft = try #require(db.snapshot().cards.first)
         let version = try db.dataVersion()
         let external = try Database(path)
@@ -443,7 +449,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
             draft.tags = TagOptions.toggling(tag, in: draft.tags)
         }
         #expect(draft.preparedForSave() != original)
-        try db.applyDraft(draft.preparedForSave())
+        try db.applyDraft(draft.preparedForSave(), isNew: true)
         var saved = try #require(db.snapshot().cards.first)
         #expect(saved.tags == ["打样", "加急"])
         saved.tags = []
@@ -824,7 +830,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         let target = try #require(data.stages.first { $0.boardID == production.id })
         var draft = Card(boardID: production.id, stageID: target.id, title: "量产")
         draft.linkedSampleCardIDs = [archived.id, sample.id, sample.id]
-        try db.applyDraft(draft)
+        try db.applyDraft(draft, isNew: true)
         func reload() throws -> Card {
             try #require(Database(path).snapshot().cards.first { $0.id == draft.id })
         }
@@ -848,14 +854,15 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
 }
 
 @Test func legacyJSONDefaults() throws {
-    func legacy<T: Codable>(_ value: T, removing key: String) throws -> T {
+    func legacy<T: Codable>(_ value: T, removing keys: String...) throws -> T {
         let encoded = try JSONEncoder().encode(value)
         var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        object.removeValue(forKey: key)
+        for key in keys { object.removeValue(forKey: key) }
         return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: object))
     }
-    let board = try legacy(Board(name: "旧", order: 0), removing: "kind")
-    let card = try legacy(Card(boardID: board.id, stageID: "s"), removing: "linkedSampleCardIDs")
+    let board = try legacy(Board(name: "旧", order: 0), removing: "kind", "archiveDays")
+    let card = try legacy(Card(boardID: board.id, stageID: "s"), removing: "linkedSampleCardIDs", "brand", "autoArchived")
+    #expect(board.archiveDays == 7 && card.brand.isEmpty && !card.autoArchived)
     #expect(board.kind == .sample && card.linkedSampleCardIDs.isEmpty)
 }
 
@@ -865,7 +872,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         @MainActor func archiveCard() throws -> String {
             let stage = try #require(store.stages.first)
             let card = Card(boardID: store.selected, stageID: stage.id, title: "归档", archived: true)
-            try #require(store.change { try $0.applyDraft(card) })
+            try #require(store.change { try $0.applyDraft(card, isNew: true) })
             return card.id
         }
         try #require(store.createBoard(name: "样品二"))
@@ -902,7 +909,7 @@ private func withPreferences(_ test: (UserDefaults, AppPreferences) throws -> Vo
         #expect(p.globalHotkeyEnabled && p.showMenuBarExtra && p.notificationsEnabled)
         #expect(p.reminderLeadDays == 0 && p.menuBarUpcomingDays == 7)
         p.appearance = .dark
-        p.defaultSection = .orders
+        p.defaultSection = .production
         p.globalHotkeyEnabled = false
         p.showMenuBarExtra = false
         p.notificationsEnabled = false
@@ -910,7 +917,9 @@ private func withPreferences(_ test: (UserDefaults, AppPreferences) throws -> Vo
         p.menuBarUpcomingDays = 14
         let restored = AppPreferences(defaults: defaults)
         #expect(restored.appearance.colorScheme == .dark)
-        #expect(restored.defaultSection == .orders)
+        #expect(restored.defaultSection == .production)
+        defaults.set("orders", forKey: "defaultSection")
+        #expect(AppPreferences(defaults: defaults).defaultSection == .sample)
         #expect(!restored.globalHotkeyEnabled && !restored.showMenuBarExtra && !restored.notificationsEnabled)
         #expect(restored.reminderLeadDays == 3 && restored.menuBarUpcomingDays == 14)
     }
@@ -952,6 +961,29 @@ private func withPreferences(_ test: (UserDefaults, AppPreferences) throws -> Vo
     }
 }
 
+@Test @MainActor func draftGuardControlsWindowCloseAndApplicationQuit() throws {
+    try fixture { path, _, _ in
+        let app = NSApplication.shared
+        let store = Store(path)
+        let delegate = AppDelegate()
+        delegate.store = store
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        let view = BoardWindowGuard.GuardView()
+        view.proxy.store = store
+        window.contentView = view
+        #expect(window.delegate === view.proxy)
+        #expect(window.delegate?.windowShouldClose?(window) == true)
+        #expect(delegate.applicationShouldTerminate(app) == .terminateNow)
+        for allowed in [false, true] {
+            store.unsavedDraftGuard = { allowed }
+            #expect(window.delegate?.windowShouldClose?(window) == allowed)
+            #expect(delegate.applicationShouldTerminate(app) == (allowed ? .terminateNow : .terminateCancel))
+        }
+        window.contentView = nil
+        #expect(window.delegate !== view.proxy)
+    }
+}
+
 @Test @MainActor func startupWorkspaceAndSettingsNavigation() throws {
     try withPreferences { _, p in
         try fixture { path, db, _ in
@@ -969,7 +1001,7 @@ private func withPreferences(_ test: (UserDefaults, AppPreferences) throws -> Vo
             sampleOnly.boards.removeAll { $0.kind == .production }
             #expect(p.defaultSection.initialKind(in: sampleOnly) == .sample)
             p.defaultSection = .orders
-            #expect(Store(path, preferences: p).section == .orders)
+            #expect(Store(path, preferences: p).section == .sample)
         }
     }
 }
@@ -991,5 +1023,134 @@ private func withPreferences(_ test: (UserDefaults, AppPreferences) throws -> Vo
                 #expect(store.menuBarUpcoming.map(\.title) == expected)
             }
         }
+    }
+}
+
+@Test func protectsOnlyCompletionStagePerBoard() throws {
+    try fixture { _, db, card in
+        let done = try #require(db.snapshot().stages.first { $0.boardID == card.boardID && $0.done })
+        do {
+            try db.remove(done)
+            Issue.record("唯一完成阶段不应被删除")
+        } catch let error as BoardError {
+            #expect(error.message == "请至少保留一个完成阶段。")
+        }
+        let extra = Stage(boardID: card.boardID, name: "已结案", order: 4, done: true)
+        try db.save(extra)
+        try db.remove(done)
+        #expect(throws: BoardError.self) { try db.remove(extra) }
+    }
+}
+
+@Test func deletedDraftCannotRecreateOrder() throws {
+    try fixture { path, db, card in
+        try db.applyDraft(card, isNew: true)
+        let draft = try #require(db.snapshot().cards.first)
+        #expect(throws: BoardError.self) { try db.applyDraft(draft, isNew: true) }
+        try Database(path).delete(draft)
+        do {
+            try db.applyDraft(draft, isNew: false)
+            Issue.record("不应恢复已删除订单")
+        } catch let error as BoardError {
+            #expect(error.message == "原订单已被删除，无法保存修改。")
+        }
+        #expect(try db.snapshot().cards.isEmpty)
+    }
+}
+
+@Test func backupRestoresAllFieldsAndRollsBackFailures() throws {
+    try fixture { path, db, sample in
+        let initial = try db.snapshot()
+        let board = try #require(initial.boards.first { $0.kind == .production })
+        let done = try #require(initial.stages.first { $0.boardID == board.id && $0.done })
+        try db.setDefault(board)
+        try db.setArchiveDays(15, boardID: board.id)
+        try db.save(sample)
+        let old = Date(timeIntervalSince1970: 1600000000)
+        let order = Card(boardID: board.id, stageID: done.id, title: "量产", client: "客户", brand: "品牌",
+                         due: old, priority: .urgent, tags: ["标签"], notes: "备注", order: -1,
+                         items: [CheckItem(title: "已确认", done: true)], files: [try Attachment(url: path.root)],
+                         linkedSampleCardIDs: [sample.id])
+        try db.save(order, now: old)
+        var restored = Card(boardID: board.id, stageID: done.id, title: "已恢复")
+        try db.save(restored, now: old)
+        restored = try #require(db.snapshot().cards.first { $0.id == restored.id })
+        restored.restore()
+        try db.save(restored)
+        let json = path.root.appending(path: "backup.json")
+        try db.snapshot().export(to: json)
+        let bytes = try Data(contentsOf: json)
+        let backup = try JSONDecoder().decode(Snapshot.self, from: bytes)
+        #expect(backup.cards.first?.autoArchived == true)
+        try fixture { destination, target, _ in
+            let previous = try target.snapshot()
+            try target.restore(from: backup, keepingBackup: true)
+            let copy = destination.databaseURL().appendingPathExtension("bak")
+            var handle: OpaquePointer?
+            defer { sqlite3_close(handle) }
+            try #require(sqlite3_open_v2(copy.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            try #require(sqlite3_prepare_v2(handle, "SELECT board_id FROM default_board", -1, &statement, nil) == SQLITE_OK)
+            try #require(sqlite3_step(statement) == SQLITE_ROW)
+            #expect(String(cString: sqlite3_column_text(statement, 0)) == previous.defaultBoardID)
+
+            let reopened = try Database(destination)
+            let output = destination.root.appending(path: "restored.json")
+            func checkUnchanged() throws {
+                try reopened.snapshot().export(to: output)
+                #expect(try Data(contentsOf: output) == bytes)
+            }
+            try checkUnchanged()
+            var invalid = backup
+            invalid.cards[0].linkedSampleCardIDs = [order.id]
+            #expect(throws: BoardError.self) { try reopened.restore(from: invalid) }
+            invalid.cards[0].linkedSampleCardIDs = ["missing"]
+            #expect(throws: BoardError.self) { try reopened.restore(from: invalid) }
+            invalid = backup
+            invalid.cards[0].stageID = sample.stageID
+            #expect(throws: BoardError.self) { try reopened.restore(from: invalid) }
+            try checkUnchanged()
+
+            // Force a failure after the deletes and inserts to exercise actual SQLite rollback.
+            var writer: OpaquePointer?
+            defer { sqlite3_close(writer) }
+            try #require(sqlite3_open(destination.databaseURL().path, &writer) == SQLITE_OK)
+            let sql = "CREATE TRIGGER fail_link BEFORE INSERT ON card_sample_links BEGIN SELECT RAISE(ABORT,'test'); END"
+            try #require(sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK)
+            var changed = backup
+            changed.boards[0].name = "不应保留"
+            #expect(throws: BoardError.self) { try reopened.restore(from: changed) }
+            try checkUnchanged()
+        }
+    }
+}
+
+@Test func cliSampleLinksRoundTrip() throws {
+    struct Output: Decodable {
+        let id: String
+        let linkedSampleCardIDs: [String]
+    }
+    try fixture { _, db, sample in
+        let board = try #require(db.snapshot().boards.first { $0.kind == .production })
+        let second = Card(boardID: sample.boardID, stageID: sample.stageID, title: "样品二")
+        try db.save(sample)
+        try db.save(second)
+        func run(_ args: [String]) throws -> Output {
+            try JSONDecoder().decode(Output.self, from: OrderCLI.Request(args).execute(db))
+        }
+        let created = try run(["create", "--board", board.id, "--title", "量产", "--samples", sample.id])
+        #expect(created.linkedSampleCardIDs == [sample.id])
+        let ids = [second.id, sample.id]
+        let update = ["update", created.id, "--samples"]
+        #expect(try run(update + [ids.joined(separator: ",")]).linkedSampleCardIDs == ids)
+        #expect(try run(["get", created.id]).linkedSampleCardIDs == ids)
+        let list = try OrderCLI.Request(["list", "--board", board.id]).execute(db)
+        #expect(try JSONDecoder().decode([Output].self, from: list).first?.linkedSampleCardIDs == ids)
+        #expect(throws: BoardError.self) { try run(update + ["missing"]) }
+        #expect(throws: BoardError.self) { try run(update + [created.id]) }
+        #expect(throws: BoardError.self) { try run(["update", sample.id, "--samples", second.id]) }
+        #expect(try run(["get", created.id]).linkedSampleCardIDs == ids)
+        #expect(try run(update + ["none"]).linkedSampleCardIDs.isEmpty)
     }
 }

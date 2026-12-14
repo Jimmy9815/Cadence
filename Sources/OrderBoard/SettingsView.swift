@@ -231,10 +231,10 @@ struct SettingsView: View {
 
             card("启动与系统集成") {
                 settingRow("启动默认视图", subtitle: "打开业务看板时默认进入的工作区") {
-                    BoardDropdown(width: 144) {
+                    BoardDropdown(width: 144, alignment: .trailing) {
                         dropdownButton(title: preferences.defaultSection.title)
                     } content: { close in
-                        ForEach(AppSection.allCases, id: \.self) { section in
+                        ForEach(AppPreferences.startupSections, id: \.self) { section in
                             PanelRow(title: section.title, selected: preferences.defaultSection == section) {
                                 preferences.defaultSection = section
                                 close()
@@ -306,7 +306,7 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
-                        BoardDropdown(width: 144) {
+                        BoardDropdown(width: 144, alignment: .trailing) {
                             dropdownButton(title: "\(board.archiveDays) 天后")
                         } content: { close in
                             ForEach(Board.archivePeriods, id: \.self) { days in
@@ -375,10 +375,11 @@ struct SettingsView: View {
                         .help("包含归档订单")
                     Button("重命名") { editStage(board.id, stage) }
                         .buttonStyle(BoardButton(height: 26))
-                    Button("删除") { store.change { try $0.remove(stage) } }
+                    let protected = store.isOnlyDoneStage(stage)
+                    Button("删除") { store.delete(stage) }
                         .buttonStyle(SettingsDestructiveButton())
-                        .disabled(count > 0 || stages.count <= 1)
-                        .help("只能删除无订单阶段，至少保留一个阶段")
+                        .disabled(protected || count > 0 || stages.count <= 1)
+                        .help(protected ? "请至少保留一个完成阶段。" : "只能删除无订单阶段，至少保留一个阶段")
                 }
                 .frame(minHeight: 28)
             }
@@ -418,7 +419,7 @@ struct SettingsView: View {
                 rowDivider
 
                 settingRow("提前提醒时间", subtitle: "提前提醒已过时将自动回退至到期当天 09:00") {
-                    BoardDropdown(width: 144) {
+                    BoardDropdown(width: 144, alignment: .trailing) {
                         dropdownButton(title: leadTitle)
                     } content: { close in
                         ForEach(AppPreferences.leadOptions, id: \.self) { days in
@@ -436,7 +437,7 @@ struct SettingsView: View {
 
             card("菜单栏临期提醒") {
                 settingRow("临期显示范围", subtitle: "菜单栏列表将同时展示已逾期的未完成订单") {
-                    BoardDropdown(width: 144) {
+                    BoardDropdown(width: 144, alignment: .trailing) {
                         dropdownButton(title: "\(preferences.menuBarUpcomingDays) 天内")
                     } content: { close in
                         ForEach(AppPreferences.upcomingOptions, id: \.self) { days in

@@ -218,6 +218,35 @@ struct Snapshot: Codable, Sendable {
     var stages: [Stage] = []
     var cards: [Card] = []
 
+    func validateBackup() throws {
+        func checkIDs<T: Identifiable>(_ rows: [T]) throws where T.ID == String {
+            guard rows.allSatisfy({ !$0.id.trimmed.isEmpty && !$0.id.utf8.contains(0) }),
+                  Set(rows.map(\.id)).count == rows.count else { throw BoardError("备份中的 ID 为空、无效或重复。") }
+        }
+        try checkIDs(boards)
+        try checkIDs(stages)
+        try checkIDs(cards)
+        try checkIDs(cards.flatMap(\.items))
+        try checkIDs(cards.flatMap(\.files))
+        let kinds = Dictionary(uniqueKeysWithValues: boards.map { ($0.id, $0.kind) })
+        guard !boards.isEmpty, defaultBoardID.map({ kinds[$0] != nil }) ?? true,
+              boards.allSatisfy({ Board.archivePeriods.contains($0.archiveDays) }) else {
+            throw BoardError("备份中的看板、默认看板或归档周期无效。")
+        }
+        let owners = Dictionary(uniqueKeysWithValues: stages.map { ($0.id, $0.boardID) })
+        guard Set(owners.values) == Set(kinds.keys) else { throw BoardError("看板缺少阶段或阶段归属无效。") }
+        let samples = Set(cards.filter { kinds[$0.boardID] == .sample }.map(\.id))
+        for card in cards {
+            guard owners[card.stageID] == card.boardID else { throw BoardError("订单的看板或阶段无效。") }
+            guard card.files.allSatisfy({ !$0.bookmark.isEmpty }) else { throw BoardError("附件书签为空。") }
+            let links = card.linkedSampleCardIDs
+            guard links.isEmpty || (kinds[card.boardID] == .production && Set(links).count == links.count
+                                    && links.allSatisfy(samples.contains)) else {
+                throw BoardError("样品关联无效，量产订单只能关联已有的样品订单。")
+            }
+        }
+    }
+
     func export(to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -278,7 +307,7 @@ extension Board {
         name = try values.decode(String.self, forKey: .name)
         order = try values.decode(Int.self, forKey: .order)
         created = try values.decode(Date.self, forKey: .created)
-        archiveDays = try values.decode(Int.self, forKey: .archiveDays)
+        archiveDays = try values.decodeIfPresent(Int.self, forKey: .archiveDays) ?? 7
         kind = try values.decodeIfPresent(BoardKind.self, forKey: .kind) ?? .sample
     }
 }
@@ -291,7 +320,7 @@ extension Card {
         stageID = try values.decode(String.self, forKey: .stageID)
         title = try values.decode(String.self, forKey: .title)
         client = try values.decode(String.self, forKey: .client)
-        brand = try values.decode(String.self, forKey: .brand)
+        brand = try values.decodeIfPresent(String.self, forKey: .brand) ?? ""
         due = try values.decodeIfPresent(Date.self, forKey: .due)
         priority = try values.decode(Priority.self, forKey: .priority)
         tags = try values.decode([String].self, forKey: .tags)
@@ -302,7 +331,7 @@ extension Card {
         updated = try values.decode(Date.self, forKey: .updated)
         completedAt = try values.decodeIfPresent(Date.self, forKey: .completedAt)
         restoredAt = try values.decodeIfPresent(Date.self, forKey: .restoredAt)
-        autoArchived = try values.decode(Bool.self, forKey: .autoArchived)
+        autoArchived = try values.decodeIfPresent(Bool.self, forKey: .autoArchived) ?? false
         items = try values.decode([CheckItem].self, forKey: .items)
         files = try values.decode([Attachment].self, forKey: .files)
         linkedSampleCardIDs = try values.decodeIfPresent([String].self, forKey: .linkedSampleCardIDs) ?? []

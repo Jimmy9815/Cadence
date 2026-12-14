@@ -27,21 +27,25 @@ struct CardEditor: View {
     private enum Phase { case opening, visible, closing }
     @ViewState private var phase: Phase = .opening
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var isNew: Bool
     let original: Card
+    let onOpenSample: ((Card) -> Void)?
     let dismiss: () -> Void
 
-    init(store: Store, card: Card, dismiss: @escaping () -> Void) {
+    init(store: Store, card: Card, onOpenSample: ((Card) -> Void)? = nil, dismiss: @escaping () -> Void) {
         self.store = store
         self.original = card
         self.dismiss = dismiss
+        self.onOpenSample = onOpenSample
+        _isNew = ViewState(initialValue: !store.data.cards.contains { $0.id == card.id })
         _card = ViewState(initialValue: card)
     }
 
-    private var isNew: Bool { original.title.isEmpty }
+    private var animatesCreation: Bool { original.title.isEmpty }
 
     private func close() {
         guard phase != .closing else { return }
-        guard isNew else { dismiss(); return }
+        guard animatesCreation else { dismiss(); return }
         withAnimation(.easeIn(duration: reduceMotion ? 0.15 : 0.18)) {
             phase = .closing
         } completion: {
@@ -64,15 +68,23 @@ struct CardEditor: View {
     @FocusState private var titleFocused: Bool
 
     var body: some View {
-        BoardDialog(isPresented: !isNew || phase == .visible, changed: changed, canSave: canSave, save: save, close: close) {
+        BoardDialog(isPresented: !animatesCreation || phase == .visible, changed: changed, canSave: canSave, save: { save() }, close: close) {
             form
         }
         .dropdownHost()
         .allowsHitTesting(phase != .closing)
         .onAppear {
-            guard isNew, phase == .opening else { return }
+            store.draftOwnerID = original.id
+            store.unsavedDraftGuard = confirmClose
+            guard animatesCreation, phase == .opening else { return }
             withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.24)) {
                 phase = .visible
+            }
+        }
+        .onDisappear {
+            if store.draftOwnerID == original.id {
+                store.unsavedDraftGuard = nil
+                store.draftOwnerID = nil
             }
         }
         .alert("操作失败", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -87,7 +99,7 @@ struct CardEditor: View {
                 TextField("订单名称", text: $card.title).accessibilityIdentifier("order.title")
                     .font(.system(size: 21, weight: .semibold)).textFieldStyle(.plain).focused($titleFocused)
                 LimitWarning(limit: .order, text: card.title)
-                Button("保存", action: save).keyboardShortcut("s")
+                Button("保存") { save() }.keyboardShortcut("s")
                     .buttonStyle(BoardButton(primary: true)).disabled(!canSave)
             }.padding(20)
             Divider()
@@ -96,7 +108,8 @@ struct CardEditor: View {
                     fields
                     Divider()
                     if store.data.boards.first(where: { $0.id == card.boardID })?.kind == .production {
-                        SampleLinks(data: store.data, ids: $card.linkedSampleCardIDs)
+                        SampleLinks(data: store.data, ids: $card.linkedSampleCardIDs,
+                                    hasUnsavedChanges: changed, onOpenSample: onOpenSample)
                     }
                     checklist
                     attachments
@@ -109,7 +122,7 @@ struct CardEditor: View {
         }
         .frame(width: 650).frame(maxHeight: 630)
         .task(id: phase) {
-            guard isNew, phase == .visible else { return }
+            guard animatesCreation, phase == .visible else { return }
             await Task.yield()
             guard !Task.isCancelled, card.title.isEmpty else { return }
             titleFocused = true
@@ -325,15 +338,40 @@ struct CardEditor: View {
         next = ""
     }
 
-    private func save() {
-        guard phase != .closing else { return }
+    private func confirmClose() -> Bool {
+        guard phase != .closing, changed else { return true }
+        let alert = NSAlert()
+        alert.messageText = "要保存当前订单的更改吗？"
+        alert.informativeText = "放弃后，未保存的内容将丢失。"
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "放弃").hasDestructiveAction = true
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return save()
+        case .alertSecondButtonReturn: return true
+        default: return false
+        }
+    }
+
+    @discardableResult
+    private func save() -> Bool {
+        guard phase != .closing else { return false }
         guard !card.title.trimmed.isEmpty else {
             titleFocused = true
             problem = "请先填写订单名称。"
-            return
+            return false
+        }
+        guard canSave else {
+            problem = "请检查订单名称和跟进事项的字数限制。"
+            return false
         }
         let draft = card.preparedForSave(pendingItem: next)
-        if store.change({ try $0.applyDraft(draft) }) { close() }
-        else { problem = store.error; store.error = nil }
+        guard store.change({ try $0.applyDraft(draft, isNew: isNew) }) else {
+            problem = store.error
+            store.error = nil
+            return false
+        }
+        close()
+        return true
     }
 }

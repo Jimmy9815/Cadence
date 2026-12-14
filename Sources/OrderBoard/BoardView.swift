@@ -21,7 +21,8 @@ private enum Naming {
 struct BoardView: View {
     @Bindable var store: Store
     @Environment(\.colorScheme) private var colorScheme
-    @ViewState private var sidebarVisible = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("sidebarVisible") private var sidebarVisible = true
     @ViewState private var expandHovering = false
     @ViewState private var drag = CardDrag()
     @ViewState private var search = ""
@@ -57,7 +58,7 @@ struct BoardView: View {
     }
 
     private func toggleSidebar() {
-        withAnimation(.smooth(duration: 0.24)) {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
             sidebarVisible.toggle()
         }
         if sidebarVisible {
@@ -87,9 +88,9 @@ struct BoardView: View {
                             .allowsHitTesting(!showingDialog)
                             .accessibilityHidden(showingDialog)
                     }
-                    if store.showingSettings {
-                        Text("设置")
-                            .font(.system(size: 13.5, weight: .semibold))
+                    if !sidebarVisible || store.showingSettings {
+                        Text(store.showingSettings ? "设置" : store.section.title)
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.primary)
                             .padding(.leading, sidebarVisible ? 20 : 0)
                     }
@@ -130,11 +131,13 @@ struct BoardView: View {
             Group {
                 Button("切换侧边栏", action: toggleSidebar)
                     .keyboardShortcut("s", modifiers: [.command, .option])
+                    .disabled(showingDialog)
                 Button("设置") { store.showingSettings = true }
                     .keyboardShortcut(",", modifiers: .command)
                     .disabled(showingDialog)
                 Button("聚焦搜索") { searchFocused = true }
                     .keyboardShortcut("f", modifiers: .command)
+                    .disabled(showingDialog || store.showingSettings || store.section == .orders)
             }
             .hidden()
             .accessibilityHidden(true)
@@ -143,7 +146,7 @@ struct BoardView: View {
         .onChange(of: store.selected) { reset() }
         .overlay {
             if let editor {
-                CardEditor(store: store, card: editor) { self.editor = nil }
+                CardEditor(store: store, card: editor, onOpenSample: openSample) { self.editor = nil }
                     .id(editor.id)
             } else if let naming {
                 let canSaveName = !name.trimmed.isEmpty && !naming.limit.exceeds(name)
@@ -213,24 +216,25 @@ struct BoardView: View {
 
     private var boardContent: some View {
         VStack(spacing: 0) {
-            toolbar
+            GeometryReader { toolbar(compact: $0.size.width < 950) }.frame(height: 36)
             TimelineView(.periodic(from: .now, by: 60)) { timeline in
                 GeometryReader { proxy in
+                    let gutter = min(14, max(5, (proxy.size.width - 928) / 5))
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
                     let history = Dictionary(grouping: archived, by: \.stageID)
                     BoardScrollView(axes: .horizontal) {
-                        HStack(alignment: .top, spacing: 14) {
+                        HStack(alignment: .top, spacing: gutter) {
                             ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
                                 Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
                                      tint: stage.tint(at: index),
                                      editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
                                      historyCount: history[stage.id]?.count ?? 0,
                                      openHistory: { archive = filteredArchive(stageID: stage.id) }) { name = stage.name; naming = .stage(stage.boardID, stage) }
-                                    .frame(width: max(264, (proxy.size.width - 82) / 4))
+                                    .frame(width: max(232, (proxy.size.width - 82) / 4))
                                     .id(stage.id)
                             }
                         }
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, min(20, max(5, (proxy.size.width - 928 - 3 * gutter) / 2)))
                         .padding(.top, 10)
                         .padding(.bottom, 20)
                         .frame(height: proxy.size.height)
@@ -251,8 +255,29 @@ struct BoardView: View {
         .dropdownHost()
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 8) {
+    private func toolbar(compact: Bool) -> some View {
+        HStack(spacing: compact ? 5 : 8) {
+            if store.boards.count > 1 {
+                BoardDropdown(width: 200) {
+                    HStack(spacing: 5) {
+                        Text(store.board?.name ?? "切换看板").lineLimit(1)
+                        DisclosureMark()
+                    }
+                    .font(.system(size: 12.5, weight: .medium))
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: compact ? 82 : 124, minHeight: 28)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                } content: { close in
+                    PanelList(count: store.boards.count) {
+                        ForEach(store.boards) { board in
+                            PanelRow(title: board.name, selected: board.id == store.selected) {
+                                close()
+                                store.selectBoard(board)
+                            }
+                        }
+                    }
+                }
+            }
             filter("客户", store.active.map(\.client), $client)
             filter("品牌", store.active.map(\.brand), $brand)
             filter("标签", store.active.flatMap(\.tags), $tag)
@@ -290,7 +315,7 @@ struct BoardView: View {
                 }
             }
             .padding(.horizontal, 9)
-            .frame(minWidth: 132, idealWidth: 186, maxWidth: 210)
+            .frame(minWidth: 110, idealWidth: 186, maxWidth: 210)
             .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -307,7 +332,7 @@ struct BoardView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "archivebox")
                         .font(.system(size: 12))
-                    Text("归档库")
+                    if !compact { Text("归档库") }
                     if !store.archived.isEmpty {
                         Text("\(store.archived.count)")
                             .font(.system(size: 11).monospacedDigit())
@@ -327,7 +352,7 @@ struct BoardView: View {
             .keyboardShortcut("n")
             .disabled(store.stages.isEmpty)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, compact ? 10 : 20)
         .padding(.top, 4)
         .padding(.bottom, 4)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -339,7 +364,7 @@ struct BoardView: View {
         let label = value.wrappedValue.isEmpty ? "全部" + title
             : value.wrappedValue == BoardFilter.uncategorized ? "未分类" : value.wrappedValue
         return BoardDropdown {
-            HStack(spacing: 6) {
+            HStack(spacing: 3) {
                 Image(systemName: icon)
                     .font(.system(size: 11.5))
                 Text(label).lineLimit(1)
@@ -348,8 +373,8 @@ struct BoardView: View {
                 DisclosureMark()
             }
             .font(.system(size: 12.5))
-            .frame(width: 90)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 4)
+            .frame(width: 88)
             .frame(height: 28)
             .background(
                 value.wrappedValue.isEmpty
@@ -375,6 +400,16 @@ struct BoardView: View {
                 }
             }
         }
+    }
+
+    private func openSample(_ sample: Card) {
+        guard let current = store.data.cards.first(where: { $0.id == sample.id && !$0.archived }),
+              let board = store.data.boards.first(where: { $0.id == current.boardID && $0.kind == .sample }) else {
+            store.error = "该样品已归档或不存在。"
+            return
+        }
+        store.selectBoard(board)
+        editor = current
     }
 
     private func reset() { search = ""; client = ""; brand = ""; tag = "" }
@@ -569,10 +604,13 @@ private struct Lane: View {
                     Image(systemName: "ellipsis").frame(width: 24, height: 24)
                 } content: { close in
                     PanelRow(title: "重命名", icon: "pencil") { close(); rename() }
+                    let protected = store.isOnlyDoneStage(stage)
                     PanelRow(title: "删除阶段", icon: "trash", tint: .red) {
                         close()
-                        store.change { try $0.remove(stage) }
+                        store.delete(stage)
                     }
+                    .disabled(protected)
+                    .help(protected ? "请至少保留一个完成阶段。" : "删除阶段")
                 }.accessibilityLabel("阶段操作")
                 Button { editor = Card(boardID: stage.boardID, stageID: stage.id) } label: {
                     Image(systemName: "plus")
@@ -583,7 +621,7 @@ private struct Lane: View {
             if stage.done { periodMenu }
             BoardScrollView {
                 LazyVStack(spacing: 10) {
-                    if cards.isEmpty {
+                    if cards.isEmpty && !stage.done {
                         Button { editor = Card(boardID: stage.boardID, stageID: stage.id) } label: {
                             Label("新建订单", systemImage: "plus")
                                 .frame(maxWidth: .infinity).frame(height: 44)
@@ -772,7 +810,12 @@ private struct Face: View {
             if stage.done || !card.items.isEmpty || !card.files.isEmpty || !card.linkedSampleCardIDs.isEmpty {
                 HStack(spacing: 14) {
                     if !card.linkedSampleCardIDs.isEmpty {
-                        Text("样品×\(card.linkedSampleCardIDs.count)").foregroundStyle(Color.accentColor)
+                        Label("样品×\(card.linkedSampleCardIDs.count)", systemImage: "link")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.11), in: Capsule())
+                            .fixedSize()
                     }
                     if !card.items.isEmpty { Label("\(card.items.filter(\.done).count)/\(card.items.count)", systemImage: "checklist") }
                     if !card.files.isEmpty { Label("\(card.files.count)", systemImage: "paperclip") }

@@ -30,6 +30,8 @@ enum AppSection: String, Hashable, CaseIterable {
 
 @MainActor @Observable
 final class Store {
+    @ObservationIgnored var draftOwnerID: String?
+    @ObservationIgnored var unsavedDraftGuard: (() -> Bool)?
     private var database: Database?
     var data = Snapshot()
     let preferences: AppPreferences
@@ -43,6 +45,7 @@ final class Store {
     private(set) var kind: BoardKind = .sample
     private var selections: [BoardKind: String] = [:]
 
+    var board: Board? { boards.first { $0.id == selected } }
     var boards: [Board] { boards(of: kind) }
     func boards(of kind: BoardKind) -> [Board] {
         data.boards.filter { $0.kind == kind }
@@ -130,7 +133,7 @@ final class Store {
             version = try database!.dataVersion()
             data = try database!.snapshot()
             kind = preferences.defaultSection.initialKind(in: data)
-            section = preferences.defaultSection == .orders ? .orders : (kind == .production ? .production : .sample)
+            section = kind == .production ? .production : .sample
             remind()
         } catch { self.error = error.localizedDescription }
     }
@@ -168,6 +171,19 @@ final class Store {
         if alert.runModal() == .alertSecondButtonReturn { change { try $0.remove(board) } }
     }
 
+    func isOnlyDoneStage(_ stage: Stage) -> Bool {
+        stage.done && !data.stages.contains { $0.boardID == stage.boardID && $0.done && $0.id != stage.id }
+    }
+
+    func delete(_ stage: Stage) {
+        let alert = NSAlert()
+        alert.messageText = "删除阶段「\(stage.name)」？"
+        alert.informativeText = "此操作无法撤销。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "删除").hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn { change { try $0.remove(stage) } }
+    }
+
     func delete(_ card: Card) {
         let alert = NSAlert()
         alert.messageText = "永久删除「\(card.title)」？"
@@ -195,6 +211,25 @@ final class Store {
         if panel.runModal() == .OK, let url = panel.url {
             do { try data.export(to: url) } catch { self.error = error.localizedDescription }
         }
+    }
+
+    func importBackup() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
+            try snapshot.validateBackup()
+            let alert = NSAlert()
+            alert.messageText = "恢复备份并覆盖当前看板数据？"
+            alert.informativeText = "恢复前会自动将当前数据库备份到同目录的 orderboard.sqlite.bak，替换上一次备份。"
+            alert.addButton(withTitle: "取消")
+            alert.addButton(withTitle: "覆盖并恢复").hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn,
+                  change({ try $0.restore(from: snapshot, keepingBackup: true) }) else { return }
+            selections.removeAll()
+            if let board = data.boards.first(where: { $0.id == data.defaultBoardID }) { selectBoard(board) }
+        } catch { self.error = error.localizedDescription }
     }
 
     private var reminders: Task<Void, Never>?

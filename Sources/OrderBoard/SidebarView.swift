@@ -89,6 +89,11 @@ struct SidebarView: View {
                     icon: "square.and.arrow.up",
                     action: onExport
                 )
+                SidebarUtilityRow(
+                    title: "恢复备份",
+                    icon: "square.and.arrow.down",
+                    action: store.importBackup
+                )
                 SidebarItemRow(title: "设置", subtitle: nil, icon: "gearshape", selected: store.showingSettings) {
                     store.showingSettings = true
                 }

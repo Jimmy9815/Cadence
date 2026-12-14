@@ -29,6 +29,21 @@ import Testing
     #expect(trailing.origin(in: CGSize(width: 850, height: 600), panel: CGSize(width: 400, height: 300)) == CGPoint(x: 210, y: 34))
 }
 
+@Test func oversizedPanelStaysOnRoomierSideOfTrigger() throws {
+    let window = CGSize(width: 480, height: 320)
+    let panel = CGSize(width: 200, height: 360)
+    for y: CGFloat in [110, 180] {
+        let trigger = CGRect(x: 80, y: y, width: 90, height: 30)
+        let layout = PanelPlacement(trigger: trigger)
+        let height = try #require(layout.placement(in: window, panel: panel).proposal.height)
+        let frame = CGRect(origin: layout.origin(in: window, panel: panel),
+                           size: CGSize(width: panel.width, height: height))
+        #expect(!frame.intersects(trigger))
+        #expect(frame.height == 164)
+        #expect(y == 110 ? frame.minY == trigger.maxY + 6 : frame.maxY == trigger.minY - 6)
+    }
+}
+
 @MainActor
 @Test func notesKeepMixedScriptFirstLineInsideViewport() throws {
     _ = NSApplication.shared

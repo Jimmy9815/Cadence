@@ -52,7 +52,15 @@ final class AppPreferences {
     private let defaults: UserDefaults
 
     var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
-    var defaultSection: AppSection { didSet { defaults.set(defaultSection.rawValue, forKey: "defaultSection") } }
+    static let startupSections: [AppSection] = [.sample, .production]
+    private var startup: AppSection
+    var defaultSection: AppSection {
+        get { startup }
+        set {
+            startup = Self.startupSections.contains(newValue) ? newValue : .sample
+            defaults.set(startup.rawValue, forKey: "defaultSection")
+        }
+    }
     var globalHotkeyEnabled: Bool { didSet { defaults.set(globalHotkeyEnabled, forKey: "globalHotkeyEnabled") } }
     var showMenuBarExtra: Bool { didSet { defaults.set(showMenuBarExtra, forKey: "showMenuBarExtra") } }
     var notificationsEnabled: Bool { didSet { defaults.set(notificationsEnabled, forKey: "notificationsEnabled") } }
@@ -77,7 +85,8 @@ final class AppPreferences {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
-        defaultSection = AppSection(rawValue: defaults.string(forKey: "defaultSection") ?? "") ?? .sample
+        let saved = defaults.string(forKey: "defaultSection")
+        startup = Self.startupSections.first { $0.rawValue == saved } ?? .sample
         globalHotkeyEnabled = defaults.object(forKey: "globalHotkeyEnabled") as? Bool ?? true
         showMenuBarExtra = defaults.object(forKey: "showMenuBarExtra") as? Bool ?? true
         notificationsEnabled = defaults.object(forKey: "notificationsEnabled") as? Bool ?? true

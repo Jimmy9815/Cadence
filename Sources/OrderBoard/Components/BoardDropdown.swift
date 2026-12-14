@@ -18,24 +18,25 @@ struct PanelPlacement: Layout {
     let trigger: CGRect
     var alignment: HorizontalAlignment = .leading
 
+    func placement(in size: CGSize, panel: CGSize) -> (below: Bool, proposal: ProposedViewSize) {
+        let spaceBelow = max(0, size.height - 10 - (trigger.maxY + 6))
+        let spaceAbove = max(0, trigger.minY - 16)
+        if panel.height <= spaceBelow { return (true, .unspecified) }
+        if panel.height <= spaceAbove { return (false, .unspecified) }
+        let availableHeight = max(spaceBelow, spaceAbove)
+        return (spaceBelow >= spaceAbove, ProposedViewSize(width: nil, height: max(80, availableHeight)))
+    }
+
     func origin(in size: CGSize, panel: CGSize) -> CGPoint {
-        let below = trigger.maxY + 6
-        let above = trigger.minY - 6 - panel.height
-        let fitsBelow = below + panel.height <= size.height - 10
-        let fitsAbove = above >= 10
-        let y: CGFloat
-        if fitsBelow {
-            y = below
-        } else if fitsAbove {
-            y = above
-        } else {
-            let spaceBelow = size.height - 10 - below
-            let spaceAbove = trigger.minY - 16
-            y = spaceBelow >= spaceAbove ? below : above
-        }
-        let rawX = alignment == .trailing ? trigger.maxX - panel.width : trigger.minX
-        return CGPoint(x: max(10, min(rawX, size.width - panel.width - 10)),
-                       y: max(10, min(y, size.height - panel.height - 10)))
+        let plan = placement(in: size, panel: panel)
+        let placed = CGSize(width: panel.width, height: plan.proposal.height ?? panel.height)
+        return origin(in: size, placed: placed, below: plan.below)
+    }
+
+    private func origin(in size: CGSize, placed: CGSize, below: Bool) -> CGPoint {
+        let rawX = alignment == .trailing ? trigger.maxX - placed.width : trigger.minX
+        return CGPoint(x: max(10, min(rawX, size.width - placed.width - 10)),
+                       y: below ? trigger.maxY + 6 : trigger.minY - 6 - placed.height)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -44,8 +45,10 @@ struct PanelPlacement: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let view = subviews.first else { return }
-        let point = origin(in: bounds.size, panel: view.sizeThatFits(.unspecified))
-        view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        let plan = placement(in: bounds.size, panel: view.sizeThatFits(.unspecified))
+        let placed = view.sizeThatFits(plan.proposal)
+        let point = origin(in: bounds.size, placed: placed, below: plan.below)
+        view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: plan.proposal)
     }
 }
 
@@ -83,7 +86,11 @@ struct BoardDropdown<Label: View, Content: View>: View {
             .anchorPreference(key: PanelKey.self, value: .bounds) { anchor in
                 guard open else { return nil }
                 let close = { open = false }
-                let panel = VStack(alignment: .leading, spacing: 3) { content(close) }
+                let rows = VStack(alignment: .leading, spacing: 3) { content(close) }
+                let panel = ViewThatFits(in: .vertical) {
+                    rows.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { rows }
+                }
                     .font(.system(size: 13)).controlSize(.regular)
                     .padding(7).frame(width: width)
                     .background {

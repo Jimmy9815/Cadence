@@ -3,6 +3,9 @@ import SwiftUI
 struct SampleLinks: View {
     let data: Snapshot
     @Binding var ids: [String]
+    let hasUnsavedChanges: Bool
+    let onOpenSample: ((Card) -> Void)?
+    @ViewState private var pendingOpen: Card?
     @ViewState private var preview: Card?
 
     private struct StageInfo {
@@ -23,9 +26,9 @@ struct SampleLinks: View {
     }
 
     var body: some View {
-        let boards = Set(data.boards.filter { $0.kind == .sample }.map(\.id))
+        let boards = Dictionary(uniqueKeysWithValues: data.boards.filter { $0.kind == .sample }.map { ($0.id, $0.name) })
         let stages = stageMap
-        let samples = data.cards.filter { boards.contains($0.boardID) }
+        let samples = data.cards.filter { boards[$0.boardID] != nil }
         let linked = Set(ids)
         let linkedSamples = samples.filter { linked.contains($0.id) }
 
@@ -50,7 +53,7 @@ struct SampleLinks: View {
                     .padding(.horizontal, 10).frame(height: 28)
                     .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 } content: { close in
-                    SamplePickerMenu(samples: samples, stages: stages, ids: $ids, close: close)
+                    SamplePickerMenu(samples: samples, boards: boards, stages: stages, ids: $ids, close: close)
                 }
                 .accessibilityLabel("选择样品")
             }
@@ -60,6 +63,7 @@ struct SampleLinks: View {
                     ForEach(linkedSamples) { sample in
                         LinkedSampleRow(
                             card: sample,
+                            boardName: boards.count > 1 ? boards[sample.boardID] : nil,
                             stage: stages[sample.stageID],
                             onPreview: { preview = sample },
                             onUnlink: { unlink(sample) }
@@ -68,8 +72,19 @@ struct SampleLinks: View {
                 }
             }
         }
-        .sheet(item: $preview) { card in
-            SamplePreview(card: card, stage: data.stages.first { $0.id == card.stageID }?.name)
+        .sheet(item: $preview, onDismiss: {
+            if let pendingOpen {
+                self.pendingOpen = nil
+                onOpenSample?(pendingOpen)
+            }
+        }) { card in
+            let current = data.cards.first { $0.id == card.id } ?? card
+            SamplePreview(card: current, stage: stages[current.stageID]?.name,
+                          hasUnsavedChanges: hasUnsavedChanges,
+                          onOpenSample: onOpenSample == nil ? nil : { sample in
+                              pendingOpen = sample
+                              preview = nil
+                          })
         }
     }
 
@@ -81,14 +96,15 @@ struct SampleLinks: View {
             .map(\.trimmed).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    nonisolated fileprivate static func metaText(_ card: Card) -> String {
+    nonisolated fileprivate static func metaText(_ card: Card, boardName: String?) -> String {
         let due = card.due?.formatted(date: .numeric, time: .omitted)
-        return [card.client, card.brand, due ?? ""]
+        return [boardName ?? "", card.client, card.brand, due ?? ""]
             .map(\.trimmed).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private struct SamplePickerMenu: View {
         let samples: [Card]
+        let boards: [String: String]
         let stages: [String: StageInfo]
         @Binding var ids: [String]
         let close: () -> Void
@@ -120,7 +136,9 @@ struct SampleLinks: View {
                 case .active: !card.archived
                 case .archived: card.archived
                 }
-            }.filter { $0.matches(query) }
+            }.filter { $0.matches(query) }.sorted {
+                $0.archived == $1.archived ? $0.updated > $1.updated : !$0.archived
+            }
         }
 
         private func toggle(_ card: Card) {
@@ -133,7 +151,7 @@ struct SampleLinks: View {
 
         var body: some View {
             let matches = filtered
-            let linked = Set(ids)
+            let linked = Set(ids).intersection(samples.map(\.id))
             let rowHeight: CGFloat = 52
             let listHeight = min(240, max(112, CGFloat(matches.count) * rowHeight + max(0, CGFloat(matches.count - 1)) * 3))
 
@@ -206,6 +224,7 @@ struct SampleLinks: View {
                             ForEach(matches) { sample in
                                 SamplePickerRow(
                                     card: sample,
+                                    boardName: boards.count > 1 ? boards[sample.boardID] : nil,
                                     stage: stages[sample.stageID],
                                     selected: linked.contains(sample.id)
                                 ) {
@@ -221,8 +240,8 @@ struct SampleLinks: View {
                 Divider()
 
                 HStack(spacing: 10) {
-                    if !ids.isEmpty {
-                        Text("已选 \(ids.count) 项")
+                    if !linked.isEmpty {
+                        Text("已选 \(linked.count) 项")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.secondary)
                         Button("清除选择") {
@@ -248,13 +267,14 @@ struct SampleLinks: View {
 
     private struct SamplePickerRow: View {
         let card: Card
+        let boardName: String?
         let stage: StageInfo?
         let selected: Bool
         let action: () -> Void
         @ViewState private var hover = false
 
         var body: some View {
-            let meta = SampleLinks.metaText(card)
+            let meta = SampleLinks.metaText(card, boardName: boardName)
             Button(action: action) {
                 HStack(alignment: .center, spacing: 10) {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -263,7 +283,7 @@ struct SampleLinks: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(card.title)
+                            Text(card.title).help(card.title)
                                 .font(.system(size: 13, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
@@ -320,19 +340,20 @@ struct SampleLinks: View {
 
     private struct LinkedSampleRow: View {
         let card: Card
+        let boardName: String?
         let stage: StageInfo?
         let onPreview: () -> Void
         let onUnlink: () -> Void
         @ViewState private var hover = false
 
         var body: some View {
-            let meta = SampleLinks.metaText(card)
+            let meta = SampleLinks.metaText(card, boardName: boardName)
             HStack(spacing: 10) {
                 Button(action: onPreview) {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(card.title)
+                                Text(card.title).help(card.title)
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
@@ -375,7 +396,8 @@ struct SampleLinks: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                         .background(Color.primary.opacity(hover ? 0.08 : 0), in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -394,6 +416,8 @@ struct SampleLinks: View {
 private struct SamplePreview: View {
     let card: Card
     let stage: String?
+    let hasUnsavedChanges: Bool
+    let onOpenSample: ((Card) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @ViewState private var missing = false
 
@@ -402,15 +426,27 @@ private struct SamplePreview: View {
             HStack {
                 Text("样品开发资料").font(.headline)
                 Spacer()
+                if let onOpenSample {
+                    if card.archived {
+                        Text("样品已归档，仅可预览").foregroundStyle(.secondary)
+                    } else if hasUnsavedChanges {
+                        Text("请先保存当前订单再前往样品卡").foregroundStyle(.secondary)
+                    }
+                    Button("前往样品卡") { onOpenSample(card) }
+                        .disabled(card.archived || hasUnsavedChanges)
+                }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding()
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(card.title).font(.title2.bold())
+                    Text(card.title).help(card.title).font(.title2.bold())
                     LabeledContent("客户", value: card.client.isEmpty ? "—" : card.client)
                     LabeledContent("品牌", value: card.brand.isEmpty ? "—" : card.brand)
                     LabeledContent("阶段", value: (stage ?? "—") + (card.archived ? " · 已归档" : " · 未归档"))
+                    LabeledContent("交付日期", value: card.due?.formatted(date: .numeric, time: .omitted) ?? "—")
+                    LabeledContent("优先级", value: card.priority.label)
+                    LabeledContent("标签", value: card.tags.isEmpty ? "—" : card.tags.joined(separator: "、"))
                     Divider()
                     Text("备注").font(.headline)
                     Text(card.notes.isEmpty ? "暂无备注" : card.notes)
