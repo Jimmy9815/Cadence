@@ -140,4 +140,53 @@ struct DeepSeekImportTests {
             #expect(error.localizedDescription.contains("截断"))
         }
     }
+
+    @Test func chunkingAndMergeAcrossSheets() async throws {
+        var rows: [[String]] = [["PO: PO-99", "客户: 甲方"], ["型号", "规格", "订购数"]]
+        for i in 1...12 {
+            rows.append(["SKU-\(i)", "M", "\(i * 10)"])
+        }
+        let sheet = ImportSheet(name: "订单", rows: rows)
+        let chunks = DeepSeekService.chunkSheets([sheet], maxRowsPerChunk: 5, maxCharsPerChunk: 5000)
+        #expect(chunks.count == 3)
+        #expect(chunks[0].contains("PO: PO-99") && chunks[0].contains("SKU-1") && !chunks[0].contains("SKU-6"))
+        #expect(chunks[1].contains("表头参考") && chunks[1].contains("SKU-6") && !chunks[1].contains("SKU-11"))
+        #expect(chunks[2].contains("SKU-11") && chunks[2].contains("SKU-12"))
+
+        let merged = DeepSeekService.mergeOrders([
+            [ProductionOrder(po: "PO-99", client: "甲方", items: [OrderItem(code: "A", ordered: 10)])],
+            [ProductionOrder(po: "po-99", client: "", brand: "B1", items: [OrderItem(code: "B", ordered: 20)])],
+            [ProductionOrder(po: "PO-100", client: "乙方", items: [OrderItem(code: "C", ordered: 30)])]
+        ])
+        #expect(merged.count == 2)
+        #expect(merged[0].po == "PO-99" && merged[0].brand == "B1" && merged[0].items.count == 2)
+        #expect(merged[1].po == "PO-100" && merged[1].items.count == 1)
+
+        let multiSheetAPI = DeepSeekService(apiKey: "mock") { request in
+            let reqBody = try #require(request.httpBody)
+            let json = try #require(try JSONSerialization.jsonObject(with: reqBody) as? [String: Any])
+            let messages = try #require(json["messages"] as? [[String: String]])
+            let content = messages.last?["content"] ?? ""
+            let reply: String
+            if content.contains("Sheet: 空说明") {
+                reply = #"{"orders":[]}"#
+            } else if content.contains("SKU-1\t") {
+                reply = #"{"orders":[{"po":"PO-99","client":"甲方","items":[{"code":"SKU-1","ordered":10}]}]}"#
+            } else {
+                reply = #"{"orders":[{"po":"PO-99","items":[{"code":"SKU-2","ordered":20}]}]}"#
+            }
+            let data = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": reply]]]])
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (data, response)
+        }
+        let parsed = try await multiSheetAPI.parseSheets([
+            ImportSheet(name: "S1", rows: [["型号", "数量"], ["SKU-1", "10"]]),
+            ImportSheet(name: "S2", rows: [["型号", "数量"], ["SKU-2", "20"]]),
+            ImportSheet(name: "空说明", rows: [["说明文字"]])
+        ])
+        #expect(parsed.orders.count == 1)
+        #expect(parsed.orders[0].po == "PO-99")
+        #expect(parsed.orders[0].items.map(\.code) == ["SKU-1", "SKU-2"])
+    }
 }

@@ -461,12 +461,17 @@ struct OrderImportSheet: View {
             let directory = ClientBrandDirectory(store.data.cards)
             let clients = Set(directory.clients + store.data.orders.map { $0.client.trimmed })
             let brands = Set(directory.brands(for: "") + store.data.orders.map { $0.brand.trimmed })
-            let source = sheets
-            let text = paste ? pasted : await Task.detached { DeepSeekService.serializeSheets(source) }.value
-            try Task.checkCancellation()
-            let result = try await service.parseOrders(text, fileName: fileName, instruction: instruction,
-                                                       clients: clients.subtracting([""]).sorted(),
-                                                       brands: brands.subtracting([""]).sorted())
+            let clientList = clients.subtracting([""]).sorted()
+            let brandList = brands.subtracting([""]).sorted()
+            let result: (orders: [ProductionOrder], warnings: [String])
+            if paste {
+                result = try await service.parseOrders(pasted, fileName: "", instruction: instruction,
+                                                       clients: clientList, brands: brandList)
+            } else {
+                let source = sheets
+                result = try await service.parseSheets(source, fileName: fileName, instruction: instruction,
+                                                       clients: clientList, brands: brandList)
+            }
             try Task.checkCancellation()
             reset(result.orders, ai: true)
             warnings = result.warnings
