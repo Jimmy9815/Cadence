@@ -331,3 +331,44 @@ extension DeepSeekImportTests {
         #expect(recovered.warnings == ["核对", "提示"])
     }
 }
+
+extension DeepSeekImportTests {
+    @Test func shipmentMatchesMultiplePOsAndKeepsUnknownLines() async throws {
+        let first = ProductionOrder(po: "P1", items: [OrderItem(id: "a", code: "X", ordered: 6, produced: 3)])
+        let second = ProductionOrder(po: "P2", items: [
+            OrderItem(id: "b", code: "X", ordered: 8, produced: 1),
+            OrderItem(id: "c", code: "Y", ordered: 4)
+        ])
+        let orders = [second, first]
+        let api = service("""
+        {"lines":[
+          {"po":"P1","itemID":"a","quantity":2},
+          {"po":"ｐ２","orderID":"wrong","itemID":"a","code":" x ","quantity":3},
+          {"po":"P3","itemID":"a","code":"X","quantity":1},
+          {"code":"X","quantity":4}
+        ]}
+        """) { request in
+            let input = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            #expect(input.contains(first.id) && input.contains(second.id))
+            #expect(input.contains("当前默认订单 PO：P1"))
+        }
+        let result = try await api.parseShipmentText("多 PO", orders: orders, defaultOrderID: first.id)
+        let lines = result.shipment.lines
+        #expect(lines.map(\.matchedOrderID) == [first.id, second.id, nil, first.id])
+        #expect(lines.map(\.matchedItemID) == ["a", "b", nil, "a"])
+        #expect(result.warnings == ["PO P3 未找到对应进行中订单"])
+        var rows = lines.map(ShipmentDraftLine.init)
+        #expect(!ShipmentReview(rows, orders: orders).valid)
+        rows[2].included = false
+        let review = ShipmentReview(rows, orders: orders)
+        #expect(review.valid && review.orderIDs.count == 2)
+        #expect(review.total == 9 && review.shortage == 5)
+        rows[2].included = true
+        rows[2].target = rows[0].target
+        #expect(!ShipmentReview(rows, orders: orders).valid)
+
+        let ambiguous = service(#"{"lines":[{"code":"X","quantity":1},{"code":"Y","quantity":1}]}"#)
+        let fallback = try await ambiguous.parseShipmentText("无 PO", orders: orders)
+        #expect(fallback.shipment.lines.map(\.matchedItemID) == [nil, "c"])
+    }
+}

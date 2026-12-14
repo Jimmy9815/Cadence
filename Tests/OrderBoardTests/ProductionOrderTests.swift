@@ -483,3 +483,54 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
         try updated.items.first?.validate()
     }
 }
+
+@Test func multiPOShipmentRollsBackAndUndoesEachBatchIndependently() throws {
+    try withOrders { db, _ in
+        let a = OrderItem(code: "A", ordered: 10)
+        let b = OrderItem(code: "B", ordered: 5)
+        let first = ProductionOrder(po: "P1", client: "甲", items: [a])
+        let second = ProductionOrder(po: "P2", client: "乙", items: [b])
+        try db.saveOrder(first, new: true)
+        try db.saveOrder(second, new: true)
+        try db.produce(second.id, quantities: [b.id: 5])
+        let before = try db.snapshot()
+        let orders = before.orders.sorted { $0.po < $1.po }
+        let batch = ShipmentBatch(number: "S1", client: "", shippedAt: .now, sourceName: "合并.csv",
+                                  sourceHash: "hash", notes: "合并")
+        let rows = [(first.id, a.id, 4.0, "ai", ""), (second.id, b.id, 3.0, "manual", "")]
+        #expect(throws: BoardError.self) {
+            try db.importShipments(batch, allocations: rows + [(second.id, b.id, 3, "ai", "")],
+                                   orders: orders, autoProduce: true)
+        }
+        #expect(throws: BoardError.self) {
+            try db.importShipments(batch, allocations: rows, orders: orders, autoProduce: false)
+        }
+        let rolledBack = try db.snapshot()
+        #expect(rolledBack.batches.isEmpty)
+        #expect(rolledBack.orders == before.orders)
+
+        try db.importShipments(batch, allocations: rows, orders: orders, autoProduce: true)
+        let saved = try db.snapshot()
+        let one = try #require(saved.orders.first { $0.id == first.id })
+        let two = try #require(saved.orders.first { $0.id == second.id })
+        #expect(one.produced == 4 && one.shipped == 4)
+        #expect(one.items.first?.logs.first?.delta == 4)
+        #expect(two.produced == 5 && two.shipped == 3)
+        #expect(two.items.first?.logs.count == 1)
+        #expect(saved.batches.count == 2)
+        #expect(saved.batches.allSatisfy { $0.number == "S1" && $0.sourceHash == "hash" })
+        let id1 = try #require(one.batchIDs.first)
+        let id2 = try #require(two.batchIDs.first)
+        #expect(id1 != id2)
+        #expect(saved.batches.first { $0.id == id1 }?.client == "甲")
+        #expect(saved.batches.first { $0.id == id2 }?.client == "乙")
+        try db.undoShipment(id1, in: one)
+        let partial = try db.snapshot()
+        #expect(partial.batches.map(\.id) == [id2])
+        #expect(partial.orders.first { $0.id == second.id } == two)
+        try db.undoShipment(id2, in: two)
+        let undone = try db.snapshot()
+        #expect(undone.batches.isEmpty)
+        #expect(undone.orders.allSatisfy { $0.shipped == 0 })
+    }
+}

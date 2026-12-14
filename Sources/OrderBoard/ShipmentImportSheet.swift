@@ -2,24 +2,40 @@ import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct ShipmentTarget: Hashable {
+    let orderID: String
+    let itemID: String
+}
+
+struct ShipmentOption: Identifiable {
+    let id: ShipmentTarget
+    let po: String
+    let item: OrderItem
+    var title: String { "\(po) · \(item.title)" }
+}
+
 struct ShipmentDraftLine: Identifiable {
     let source: ParsedShipmentLine
     var id: UUID { source.id }
     var included: Bool
-    var target: String?
+    var target: ShipmentTarget?
     var amount: String
     var quantity: Double { max(0, Double.parseQty(amount) ?? 0) }
 
     init(_ line: ParsedShipmentLine) {
         source = line
         included = line.included
-        target = line.matchedItemID
+        if let orderID = line.matchedOrderID, let itemID = line.matchedItemID {
+            target = ShipmentTarget(orderID: orderID, itemID: itemID)
+        }
         amount = line.quantity.inputQty
     }
 }
 
 struct ShipmentReview {
-    let items: [String: OrderItem]
+    let options: [ShipmentOption]
+    let items: [ShipmentTarget: ShipmentOption]
+    var orderIDs = Set<String>()
     let selected: [ShipmentDraftLine]
     var total = 0.0
     var shortage = 0.0
@@ -28,25 +44,35 @@ struct ShipmentReview {
     var valid = true
 
     init(_ rows: [ShipmentDraftLine], order: ProductionOrder) {
-        items = Dictionary(uniqueKeysWithValues: order.items.map { ($0.id, $0) })
+        self.init(rows, orders: [order])
+    }
+
+    init(_ rows: [ShipmentDraftLine], orders: [ProductionOrder]) {
+        options = orders.flatMap { order in
+            order.items.map { item in
+                ShipmentOption(id: ShipmentTarget(orderID: order.id, itemID: item.id), po: order.po, item: item)
+            }
+        }
+        items = Dictionary(uniqueKeysWithValues: options.map { ($0.id, $0) })
         selected = rows.filter(\.included)
-        var totals: [String: Double] = [:]
+        var totals: [ShipmentTarget: Double] = [:]
         for row in selected {
             let quantity = row.quantity
             total += quantity
-            guard quantity > 0, let id = row.target, items[id] != nil else {
+            guard quantity.isFinite, quantity > 0, let id = row.target, items[id] != nil else {
                 valid = false
                 continue
             }
+            orderIDs.insert(id.orderID)
             totals[id, default: 0] += quantity
         }
         for (id, quantity) in totals {
-            guard let item = items[id] else { continue }
+            guard let item = items[id]?.item else { continue }
             let shipped = item.shipped + quantity
             if shipped > item.ordered + 1e-9 {
-                excessive.insert(id)
+                excessive.insert(id.itemID)
             } else if shipped > item.produced + 1e-9 {
-                insufficient.insert(id)
+                insufficient.insert(id.itemID)
                 shortage += shipped - item.produced
             }
         }
@@ -81,9 +107,18 @@ struct ShipmentImportSheet: View {
     @ViewState private var defaults: (number: String, date: Date, notes: String)?
 
     private var busy: Bool { operation != nil }
-    private var duplicate: ShipmentBatch? {
-        guard !paste, !hash.isEmpty else { return nil }
-        return store.data.batches.first { $0.sourceHash == hash }
+    private var orders: [ProductionOrder] {
+        var candidates = store.data.orders.filter { !$0.archived && !$0.items.isEmpty }
+        if let index = candidates.firstIndex(where: { $0.id == order.id }), index != 0 {
+            let current = candidates.remove(at: index)
+            candidates.insert(current, at: 0)
+        }
+        return candidates
+    }
+
+    private var duplicates: [String] {
+        guard !paste, !hash.isEmpty else { return [] }
+        return Set(store.data.batches.filter { $0.sourceHash == hash }.map(\.number)).sorted()
     }
 
     private func canSave(_ review: ShipmentReview) -> Bool {
@@ -91,7 +126,7 @@ struct ShipmentImportSheet: View {
     }
 
     var body: some View {
-        let review = ShipmentReview(rows, order: order)
+        let review = ShipmentReview(rows, orders: orders)
         BoardDialog(changed: !rows.isEmpty || !pasted.isEmpty, canSave: canSave(review), save: save, close: close) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -118,8 +153,8 @@ struct ShipmentImportSheet: View {
                         }.buttonStyle(.link)
                     }.font(.caption)
                 }
-                if let duplicate {
-                    Label("此文件已导入过（批次 \(duplicate.number)），请确认是否重复出货。", systemImage: "exclamationmark.triangle.fill")
+                if !duplicates.isEmpty {
+                    Label("此文件已导入过（批次 \(duplicates.joined(separator: "、"))），请确认是否重复出货。", systemImage: "exclamationmark.triangle.fill")
                         .font(.callout.weight(.medium)).foregroundStyle(.orange)
                         .padding(9).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
@@ -150,9 +185,11 @@ struct ShipmentImportSheet: View {
 
     private var input: some View {
         VStack(spacing: 12) {
+            Text("支持单 PO 或多 PO 合并出货，自动匹配全部进行中订单。未标注 PO 时优先匹配当前订单。")
+                .font(.callout).foregroundStyle(.secondary)
             BoardSegments(first: "上传表格", second: "粘贴文本", selection: $paste)
                 .onChange(of: paste) { pendingDrop = nil; resetMessages() }
-            TextField("整理指令（可选） · 双转 PCS / 只保留指定 PO", text: $instruction).dialogField()
+            TextField("整理指令（可选） · 如双转 PCS", text: $instruction).dialogField()
                 .onChange(of: instruction) { resetMessages() }
             if paste {
                 TextEditor(text: $pasted).font(.body).frame(height: 160).padding(6)
@@ -184,7 +221,7 @@ struct ShipmentImportSheet: View {
             Button("AI 解析出货") { recognize() }
                 .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
                 .disabled(missingKey || (paste ? pasted.trimmed.isEmpty : sheets.isEmpty))
-            Text("AI 解析会将原文、文件名、指令和当前订单明细、PO、客户及品牌发送至配置的 API。")
+            Text("AI 解析会将原文、文件名、指令和全部候选进行中订单的明细、PO、客户及品牌发送至配置的 API。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -225,7 +262,7 @@ struct ShipmentImportSheet: View {
 
     private func dropdown<Content: View>(_ label: String, count: Int,
                                          @ViewBuilder content: @escaping (@escaping () -> Void) -> Content) -> some View {
-        BoardDropdown(width: 310) {
+        BoardDropdown(width: 390) {
             HStack {
                 Text(label).font(.system(size: 12)).lineLimit(1)
                 Spacer(minLength: 4)
@@ -249,7 +286,7 @@ struct ShipmentImportSheet: View {
                 TextField("备注（可选）", text: $notes).dialogField()
             }.font(.system(size: 12))
             HStack {
-                Text("来源型号 / 规格").frame(width: 180, alignment: .leading)
+                Text("来源 PO · 型号 / 规格").frame(width: 180, alignment: .leading)
                 Text("目标订单明细")
                 Spacer()
                 Text("出货数量").frame(width: 130)
@@ -264,6 +301,9 @@ struct ShipmentImportSheet: View {
             }.frame(height: 290)
             Divider()
             HStack {
+                if review.orderIDs.count > 1 {
+                    Text("涉及 \(review.orderIDs.count) 个 PO ·")
+                }
                 Text("已选 \(review.selected.count) 行 · 出货 \(review.total.qty)").monospacedDigit()
                 Spacer()
                 if review.shortage > 0 {
@@ -278,17 +318,23 @@ struct ShipmentImportSheet: View {
 
     private func line(_ binding: Binding<ShipmentDraftLine>, review: ShipmentReview) -> some View {
         let row = binding.wrappedValue
-        let item = row.target.flatMap { review.items[$0] }
+        let selected = row.target.flatMap { review.items[$0] }
+        let item = selected?.item
+        let po = row.source.sourcePO.isEmpty ? (selected?.po ?? "未标注 PO") : row.source.sourcePO
         let source = [row.source.sourceCode, row.source.sourceSpec].filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(spacing: 8) {
             Toggle("导入", isOn: binding.included).labelsHidden().toggleStyle(BoardCheckbox())
-            Text(source.isEmpty ? "—" : source).lineLimit(1).frame(width: 180, alignment: .leading)
-                .help([source, row.source.sourcePO, row.source.notes].joined(separator: " "))
-            dropdown(item?.title ?? "选择订单明细", count: order.items.count + 1) { close in
+            VStack(alignment: .leading, spacing: 3) {
+                Text(po).badge(.blue).lineLimit(1)
+                Text(source.isEmpty ? "—" : source).lineLimit(1)
+            }
+            .frame(width: 180, alignment: .leading)
+            .help([po, source, row.source.notes].joined(separator: " "))
+            dropdown(selected?.title ?? "选择订单明细", count: review.options.count + 1) { close in
                 PanelRow(title: "清除匹配", selected: item == nil) { close(); binding.target.wrappedValue = nil }
-                ForEach(order.items) { option in
-                    let remaining = max(0, option.ordered - option.shipped)
-                    PanelRow(title: "\(option.title) · 欠 \(remaining.qty) \(option.unit)", selected: item?.id == option.id) {
+                ForEach(review.options) { option in
+                    let remaining = max(0, option.item.ordered - option.item.shipped)
+                    PanelRow(title: "\(option.title) · 欠 \(remaining.qty) \(option.item.unit)", selected: row.target == option.id) {
                         close()
                         binding.target.wrappedValue = option.id
                     }
@@ -365,7 +411,7 @@ struct ShipmentImportSheet: View {
             do {
                 let shipment: ParsedShipment
                 if paste {
-                    let result = try await service.parseShipmentText(pasted, order: order, instruction: instruction)
+                    let result = try await service.parseShipmentText(pasted, orders: orders, defaultOrderID: order.id, instruction: instruction)
                     shipment = result.shipment
                     warnings = result.warnings
                 } else {
@@ -373,7 +419,8 @@ struct ShipmentImportSheet: View {
                     if let retry {
                         result = try await service.retryFailedShipment(retry, progress: updateProgress)
                     } else {
-                        result = try await service.parseShipmentSheets(allSheets ? sheets : [sheets[index]], order: order,
+                        result = try await service.parseShipmentSheets(allSheets ? sheets : [sheets[index]],
+                            orders: orders, defaultOrderID: order.id,
                             fileName: fileName, instruction: instruction, progress: updateProgress)
                     }
                     failed = result.failures.isEmpty ? nil : result
@@ -411,15 +458,16 @@ struct ShipmentImportSheet: View {
     }
 
     private func save() {
-        let review = ShipmentReview(rows, order: order)
+        let review = ShipmentReview(rows, orders: orders)
         guard canSave(review) else { return }
         let batch = ShipmentBatch(number: number.trimmed, client: order.client, shippedAt: date,
                                   sourceName: paste ? nil : fileName, sourceHash: paste ? nil : hash, notes: notes.trimmed)
         let allocations = review.selected.map { row in
-            (itemID: row.target ?? "", quantity: row.quantity,
-             mode: row.target == row.source.matchedItemID ? "ai" : "manual", notes: row.source.notes)
+            let automatic = row.target?.orderID == row.source.matchedOrderID && row.target?.itemID == row.source.matchedItemID
+            return (orderID: row.target?.orderID ?? "", itemID: row.target?.itemID ?? "", quantity: row.quantity,
+                    mode: automatic ? "ai" : "manual", notes: row.source.notes)
         }
-        if store.change({ try $0.importShipment(batch, allocations: allocations, in: order, autoProduce: autoProduce) }) {
+        if store.change({ try $0.importShipments(batch, allocations: allocations, orders: orders, autoProduce: autoProduce) }) {
             close()
         }
     }
