@@ -250,7 +250,70 @@ struct DeepSeekImportTests {
         }
         let recovered = try await retry.retryFailed(result)
         #expect(recovered.failures.isEmpty)
-        #expect(recovered.orders.first?.items.map(\.code) == ["A", "B", "A"])
+        #expect(recovered.orders.first?.items.map(\.code) == ["A", "B"])
+        #expect(recovered.orders.first?.items.map(\.ordered) == [2, 2])
+    }
+
+    @Test func sameCodeItemsMergeWithinSingleParse() async throws {
+        let api = service("""
+        {"orders":[{"po":"P1","items":[
+          {"code":"Ab-1","spec":"红","ordered":2,"unit":"PCS","due":"2026-12-20","notes":"加急"},
+          {"code":" ab-1 ","spec":"蓝","ordered":3,"unit":"pcs","due":"2026-12-18","notes":"加急"},
+          {"code":"AB-1","spec":"红","ordered":4,"unit":"PCS","due":"2026-12-25","notes":"补货"},
+          {"code":"","spec":"X","ordered":1},
+          {"code":"","spec":"X","ordered":2},
+          {"code":"C-2","spec":"S","ordered":5,"unit":"SET","due":"2026-12-22"},
+          {"code":" c - 2 ","spec":"S","ordered":1,"unit":"BOX"}
+        ]}]}
+        """)
+        let result = try await api.parseOrders("raw")
+        let order = try #require(result.orders.first)
+        #expect(order.items.count == 4)
+
+        let merged = try #require(order.items.first)
+        #expect(merged.code == "Ab-1")
+        #expect(merged.ordered == 9)
+        #expect(merged.spec == "红 / 蓝")
+        #expect(merged.unit == "PCS")
+        #expect(merged.due == OrderImportParser.date("2026-12-18", date1904: false))
+        #expect(merged.notes == "加急；补货")
+
+        #expect(order.items[1].code.isEmpty && order.items[1].ordered == 1)
+        #expect(order.items[2].code.isEmpty && order.items[2].ordered == 2)
+
+        let setItem = try #require(order.items.last)
+        #expect(setItem.code == "C-2" && setItem.ordered == 6 && setItem.unit == "SET")
+        #expect(result.warnings.contains { $0.contains("料号 C-2 存在不同单位") && $0.contains("SET / BOX") })
+    }
+
+    @Test func sameCodeMergedAcrossChunks() async throws {
+        let api = DeepSeekService(apiKey: "mock") { request in
+            let reqBody = try #require(request.httpBody)
+            let json = try #require(try JSONSerialization.jsonObject(with: reqBody) as? [String: Any])
+            let messages = try #require(json["messages"] as? [[String: String]])
+            let content = messages.last?["content"] ?? ""
+            let reply: String
+            if content.contains("SKU-1") {
+                reply = #"{"orders":[{"po":"PO-9","items":[{"code":"SKU-1","spec":"M","ordered":10,"due":"2026-12-20"}]}]}"#
+            } else {
+                reply = #"{"orders":[{"po":"PO-9","items":[{"code":" sku-1 ","spec":"L","ordered":5,"due":"2026-12-18"}]}]}"#
+            }
+            let data = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": reply]]]])
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (data, response)
+        }
+        let parsed = try await api.parseSheets([
+            ImportSheet(name: "S1", rows: [["型号", "数量"], ["SKU-1", "10"]]),
+            ImportSheet(name: "S2", rows: [["型号", "数量"], ["sku-1", "5"]])
+        ])
+        #expect(parsed.orders.count == 1)
+        let order = try #require(parsed.orders.first)
+        #expect(order.items.count == 1)
+        let item = try #require(order.items.first)
+        #expect(item.code == "SKU-1" && item.ordered == 15)
+        #expect(item.spec == "M / L")
+        #expect(item.due == OrderImportParser.date("2026-12-18", date1904: false))
     }
 }
 
