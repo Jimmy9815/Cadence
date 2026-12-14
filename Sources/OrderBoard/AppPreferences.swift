@@ -59,8 +59,6 @@ final class AppPreferences {
         DeepSeekService(apiKey: key.value, baseURL: deepSeekBaseURL, model: deepSeekModel)
     }
 
-    var productionExpanded: Bool { didSet { defaults.set(productionExpanded, forKey: "productionExpanded") } }
-    var shippingExpanded: Bool { didSet { defaults.set(shippingExpanded, forKey: "shippingExpanded") } }
     var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
     static let startupSections: [AppSection] = AppSection.allCases
     private var startup: AppSection
@@ -97,8 +95,6 @@ final class AppPreferences {
         aiImportEnabled = defaults.object(forKey: "aiImportEnabled") as? Bool ?? true
         deepSeekBaseURL = defaults.string(forKey: "deepSeekBaseURL") ?? DeepSeekService.defaultURL
         deepSeekModel = defaults.string(forKey: "deepSeekModel") ?? DeepSeekService.defaultModel
-        productionExpanded = defaults.object(forKey: "productionExpanded") as? Bool ?? true
-        shippingExpanded = defaults.bool(forKey: "shippingExpanded")
         appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         let saved = defaults.string(forKey: "defaultSection")
         startup = Self.startupSections.first { $0.rawValue == saved } ?? .boards

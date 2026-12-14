@@ -228,7 +228,7 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
     }
 }
 
-@Test @MainActor func singleOrderSelectionAndDisclosurePersistence() throws {
+@Test @MainActor func singleOrderSelectionAndArchive() throws {
     let path = P1Path()
     let suite = "order-test-" + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -237,13 +237,6 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
         try? FileManager.default.removeItem(at: path.root)
     }
     let preferences = AppPreferences(defaults: defaults)
-    #expect(preferences.productionExpanded)
-    #expect(!preferences.shippingExpanded)
-    preferences.productionExpanded = false
-    preferences.shippingExpanded = true
-    let saved = AppPreferences(defaults: defaults)
-    #expect(!saved.productionExpanded)
-    #expect(saved.shippingExpanded)
     let store = Store(path, preferences: preferences)
     let a = ProductionOrder(po: "A"), b = ProductionOrder(po: "B")
     try #require(store.change { db in
@@ -310,6 +303,10 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
     #expect(ProductionOrder(items: [item, OrderItem()]).unitLabel == "双")
     #expect(item.ordered.inputQty == "1234.5")
     #expect(Double.parseQty(item.ordered.inputQty) == item.ordered)
+    #expect(120.0.orderFractionDigits == 0)
+    #expect(item.ordered.orderFractionDigits == 1)
+    #expect((0.1 + 0.2).orderFractionDigits == 1)
+    #expect(0.000001.orderFractionDigits == 6)
     #expect(orderPercent(1, 1000) == "<1%")
     #expect(!order.canRecordProduction([item.id: "0", other.id: " "]))
     #expect(!order.canRecordProduction([item.id: "1", other.id: "3"]))
