@@ -14,6 +14,168 @@ private enum PanelKey: PreferenceKey {
     }
 }
 
+private struct ContextMenuPresentation {
+    let id = UUID()
+    let globalPoint: CGPoint
+    let panel: AnyView
+}
+
+@Observable
+@MainActor
+private final class ContextMenuHost {
+    var presentation: ContextMenuPresentation?
+    var dropdownDismissCount = 0
+
+    func show(at globalPoint: CGPoint, panel: AnyView) {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        dropdownDismissCount += 1
+        presentation = ContextMenuPresentation(globalPoint: globalPoint, panel: panel)
+    }
+
+    func dismiss() {
+        presentation = nil
+    }
+}
+
+private struct ContextMenuHostKey: EnvironmentKey {
+    static let defaultValue: ContextMenuHost? = nil
+}
+
+private extension EnvironmentValues {
+    var contextMenuHost: ContextMenuHost? {
+        get { self[ContextMenuHostKey.self] }
+        set { self[ContextMenuHostKey.self] = newValue }
+    }
+}
+
+private struct DropdownPanel<Content: View>: View {
+    let width: CGFloat?
+    let close: () -> Void
+    @ViewBuilder let content: (@escaping () -> Void) -> Content
+
+    var body: some View {
+        let rows = VStack(alignment: .leading, spacing: 3) { content(close) }
+        ViewThatFits(in: .vertical) {
+            rows.fixedSize(horizontal: false, vertical: true)
+            ScrollView { rows }
+        }
+        .font(.system(size: 13)).controlSize(.regular)
+        .padding(7).frame(width: width)
+        .background {
+            RoundedRectangle(cornerRadius: 13)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .shadow(color: .black.opacity(0.14), radius: 15, y: 6)
+                .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.1)))
+        .modifier(PanelEscape(close: close))
+        .onExitCommand(perform: close)
+    }
+}
+
+private struct DropdownHostModifier: ViewModifier {
+    @ViewState private var contextHost = ContextMenuHost()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.contextMenuHost, contextHost)
+            .overlayPreferenceValue(PanelKey.self) { presentation in
+                if let p = presentation {
+                    GeometryReader { geometry in
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture(perform: p.close)
+                            .overlay(RightClickCatcher { _, _ in p.close() })
+                        PanelPlacement(trigger: geometry[p.anchor], alignment: p.alignment) {
+                            p.panel
+                        }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in p.close() }
+                    .accessibilityAction(.escape, p.close)
+                }
+            }
+            .overlay {
+                if let menu = contextHost.presentation {
+                    GeometryReader { geometry in
+                        let origin = geometry.frame(in: .global).origin
+                        let point = CGPoint(x: menu.globalPoint.x - origin.x, y: menu.globalPoint.y - origin.y)
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { contextHost.dismiss() }
+                            .overlay(RightClickCatcher { _, _ in contextHost.dismiss() })
+                        PanelPlacement(trigger: CGRect(origin: point, size: .zero), alignment: .leading) {
+                            menu.panel
+                        }
+                        .id(menu.id)
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                        contextHost.dismiss()
+                    }
+                    .accessibilityAction(.escape) { contextHost.dismiss() }
+                }
+            }
+            .transformPreference(PanelKey.self) { $0 = nil }
+    }
+}
+
+private struct RightClickCatcher: NSViewRepresentable {
+    let onRightClick: (CGPoint, CGFloat) -> Void
+
+    func makeNSView(context: Context) -> RightClickView {
+        let view = RightClickView()
+        view.onRightClick = onRightClick
+        return view
+    }
+
+    func updateNSView(_ nsView: RightClickView, context: Context) {
+        nsView.onRightClick = onRightClick
+    }
+}
+
+private final class RightClickView: NSView {
+    var onRightClick: ((CGPoint, CGFloat) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let event = NSApp.currentEvent else { return nil }
+        let isContext = event.type == .rightMouseDown
+            || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+        return isContext ? super.hitTest(point) : nil
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        trigger(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            trigger(with: event)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    private func trigger(with event: NSEvent) {
+        guard let contentHeight = window?.contentView?.bounds.height else { return }
+        onRightClick?(event.locationInWindow, contentHeight)
+    }
+}
+
+private struct BoardContextMenuModifier<MenuContent: View>: ViewModifier {
+    let width: CGFloat?
+    @ViewBuilder let menuContent: (@escaping () -> Void) -> MenuContent
+    @Environment(\.contextMenuHost) private var host
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            RightClickCatcher { locationInWindow, contentHeight in
+                guard let host else { return }
+                let globalPoint = CGPoint(x: locationInWindow.x, y: contentHeight - locationInWindow.y)
+                let close = { host.dismiss() }
+                let panel = DropdownPanel(width: width, close: close, content: menuContent)
+                host.show(at: globalPoint, panel: AnyView(panel))
+            }
+        }
+    }
+}
+
 struct PanelPlacement: Layout {
     let trigger: CGRect
     var alignment: HorizontalAlignment = .leading
@@ -54,19 +216,11 @@ struct PanelPlacement: Layout {
 
 extension View {
     func dropdownHost() -> some View {
-        overlayPreferenceValue(PanelKey.self) { presentation in
-            if let p = presentation {
-                GeometryReader { geometry in
-                    Color.clear.contentShape(Rectangle()).onTapGesture(perform: p.close)
-                    PanelPlacement(trigger: geometry[p.anchor], alignment: p.alignment) {
-                        p.panel
-                    }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in p.close() }
-                .accessibilityAction(.escape, p.close)
-            }
-        }
-        .transformPreference(PanelKey.self) { $0 = nil }
+        modifier(DropdownHostModifier())
+    }
+
+    func boardContextMenu<Content: View>(width: CGFloat? = 184, @ViewBuilder content: @escaping (@escaping () -> Void) -> Content) -> some View {
+        modifier(BoardContextMenuModifier(width: width, menuContent: content))
     }
 }
 
@@ -76,15 +230,20 @@ struct BoardDropdown<Label: View, Content: View>: View {
     var onOpenChange: ((Bool) -> Void)? = nil
     @ViewBuilder var label: () -> Label
     @ViewBuilder var content: (@escaping () -> Void) -> Content
+    @Environment(\.contextMenuHost) private var contextMenuHost
     @ViewState private var open = false
 
     var body: some View {
         Button {
             NSApp.keyWindow?.makeFirstResponder(nil)
+            contextMenuHost?.dismiss()
             open.toggle()
         } label: { label().contentShape(Rectangle()) }
             .buttonStyle(PanelButton(selected: open))
             .onChange(of: open) { _, isOpen in onOpenChange?(isOpen) }
+            .onChange(of: contextMenuHost?.dropdownDismissCount ?? 0) { _, _ in
+                if open { open = false }
+            }
             .onDisappear {
                 if open {
                     open = false
@@ -94,22 +253,7 @@ struct BoardDropdown<Label: View, Content: View>: View {
             .anchorPreference(key: PanelKey.self, value: .bounds) { anchor in
                 guard open else { return nil }
                 let close = { open = false }
-                let rows = VStack(alignment: .leading, spacing: 3) { content(close) }
-                let panel = ViewThatFits(in: .vertical) {
-                    rows.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { rows }
-                }
-                    .font(.system(size: 13)).controlSize(.regular)
-                    .padding(7).frame(width: width)
-                    .background {
-                        RoundedRectangle(cornerRadius: 13)
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                            .shadow(color: .black.opacity(0.14), radius: 15, y: 6)
-                            .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
-                    }
-                    .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.1)))
-                    .modifier(PanelEscape(close: close))
-                    .onExitCommand(perform: close)
+                let panel = DropdownPanel(width: width, close: close, content: content)
                 return Presentation(anchor: anchor, alignment: alignment, panel: AnyView(panel), close: close)
             }
     }

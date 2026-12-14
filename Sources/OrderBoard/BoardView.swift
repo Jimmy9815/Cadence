@@ -550,22 +550,20 @@ private struct Lane: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { editor = card }
                 .modifier(CardMovement(card: card, store: store, drag: drag))
-                .contextMenu {
-                    Button("编辑订单") { editor = card }
-                    Menu("移动到") {
-                        ForEach(store.stages.filter { $0.id != stage.id }) { other in
-                            Button(other.name) { store.update(card, stage: other.id) }
-                        }
-                    }
-                    if let folder = card.files.first(where: \.project) {
-                        Button("打开项目文件夹") {
-                            do { NSWorkspace.shared.open(try folder.resolve()) }
-                            catch { store.error = error.localizedDescription }
-                        }
-                    }
-                    Divider()
-                    Button("归档") { store.update(card, archived: true) }
-                    Button("删除", role: .destructive) { store.delete(card) }
+                .boardContextMenu(width: 188) { close in
+                    let folder = card.files.first(where: \.project)
+                    CardContextMenu(stage: stage, stages: store.stages,
+                                    onEdit: { close(); editor = card },
+                                    onMove: { other in close(); store.update(card, stage: other.id) },
+                                    onOpenFolder: folder.map { link in
+                                        {
+                                            close()
+                                            do { NSWorkspace.shared.open(try link.resolve()) }
+                                            catch { store.error = error.localizedDescription }
+                                        }
+                                    },
+                                    onArchive: { close(); store.update(card, archived: true) },
+                                    onDelete: { close(); store.delete(card) })
                 }
         }
     }
@@ -934,5 +932,52 @@ private struct Archive: View {
                 }.buttonStyle(BoardButton(height: 28)).padding(.vertical, 5)
             }.overlay { if rows.isEmpty { ContentUnavailableView("暂无匹配订单", systemImage: "archivebox") } }
         }.frame(width: 630, height: 440)
+    }
+}
+
+private struct CardContextMenu: View {
+    let stage: Stage
+    let stages: [Stage]
+    let onEdit: () -> Void
+    let onMove: (Stage) -> Void
+    let onOpenFolder: (() -> Void)?
+    let onArchive: () -> Void
+    let onDelete: () -> Void
+    @ViewState private var showStages = false
+
+    var body: some View {
+        let targets = Array(stages.enumerated()).filter { $0.element.id != stage.id }
+        PanelRow(title: "编辑订单", icon: "pencil", action: onEdit)
+        if !targets.isEmpty {
+            Button { showStages.toggle() } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "arrow.right.square").frame(width: 16)
+                    Text("移动到").lineLimit(1)
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showStages ? 90 : 0))
+                }
+                .padding(.horizontal, 9).frame(height: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(PanelButton(selected: showStages))
+            if showStages {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(targets, id: \.element.id) { index, other in
+                        PanelRow(title: other.name, dot: other.tint(at: index)) {
+                            onMove(other)
+                        }
+                    }
+                }
+                .padding(.leading, 10)
+            }
+        }
+        if let onOpenFolder {
+            PanelRow(title: "打开项目文件夹", icon: "folder", action: onOpenFolder)
+        }
+        Divider().padding(.vertical, 2)
+        PanelRow(title: "归档", icon: "archivebox", action: onArchive)
+        PanelRow(title: "删除", icon: "trash", tint: .red, action: onDelete)
     }
 }

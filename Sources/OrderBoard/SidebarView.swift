@@ -343,25 +343,7 @@ private struct BoardTab: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 20, height: 20)
                 } content: { close in
-                    PanelRow(title: "重命名看板", icon: "pencil") {
-                        close()
-                        onRename()
-                    }
-                    PanelRow(title: "管理阶段", icon: "slider.horizontal.3") {
-                        close()
-                        onManageStages()
-                    }
-                    PanelRow(title: "设为默认看板", icon: "star") {
-                        close()
-                        onSetDefault()
-                    }
-                    .disabled(isDefault)
-                    Divider().padding(.vertical, 2)
-                    PanelRow(title: "删除看板", icon: "trash", tint: .red) {
-                        close()
-                        onDelete()
-                    }
-                    .disabled(!canDelete)
+                    actionRows(close)
                 }
                 .accessibilityLabel("更多操作")
             }
@@ -378,14 +360,29 @@ private struct BoardTab: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .contextMenu {
-            Button("重命名看板", action: onRename)
-            Button("管理阶段", action: onManageStages)
-            Button("设为默认看板", action: onSetDefault)
-                .disabled(isDefault)
-            Divider()
-            Button("删除看板", role: .destructive, action: onDelete)
-                .disabled(!canDelete)
+        .boardContextMenu(width: 176, content: actionRows)
+    }
+
+    @ViewBuilder
+    private func actionRows(_ close: @escaping () -> Void) -> some View {
+        PanelRow(title: "重命名看板", icon: "pencil") {
+            close()
+            onRename()
         }
+        PanelRow(title: "管理阶段", icon: "slider.horizontal.3") {
+            close()
+            onManageStages()
+        }
+        PanelRow(title: "设为默认看板", icon: "star") {
+            close()
+            onSetDefault()
+        }
+        .disabled(isDefault)
+        Divider().padding(.vertical, 2)
+        PanelRow(title: "删除看板", icon: "trash", tint: .red) {
+            close()
+            onDelete()
+        }
+        .disabled(!canDelete)
     }
 }
