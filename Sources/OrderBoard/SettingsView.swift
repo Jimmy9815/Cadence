@@ -114,7 +114,6 @@ struct SettingsView: View {
             .id(page)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .dropdownHost()
         .onChange(of: phase) {
             if phase == .active {
                 login = LaunchAtLogin.enabled
@@ -256,16 +255,14 @@ struct SettingsView: View {
 
                 settingRow("全局快捷新建  ⌥⇧⌘N", subtitle: hotkeyStatus, statusDot: hotkeyDot) {
                     Toggle("全局快捷新建", isOn: $preferences.globalHotkeyEnabled)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        .toggleStyle(BoardSwitch())
                 }
 
                 rowDivider
 
                 settingRow("顶部菜单栏图标", subtitle: "在屏幕右上角菜单栏快速查看临期订单与新建") {
                     Toggle("顶部菜单栏图标", isOn: $preferences.showMenuBarExtra)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        .toggleStyle(BoardSwitch())
                 }
 
                 rowDivider
@@ -278,8 +275,7 @@ struct SettingsView: View {
                             login = LaunchAtLogin.enabled
                         }
                     ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                    .toggleStyle(BoardSwitch())
                 }
 
                 if let loginError {
@@ -410,8 +406,7 @@ struct SettingsView: View {
             card("交期系统通知") {
                 settingRow("启用交期到期通知", subtitle: "在设定日期上午 09:00 推送系统通知") {
                     Toggle("启用交期到期通知", isOn: $preferences.notificationsEnabled)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        .toggleStyle(BoardSwitch())
                 }
 
                 rowDivider

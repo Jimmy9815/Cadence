@@ -73,6 +73,7 @@ extension View {
 struct BoardDropdown<Label: View, Content: View>: View {
     var width: CGFloat? = 224
     var alignment: HorizontalAlignment = .leading
+    var onOpenChange: ((Bool) -> Void)? = nil
     @ViewBuilder var label: () -> Label
     @ViewBuilder var content: (@escaping () -> Void) -> Content
     @ViewState private var open = false
@@ -83,6 +84,13 @@ struct BoardDropdown<Label: View, Content: View>: View {
             open.toggle()
         } label: { label().contentShape(Rectangle()) }
             .buttonStyle(PanelButton(selected: open))
+            .onChange(of: open) { _, isOpen in onOpenChange?(isOpen) }
+            .onDisappear {
+                if open {
+                    open = false
+                    onOpenChange?(false)
+                }
+            }
             .anchorPreference(key: PanelKey.self, value: .bounds) { anchor in
                 guard open else { return nil }
                 let close = { open = false }
@@ -150,6 +158,7 @@ struct PanelRow: View {
     var tint: Color = .primary
     var onDelete: (() -> Void)? = nil
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
     @ViewState private var hover = false
 
     private var label: some View {
@@ -178,13 +187,15 @@ struct PanelRow: View {
                     .accessibilityLabel("从库中删除\(title)")
             }
             .padding(.trailing, 4)
-            .background(selected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(hover ? 0.065 : 0),
+            .background(selected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(hover && enabled ? 0.065 : 0),
                         in: RoundedRectangle(cornerRadius: 7))
+            .opacity(enabled ? 1 : 0.42)
             .onHover { hover = $0 }
         } else {
             Button(action: action) {
                 label.padding(.horizontal, 9).frame(height: 32).contentShape(Rectangle())
             }.buttonStyle(PanelButton(selected: selected))
+                .opacity(enabled ? 1 : 0.42)
                 .accessibilityAddTraits(selected ? .isSelected : []).help(title)
         }
     }

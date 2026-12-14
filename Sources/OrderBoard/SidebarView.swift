@@ -75,17 +75,17 @@ struct SidebarView: View {
 
             if expanded {
                 ForEach(store.boards) { board in
+                    let isDefault = board.id == store.data.defaultBoardID
+                    let canDelete = !isDefault && store.boards.count > 1
                     BoardTab(board: board, count: counts[board.id] ?? 0,
                              selected: !store.showingSettings && store.section == .boards && store.selected == board.id,
-                             select: { store.selectBoard(board) }) {
-                        Button("重命名看板") { onName(board) }
-                        Button("管理阶段") { onSettings(board) }
-                        Button("设为默认看板") { store.change { try $0.setDefault(board) } }
-                            .disabled(board.id == store.data.defaultBoardID)
-                        Divider()
-                        Button("删除看板", role: .destructive) { store.delete(board) }
-                            .disabled(board.id == store.data.defaultBoardID || store.boards.count <= 1)
-                    }.padding(.leading, 8)
+                             isDefault: isDefault, canDelete: canDelete,
+                             select: { store.selectBoard(board) },
+                             onRename: { onName(board) },
+                             onManageStages: { onSettings(board) },
+                             onSetDefault: { store.change { try $0.setDefault(board) } },
+                             onDelete: { store.delete(board) })
+                        .padding(.leading, 8)
                 }
                 Button { onName(nil) } label: {
                     HStack(spacing: 6) {
@@ -293,20 +293,27 @@ private struct SidebarUtilityRow: View {
     }
 }
 
-private struct BoardTab<Actions: View>: View {
+private struct BoardTab: View {
     let board: Board
     let count: Int
     let selected: Bool
+    let isDefault: Bool
+    let canDelete: Bool
     let select: () -> Void
-    @ViewBuilder let actions: () -> Actions
+    let onRename: () -> Void
+    let onManageStages: () -> Void
+    let onSetDefault: () -> Void
+    let onDelete: () -> Void
     @ViewState private var hovering = false
+    @ViewState private var menuOpen = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let active = hovering || menuOpen
         let selectedFill = scheme == .dark ? Color.white.opacity(0.10) : Color.white
         let idleFill = scheme == .dark
-            ? Color.white.opacity(hovering ? 0.065 : 0.03)
-            : Color.white.opacity(hovering ? 0.72 : 0.45)
+            ? Color.white.opacity(active ? 0.065 : 0.03)
+            : Color.white.opacity(active ? 0.72 : 0.45)
         let stroke = selected
             ? (scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.07))
             : .clear
@@ -322,21 +329,40 @@ private struct BoardTab<Actions: View>: View {
                         .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.85))
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if !hovering {
+                    if !active {
                         Text(String(count))
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }.frame(height: 30).contentShape(Rectangle())
             }.help(board.name)
-            if hovering {
-                Menu(content: actions) {
+            if active {
+                BoardDropdown(width: 176, onOpenChange: { menuOpen = $0 }) {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 20, height: 20)
+                } content: { close in
+                    PanelRow(title: "重命名看板", icon: "pencil") {
+                        close()
+                        onRename()
+                    }
+                    PanelRow(title: "管理阶段", icon: "slider.horizontal.3") {
+                        close()
+                        onManageStages()
+                    }
+                    PanelRow(title: "设为默认看板", icon: "star") {
+                        close()
+                        onSetDefault()
+                    }
+                    .disabled(isDefault)
+                    Divider().padding(.vertical, 2)
+                    PanelRow(title: "删除看板", icon: "trash", tint: .red) {
+                        close()
+                        onDelete()
+                    }
+                    .disabled(!canDelete)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("更多操作")
             }
         }
@@ -352,6 +378,14 @@ private struct BoardTab<Actions: View>: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .contextMenu(menuItems: actions)
+        .contextMenu {
+            Button("重命名看板", action: onRename)
+            Button("管理阶段", action: onManageStages)
+            Button("设为默认看板", action: onSetDefault)
+                .disabled(isDefault)
+            Divider()
+            Button("删除看板", role: .destructive, action: onDelete)
+                .disabled(!canDelete)
+        }
     }
 }

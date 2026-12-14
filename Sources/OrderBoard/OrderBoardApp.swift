@@ -222,10 +222,11 @@ private struct Capture: View {
             if let stage = store.stages.first {
                 Text("\(store.data.boards.first { $0.id == store.selected }?.name ?? "")  ›  \(stage.name)")
                     .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    TextField("快速新建订单", text: $title).focused($focused).onSubmit(add)
+                HStack(spacing: 8) {
+                    TextField("快速新建订单", text: $title).dialogField().focused($focused).onSubmit(add)
                     Button(action: add) { Image(systemName: "plus") }
-                        .buttonStyle(.borderedProminent).disabled(title.trimmed.isEmpty || TextLimit.order.exceeds(title))
+                        .buttonStyle(BoardButton(primary: true, height: 31))
+                        .disabled(title.trimmed.isEmpty || TextLimit.order.exceeds(title))
                 }
                 LimitWarning(limit: .order, text: title)
             }
@@ -305,8 +306,10 @@ private struct MenuContent: View {
             Divider()
             HStack {
                 Button("打开主窗口") { NSApp.activate(); openWindow(id: "board") }
+                    .buttonStyle(BoardButton(height: 28))
                 Spacer()
                 Button("退出") { NSApp.terminate(nil) }
+                    .buttonStyle(BoardButton(height: 28))
             }
         }.padding(18).frame(width: 335)
     }

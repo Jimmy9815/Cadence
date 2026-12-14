@@ -48,3 +48,83 @@ struct LimitWarning: View {
         }
     }
 }
+
+struct BoardSwitch: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(configuration.isOn
+                          ? Color.accentColor
+                          : Color.secondary.opacity(hovering ? 0.28 : 0.20))
+                    .frame(width: 34, height: 20)
+                Circle()
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(0.16), radius: 1.5, y: 0.5)
+                    .frame(width: 16, height: 16)
+                    .padding(2)
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.42)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(configuration.isOn ? "已开启" : "已关闭")
+    }
+}
+
+struct BoardCheckbox: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.12)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(configuration.isOn
+                          ? Color.accentColor
+                          : Color.secondary.opacity(hovering ? 0.10 : 0.04))
+                    .overlay {
+                        if !configuration.isOn {
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .strokeBorder(Color.secondary.opacity(hovering ? 0.55 : 0.35), lineWidth: 1.2)
+                        }
+                    }
+                if configuration.isOn {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: 16, height: 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.42)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(configuration.isOn ? "已完成" : "未完成")
+    }
+}
+
+extension View {
+    func dialogField() -> some View {
+        textFieldStyle(.plain)
+            .padding(.horizontal, 10).frame(height: 31)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+    }
+}

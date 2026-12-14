@@ -169,6 +169,7 @@ struct BoardView: View {
             .accessibilityHidden(showingDialog)
         }
         .ignoresSafeArea(.container, edges: .top)
+        .dropdownHost()
         .background {
             Group {
                 Button("切换侧边栏", action: toggleSidebar)
@@ -295,7 +296,6 @@ struct BoardView: View {
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .dropdownHost()
     }
 
     private func toolbar(compact: Bool) -> some View {
@@ -878,14 +878,6 @@ private struct Face: View {
             if !card.client.isEmpty { Text(card.client).badge(.indigo).lineLimit(1).help(card.client) }
             if !card.brand.isEmpty { Text(card.brand).badge(.teal).lineLimit(1).help(card.brand) }
         }
-    }
-}
-
-private extension View {
-    func dialogField() -> some View {
-        textFieldStyle(.plain)
-            .padding(.horizontal, 10).frame(height: 31)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
     }
 }
 

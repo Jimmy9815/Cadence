@@ -226,7 +226,7 @@ struct CardEditor: View {
             }
             ForEach($card.items) { $item in
                 HStack {
-                    Toggle("完成", isOn: $item.done).labelsHidden().toggleStyle(.checkbox)
+                    Toggle("完成", isOn: $item.done).labelsHidden().toggleStyle(BoardCheckbox())
                     TextField("事项", text: $item.title).strikethrough(item.done)
                     LimitWarning(limit: .item, text: item.title)
                     let id = item.id
