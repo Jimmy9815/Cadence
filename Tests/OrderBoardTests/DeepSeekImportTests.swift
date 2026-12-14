@@ -213,10 +213,64 @@ struct DeepSeekImportTests {
             [ProductionOrder(po: "A", client: " ALPHA ", brand: "Y")],
             [ProductionOrder(po: "A", client: " beta ", brand: "x", notes: "第二单")],
             [ProductionOrder(po: "A", client: "Beta", brand: "X", due: Date())]
-        ], warnings: &warnings)
+        ], splitByDue: true, warnings: &warnings)
         #expect(orders.count == 4)
         #expect(orders[1].notes == "第二单")
         #expect(warnings.first?.contains("客户或品牌冲突") == true)
+    }
+
+    private func dueVaryingService() -> DeepSeekService {
+        DeepSeekService(apiKey: "mock") { request in
+            let data = try #require(request.httpBody)
+            let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let messages = try #require(body["messages"] as? [[String: String]])
+            let content = messages.last?["content"] ?? ""
+            let reply = content.contains("Sheet: A")
+                ? #"{"orders":[{"po":"P-1","due":"2026-10-09","items":[{"code":"A","ordered":10}]}]}"#
+                : #"{"orders":[{"po":"p-1","due":"2096-11-01","items":[{"code":"B","ordered":20}]}]}"#
+            let payload = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": reply]]]])
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (payload, response)
+        }
+    }
+
+    @Test func samePOChunksWithDifferentDueMergeByDefault() async throws {
+        let sheets = [
+            ImportSheet(name: "A", rows: [["型号", "数量"], ["A", "10"]]),
+            ImportSheet(name: "B", rows: [["型号", "数量"], ["B", "20"]])
+        ]
+        let parsed = try await dueVaryingService().parseSheets(sheets)
+        #expect(parsed.orders.count == 1)
+        let order = try #require(parsed.orders.first)
+        #expect(order.items.map(\.code) == ["A", "B"])
+        #expect(order.total == 30)
+        #expect(order.due == OrderImportParser.date("2026-10-09", date1904: false))
+        #expect(parsed.warnings.contains { $0.contains("同 PO") && $0.contains("多个交期") })
+
+        let early = OrderImportParser.date("2026-10-09", date1904: false)
+        let late = OrderImportParser.date("2096-11-01", date1904: false)
+        var warnings: [String] = []
+        let withMissingDue = DeepSeekService.mergeOrders([
+            [ProductionOrder(po: "P-9", due: late, items: [OrderItem(code: "A", ordered: 1)])],
+            [ProductionOrder(po: "p-9", items: [OrderItem(code: "B", ordered: 2)])],
+            [ProductionOrder(po: "P-9", due: early, items: [OrderItem(code: "C", ordered: 3)])]
+        ], warnings: &warnings)
+        #expect(withMissingDue.count == 1)
+        #expect(withMissingDue.first?.due == early)
+        #expect(withMissingDue.first?.total == 6)
+        #expect(warnings.filter { $0.contains("多个交期") }.count == 1)
+    }
+
+    @Test func splitByDueInstructionKeepsSeparateOrders() async throws {
+        let sheets = [
+            ImportSheet(name: "A", rows: [["型号", "数量"], ["A", "10"]]),
+            ImportSheet(name: "B", rows: [["型号", "数量"], ["B", "20"]])
+        ]
+        let parsed = try await dueVaryingService().parseSheets(sheets, instruction: "请按交期拆单")
+        #expect(parsed.orders.count == 2)
+        #expect(parsed.orders.map(\.total).sorted() == [10, 20])
+        #expect(!parsed.warnings.contains { $0.contains("多个交期") })
     }
 
     @Test func headerlessChunksKeepEveryRow() {

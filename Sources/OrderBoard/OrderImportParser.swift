@@ -167,6 +167,13 @@ enum OrderImportParser {
         return calendar.date(from: components)
     }
 
+    static func isoDay(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     static func preview(_ sheet: ImportSheet, _ mapping: OrderMapping) -> ProductionOrder {
         previewOrders(sheet, mapping).orders[0]
     }
@@ -269,7 +276,8 @@ enum OrderImportParser {
         // Extract only workbook XML to our own paths, never follow archive paths or symlinks.
         let entries = Set(String(decoding: try run("/usr/bin/unzip", ["-Z1", url.path]), as: UTF8.self)
             .split(whereSeparator: \.isNewline).map(String.init))
-        func load(_ name: String, shared: [String] = []) throws -> ExcelXML {
+        func load(_ name: String, shared: [String] = [], dateStyles: Set<Int> = [],
+                  date1904: Bool = false) throws -> ExcelXML {
             guard entries.contains(name), !name.contains(where: { "*?[]\\".contains($0) }) else {
                 throw BoardError("工作簿缺少 \(name)。")
             }
@@ -277,6 +285,8 @@ enum OrderImportParser {
             try run("/usr/bin/unzip", ["-p", url.path, name]).write(to: file)
             let reader = ExcelXML()
             reader.shared = shared
+            reader.dateStyles = dateStyles
+            reader.date1904 = date1904
             guard let parser = XMLParser(contentsOf: file) else { throw BoardError("无法读取工作簿。") }
             parser.delegate = reader
             parser.shouldResolveExternalEntities = false
@@ -285,16 +295,84 @@ enum OrderImportParser {
             guard parsed else { throw BoardError("工作表格式错误或数据范围过大。") }
             return reader
         }
+        func loadStyles(_ name: String) throws -> Set<Int> {
+            guard entries.contains(name), !name.contains(where: { "*?[]\\".contains($0) }) else { return [] }
+            let file = temp.appending(path: UUID().uuidString)
+            try run("/usr/bin/unzip", ["-p", url.path, name]).write(to: file)
+            let reader = ExcelStyles()
+            guard let parser = XMLParser(contentsOf: file) else { throw BoardError("无法读取工作簿。") }
+            parser.delegate = reader
+            parser.shouldResolveExternalEntities = false
+            let parsed = parser.parse()
+            try Task.checkCancellation()
+            guard parsed else { throw BoardError("工作表格式错误或数据范围过大。") }
+            return reader.dateStyles
+        }
         let book = try load("xl/workbook.xml")
         let rels = try load("xl/_rels/workbook.xml.rels").targets
         let shared = entries.contains("xl/sharedStrings.xml") ? try load("xl/sharedStrings.xml").strings : []
+        let dateStyles = try loadStyles("xl/styles.xml")
         return try book.sheets.compactMap { name, id in
             guard let target = rels[id] else { return nil }
             let path = target.hasPrefix("/") ? String(target.dropFirst()) : "xl/" + target
             guard path.hasPrefix("xl/worksheets/") else { return nil }
-            let xml = try load(path, shared: shared)
+            let xml = try load(path, shared: shared, dateStyles: dateStyles, date1904: book.date1904)
             return ImportSheet(name: name, rows: try xml.rows(), date1904: book.date1904)
         }
+    }
+}
+
+private final class ExcelStyles: NSObject, XMLParserDelegate {
+    private var formats: [Int: String] = [:]
+    private var cellNumFmts: [Int] = []
+    private var inCellXfs = false
+
+    var dateStyles: Set<Int> {
+        var styles = Set<Int>()
+        for (index, id) in cellNumFmts.enumerated() where Self.isDate(id, formats[id]) {
+            styles.insert(index)
+        }
+        return styles
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName: String?, attributes a: [String: String]) {
+        switch elementName.split(separator: ":").last {
+        case "numFmt":
+            if let id = Int(a["numFmtId"] ?? "") { formats[id] = a["formatCode"] ?? "" }
+        case "cellXfs": inCellXfs = true
+        case "xf":
+            if inCellXfs { cellNumFmts.append(Int(a["numFmtId"] ?? "") ?? 0) }
+        default: break
+        }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
+                qualifiedName: String?) {
+        if elementName.split(separator: ":").last == "cellXfs" { inCellXfs = false }
+    }
+
+    private static func isDate(_ id: Int, _ formatCode: String?) -> Bool {
+        if (14...22).contains(id) || (27...36).contains(id) || (45...47).contains(id) || (50...58).contains(id) {
+            return true
+        }
+        guard let code = formatCode, !code.isEmpty else { return false }
+        var stripped = ""
+        var quoted = false, bracketed = false
+        for character in code {
+            switch character {
+            case "\"": quoted.toggle()
+            case "[" where !quoted: bracketed = true
+            case "]" where !quoted: bracketed = false
+            default: if !quoted && !bracketed { stripped.append(character) }
+            }
+        }
+        let lower = stripped.lowercased()
+        if lower.contains("y") || lower.contains("d") { return true }
+        guard lower.contains("m") else { return false }
+        // Month-only formats like "m"/"mmm"; exclude pure numeric/currency codes.
+        let allowed = Set("0123456789#?.,%_-+() /$€¥£")
+        return !lower.allSatisfy { allowed.contains($0) || $0.isWhitespace }
     }
 }
 
@@ -302,10 +380,12 @@ private final class ExcelXML: NSObject, XMLParserDelegate {
     var sheets: [(String, String)] = []
     var targets: [String: String] = [:]
     var shared: [String] = [], strings: [String] = []
+    var dateStyles: Set<Int> = []
     var date1904 = false
     private var cells: [Int: [Int: String]] = [:]
     private var row = -1, column = -1
     private var type = "", value = ""
+    private var style: Int?
     private var capturing = false
     private var merges: [(Int, Int, Int, Int)] = []
 
@@ -331,6 +411,7 @@ private final class ExcelXML: NSObject, XMLParserDelegate {
         case "c":
             value = ""
             type = a["t"] ?? ""
+            style = Int(a["s"] ?? "")
             if let pos = point(a["r"] ?? "") { (row, column) = pos } else { column += 1 }
         case "v","t": capturing = true
         case "mergeCell":
@@ -354,6 +435,10 @@ private final class ExcelXML: NSObject, XMLParserDelegate {
         case "si": strings.append(value.trimmed)
         case "c":
             if type == "s", let i = Int(value), shared.indices.contains(i) { value = shared[i] }
+            if type.isEmpty, let style, dateStyles.contains(style),
+               let day = OrderImportParser.date(value.trimmed, date1904: date1904) {
+                value = OrderImportParser.isoDay(day)
+            }
             if !value.trimmed.isEmpty, column >= 0 { cells[row, default: [:]][column] = value.trimmed }
         default: break
         }
