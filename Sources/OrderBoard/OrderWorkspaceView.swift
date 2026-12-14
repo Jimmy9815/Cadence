@@ -595,16 +595,16 @@ private struct LinkedCardChip: View {
             }
             .buttonStyle(.plain)
 
-            if hovering {
-                Button(action: unlink) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.plain)
-                .help("解除关联")
+            Button(action: unlink) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
             }
+            .buttonStyle(.plain)
+            .opacity(hovering ? 1 : 0)
+            .allowsHitTesting(hovering)
+            .help("解除关联")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4.5)
