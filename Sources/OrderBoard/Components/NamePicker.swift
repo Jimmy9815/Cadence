@@ -32,9 +32,28 @@ struct NamePicker: View {
     let label: String
     @Binding var value: String
     let names: [String]
+    var requiresClient = false
     var onDelete: ((String) -> Void)? = nil
 
     var body: some View {
+        if requiresClient {
+            HStack {
+                Text(value.isEmpty ? "请先选择客户" : value).lineLimit(1)
+                Spacer()
+                if !value.isEmpty {
+                    Button("清除品牌", systemImage: "xmark.circle") { value = "" }
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8).frame(height: 30)
+            .foregroundStyle(value.isEmpty ? Color.secondary : Color.primary)
+            .disabled(value.isEmpty)
+        } else {
+            picker
+        }
+    }
+
+    private var picker: some View {
         BoardDropdown(width: nil) {
             HStack(spacing: 8) {
                 Text(value.isEmpty ? label + "名称" : value)

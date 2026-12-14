@@ -54,10 +54,17 @@ final class Database {
                 // Older versions did not record when cards entered the completed stage.
                 try run("UPDATE cards SET completed_at=? WHERE column_id IN (SELECT id FROM columns WHERE is_done_column=1) AND is_archived=0", Date())
             }
-            if try query("SELECT id FROM boards WHERE kind='sample' LIMIT 1", { $0.string(0) }).isEmpty {
+            try run("""
+                INSERT OR IGNORE INTO card_links
+                SELECT min(production_card_id,sample_card_id), max(production_card_id,sample_card_id), created_at
+                FROM card_sample_links WHERE production_card_id <> sample_card_id ORDER BY created_at,rowid
+                """)
+            try run("DELETE FROM card_sample_links")
+            let fresh = try query("SELECT id FROM boards LIMIT 1") { $0.string(0) }.isEmpty
+            if fresh {
                 try insert(Board(name: "主业务看板", order: 0))
             }
-            if try query("SELECT id FROM boards WHERE kind='production' LIMIT 1", { $0.string(0) }).isEmpty {
+            if fresh || !boardColumns.contains("kind") {
                 let order = try query("SELECT COALESCE(MAX(sort_order),-1)+1 FROM boards") { $0.int(0) }[0]
                 try insert(Board(name: BoardKind.production.label, order: order, kind: .production))
             }
@@ -103,7 +110,13 @@ final class Database {
             sample_card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
             created_at REAL NOT NULL, PRIMARY KEY(production_card_id,sample_card_id))
         """,
-        "CREATE INDEX IF NOT EXISTS sample_links_target ON card_sample_links(sample_card_id)",
+        """
+        CREATE TABLE IF NOT EXISTS card_links(
+            card_a TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            card_b TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            created_at REAL NOT NULL, PRIMARY KEY(card_a,card_b), CHECK(card_a < card_b))
+        """,
+        "CREATE INDEX IF NOT EXISTS card_links_b ON card_links(card_b)",
         """
         CREATE TABLE IF NOT EXISTS production_orders(
             id TEXT PRIMARY KEY, po_number TEXT NOT NULL, client_name TEXT NOT NULL, brand TEXT,
@@ -208,7 +221,11 @@ final class Database {
     private func insert(_ board: Board) throws {
         try TextLimit.board.validate(board.name)
         try insertBoardRow(board)
-        let first = board.kind == .production ? "待排产" : "询价/打样"
+        let first = switch board.kind {
+        case .custom: "准备中"
+        case .production: "待排产"
+        case .sample: "询价/打样"
+        }
         for (i, name) in [first, "生产中", "待出货", "已完成"].enumerated() {
             try save(Stage(boardID: board.id, name: name, order: i, done: i == 3))
         }
@@ -232,11 +249,8 @@ final class Database {
             guard try defaultBoardID() != board.id else {
                 throw BoardError("请先将其他看板设为默认看板。")
             }
-            let siblings = try query("SELECT COUNT(*) FROM boards WHERE kind=? AND id<>?",
-                                     args: [board.kind.rawValue, board.id]) { $0.int(0) }[0]
-            guard siblings > 0 else {
-                throw BoardError("请至少保留一个\(board.kind.label)。")
-            }
+            let count = try query("SELECT COUNT(*) FROM boards") { $0.int(0) }[0]
+            guard count > 1 else { throw BoardError("请至少保留一个看板。") }
             try run("DELETE FROM cards WHERE board_id=?", board.id)
             try run("DELETE FROM columns WHERE board_id=?", board.id)
             try run("DELETE FROM boards WHERE id=?", board.id)
@@ -331,7 +345,7 @@ final class Database {
             let completedAt = done ? (completion ?? now) : nil
             let restoredAt = done && completion != nil && !c.archived ? c.restoredAt : nil
             try writeCard(c, updated: now, completedAt: completedAt, restoredAt: restoredAt)
-            try syncSampleLinks(c, now: now)
+            try syncLinks(c, now: now)
         }
     }
 
@@ -358,22 +372,22 @@ final class Database {
         }
     }
 
-    private func syncSampleLinks(_ card: Card, now: Date) throws {
-        let existing = try query("""
-            SELECT sample_card_id FROM card_sample_links WHERE production_card_id=? ORDER BY created_at,rowid
-            """, args: [card.id]) { $0.string(0) }
-        guard existing != card.linkedSampleCardIDs else { return }
-        // Preserve the requested order, including changes to the order of existing links.
-        try run("DELETE FROM card_sample_links WHERE production_card_id=?", card.id)
-        // A sample may have been deleted while the production draft was open.
-        var seen = Set<String>()
-        for id in card.linkedSampleCardIDs where seen.insert(id).inserted {
+    private func syncLinks(_ card: Card, now: Date) throws {
+        let existing = Set(try query("""
+            SELECT card_b FROM card_links WHERE card_a=?
+            UNION ALL SELECT card_a FROM card_links WHERE card_b=?
+            """, args: [card.id, card.id]) { $0.string(0) })
+        let desired = Set(card.linkedCardIDs)
+        for id in existing.subtracting(desired) {
+            try run("DELETE FROM card_links WHERE card_a=min(?,?) AND card_b=max(?,?)",
+                    card.id, id, card.id, id)
+        }
+        var seen = existing
+        for id in card.linkedCardIDs where id != card.id && seen.insert(id).inserted {
+            // The other card may have been deleted while this draft was open.
             try run("""
-            INSERT INTO card_sample_links(production_card_id,sample_card_id,created_at)
-            SELECT p.id,s.id,? FROM cards p JOIN boards pb ON pb.id=p.board_id
-            JOIN cards s ON s.id=? JOIN boards sb ON sb.id=s.board_id
-            WHERE p.id=? AND pb.kind='production' AND sb.kind='sample'
-            """, now, id, card.id)
+                INSERT INTO card_links SELECT min(?,id),max(?,id),? FROM cards WHERE id=?
+                """, card.id, card.id, now, id)
         }
     }
 
@@ -438,7 +452,7 @@ final class Database {
         try snapshot.validateBackup()
         try transaction {
             if keepingBackup { try backupBeforeRestore() }
-            // Cards and boards cascade to checklist items, attachments, sample links and policies.
+            // Cards and boards cascade to checklist items, attachments, card links and policies.
             try run("DELETE FROM default_board")
             try run("DELETE FROM cards")
             try run("DELETE FROM columns")
@@ -457,8 +471,9 @@ final class Database {
                 try writeCard(card, updated: card.updated, completedAt: card.completedAt, restoredAt: card.restoredAt)
             }
             for card in snapshot.cards {
-                for sample in card.linkedSampleCardIDs {
-                    try run("INSERT INTO card_sample_links VALUES(?,?,?)", card.id, sample, card.updated)
+                for id in card.linkedCardIDs {
+                    try run("INSERT OR IGNORE INTO card_links VALUES(min(?,?),max(?,?),?)",
+                            card.id, id, card.id, id, card.updated)
                 }
             }
         }
@@ -498,9 +513,12 @@ final class Database {
         }
         var result = Snapshot(boards: boards, defaultBoardID: try defaultBoardID(), stages: stages, cards: cards)
         let indices = Dictionary(uniqueKeysWithValues: cards.enumerated().map { ($1.id, $0) })
-        let _: [Void] = try query("SELECT production_card_id,sample_card_id FROM card_sample_links ORDER BY created_at,rowid") { r in
+        let _: [Void] = try query("SELECT card_a,card_b FROM card_links ORDER BY created_at,rowid") { r in
             if let i = indices[r.string(0)] {
-                result.cards[i].linkedSampleCardIDs.append(r.string(1))
+                result.cards[i].linkedCardIDs.append(r.string(1))
+            }
+            if let j = indices[r.string(1)] {
+                result.cards[j].linkedCardIDs.append(r.string(0))
             }
         }
         let _: [Void] = try query("SELECT * FROM checklist_items ORDER BY sort_order") { r in

@@ -10,7 +10,7 @@ enum OrderCLI {
     orderboard update ID [--title TEXT] [字段]
     orderboard move ID --stage ID
     字段支持 --client TEXT --brand TEXT --priority low|medium|high|urgent --due YYYY-MM-DD|none
-             --samples ID1,ID2|none --tags A,B --notes TEXT --add-item TEXT --done ITEM_ID --undo ITEM_ID
+             --links ID1,ID2|none --tags A,B --notes TEXT --add-item TEXT --done ITEM_ID --undo ITEM_ID
     boards 返回看板和阶段 ID。每类仅一个看板时新建使用默认看板，否则需指定看板或阶段。list 默认查询全部看板的未归档订单。
     """
 
@@ -51,7 +51,7 @@ enum OrderCLI {
                 throw BoardError("未知命令，请查看 --help")
             }
             self.command = command
-            let fields: Set<String> = ["title","client","brand","priority","tags","notes","due","add-item","samples"]
+            let fields: Set<String> = ["title","client","brand","priority","tags","notes","due","add-item","samples","links"]
             let allowed: Set<String> = switch command {
             case .list: ["board","stage","search","status"]
             case .create: fields.union(["board","stage"])
@@ -78,6 +78,9 @@ enum OrderCLI {
             if command == .create && options["title"] == nil { throw BoardError("缺少 --title") }
             if command == .move && options["stage"] == nil { throw BoardError("缺少 --stage") }
             if options["done"] != nil && options["undo"] != nil { throw BoardError("请分开设置清单状态") }
+            if options["samples"] != nil && options["links"] != nil {
+                throw BoardError("请只指定一个关联参数。")
+            }
             self.options = options
         }
 
@@ -131,17 +134,13 @@ enum OrderCLI {
                 if let value = options["client"] { card.client = value.trimmed }
                 if let value = options["brand"] { card.brand = value.trimmed }
                 if let value = options["notes"] { card.notes = value }
-                if let value = options["samples"] {
-                    guard data.boards.contains(where: { $0.id == card.boardID && $0.kind == .production }) else {
-                        throw BoardError("只有量产看板订单可关联样品。")
-                    }
+                if let value = options["links"] ?? options["samples"] {
                     let ids = value.trimmed == "none" ? [] : value.components(separatedBy: ",").map(\.trimmed)
-                    let boards = Set(data.boards.filter { $0.kind == .sample }.map(\.id))
-                    let samples = Set(data.cards.filter { boards.contains($0.boardID) }.map(\.id))
-                    guard ids.allSatisfy(samples.contains), Set(ids).count == ids.count else {
-                        throw BoardError("样品 ID 不存在、重复或不属于样品看板。")
+                    let valid = Set(data.cards.map(\.id)).subtracting([card.id])
+                    guard ids.allSatisfy(valid.contains), Set(ids).count == ids.count else {
+                        throw BoardError("关联卡片不存在、重复或指向自身。")
                     }
-                    card.linkedSampleCardIDs = ids
+                    card.linkedCardIDs = ids
                 }
                 if let value = options["tags"] {
                     card.tags = Card.parseTags(value)
@@ -180,7 +179,7 @@ enum OrderCLI {
         let priority: Priority
         let due: String?
         let archived: Bool
-        let tags, linkedSampleCardIDs: [String]
+        let tags, linkedCardIDs: [String]
         let items: [CheckItem]
         let attachmentCount: Int
         let created, updated: Date
@@ -197,7 +196,7 @@ enum OrderCLI {
             due = card.due.map(dates.string)
             archived = card.archived
             tags = card.tags
-            linkedSampleCardIDs = card.linkedSampleCardIDs
+            linkedCardIDs = card.linkedCardIDs
             items = card.items
             attachmentCount = card.files.count
             created = card.created

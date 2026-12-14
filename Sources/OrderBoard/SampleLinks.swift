@@ -1,10 +1,10 @@
 import SwiftUI
 
-struct SampleLinks: View {
+struct CardLinks: View {
     let data: Snapshot
+    let sourceID: String
     @Binding var ids: [String]
-    let hasUnsavedChanges: Bool
-    let onOpenSample: ((Card) -> Void)?
+    let onOpenCard: ((Card) -> Void)?
     @ViewState private var pendingOpen: Card?
     @ViewState private var preview: Card?
 
@@ -26,17 +26,17 @@ struct SampleLinks: View {
     }
 
     var body: some View {
-        let boards = Dictionary(uniqueKeysWithValues: data.boards.filter { $0.kind == .sample }.map { ($0.id, $0.name) })
+        let boards = Dictionary(uniqueKeysWithValues: data.boards.map { ($0.id, $0.name) })
         let stages = stageMap
-        let samples = data.cards.filter { boards[$0.boardID] != nil }
+        let candidates = data.cards.filter { $0.id != sourceID }
         let linked = Set(ids)
-        let linkedSamples = samples.filter { linked.contains($0.id) }
+        let linkedCards = candidates.filter { linked.contains($0.id) }
 
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Label("关联样品卡", systemImage: "link").font(.headline)
-                if !linkedSamples.isEmpty {
-                    Text("\(linkedSamples.count)")
+                Label("关联卡片", systemImage: "link").font(.headline)
+                if !linkedCards.isEmpty {
+                    Text("\(linkedCards.count)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 7).padding(.vertical, 2)
@@ -47,26 +47,26 @@ struct SampleLinks: View {
                     HStack(spacing: 5) {
                         Image(systemName: "plus")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("选择样品")
+                        Text("选择卡片")
                             .font(.system(size: 12.5, weight: .medium))
                     }
                     .padding(.horizontal, 10).frame(height: 28)
                     .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 } content: { close in
-                    SamplePickerMenu(samples: samples, boards: boards, stages: stages, ids: $ids, close: close)
+                    CardPickerMenu(candidates: candidates, boards: boards, stages: stages, ids: $ids, close: close)
                 }
-                .accessibilityLabel("选择样品")
+                .accessibilityLabel("选择卡片")
             }
 
-            if !linkedSamples.isEmpty {
+            if !linkedCards.isEmpty {
                 VStack(spacing: 6) {
-                    ForEach(linkedSamples) { sample in
-                        LinkedSampleRow(
-                            card: sample,
-                            boardName: boards.count > 1 ? boards[sample.boardID] : nil,
-                            stage: stages[sample.stageID],
-                            onPreview: { preview = sample },
-                            onUnlink: { unlink(sample) }
+                    ForEach(linkedCards) { candidate in
+                        LinkedCardRow(
+                            card: candidate,
+                            boardName: boards[candidate.boardID],
+                            stage: stages[candidate.stageID],
+                            onPreview: { preview = candidate },
+                            onUnlink: { unlink(candidate) }
                         )
                     }
                 }
@@ -75,14 +75,13 @@ struct SampleLinks: View {
         .sheet(item: $preview, onDismiss: {
             if let pendingOpen {
                 self.pendingOpen = nil
-                onOpenSample?(pendingOpen)
+                onOpenCard?(pendingOpen)
             }
         }) { card in
             let current = data.cards.first { $0.id == card.id } ?? card
-            SamplePreview(card: current, stage: stages[current.stageID]?.name,
-                          hasUnsavedChanges: hasUnsavedChanges,
-                          onOpenSample: onOpenSample == nil ? nil : { sample in
-                              pendingOpen = sample
+            CardPreview(card: current, stage: stages[current.stageID]?.name,
+                          onOpenCard: onOpenCard == nil ? nil : { candidate in
+                              pendingOpen = candidate
                               preview = nil
                           })
         }
@@ -102,8 +101,8 @@ struct SampleLinks: View {
             .map(\.trimmed).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private struct SamplePickerMenu: View {
-        let samples: [Card]
+    private struct CardPickerMenu: View {
+        let candidates: [Card]
         let boards: [String: String]
         let stages: [String: StageInfo]
         @Binding var ids: [String]
@@ -125,18 +124,16 @@ struct SampleLinks: View {
             }
         }
 
-        private var hasArchived: Bool {
-            samples.contains(where: \.archived)
-        }
+        @ViewState private var boardID = ""
 
         private var filtered: [Card] {
-            samples.filter { card in
+            candidates.filter { card in
                 switch scope {
                 case .all: true
                 case .active: !card.archived
                 case .archived: card.archived
                 }
-            }.filter { $0.matches(query) }.sorted {
+            }.filter { (boardID.isEmpty || $0.boardID == boardID) && $0.matches(query) }.sorted {
                 $0.archived == $1.archived ? $0.updated > $1.updated : !$0.archived
             }
         }
@@ -151,7 +148,7 @@ struct SampleLinks: View {
 
         var body: some View {
             let matches = filtered
-            let linked = Set(ids).intersection(samples.map(\.id))
+            let linked = Set(ids).intersection(candidates.map(\.id))
             let rowHeight: CGFloat = 52
             let listHeight = min(240, max(112, CGFloat(matches.count) * rowHeight + max(0, CGFloat(matches.count - 1)) * 3))
 
@@ -160,7 +157,7 @@ struct SampleLinks: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                    TextField("搜索样品、客户、品牌或备注（含归档）", text: $query)
+                    TextField("搜索卡片、客户、品牌或备注（含归档）", text: $query)
                         .textFieldStyle(.plain)
                         .focused($searching)
                     if !query.isEmpty {
@@ -183,7 +180,13 @@ struct SampleLinks: View {
                     searching = true
                 }
 
-                if hasArchived {
+                Picker("看板", selection: $boardID) {
+                    Text("全部看板").tag("")
+                    ForEach(boards.sorted { $0.value < $1.value }, id: \.key) { board in
+                        Text(board.value).tag(board.key)
+                    }
+                }
+                Group {
                     HStack(spacing: 4) {
                         ForEach(Scope.allCases, id: \.self) { item in
                             let selected = scope == item
@@ -212,7 +215,7 @@ struct SampleLinks: View {
                         Image(systemName: query.trimmed.isEmpty ? "tray" : "magnifyingglass")
                             .font(.system(size: 18))
                             .foregroundStyle(.tertiary)
-                        Text(query.trimmed.isEmpty ? "暂无可关联的样品卡" : "暂无匹配样品")
+                        Text(query.trimmed.isEmpty ? "暂无可关联的卡片" : "暂无匹配卡片")
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                     }
@@ -221,14 +224,14 @@ struct SampleLinks: View {
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 3) {
-                            ForEach(matches) { sample in
-                                SamplePickerRow(
-                                    card: sample,
-                                    boardName: boards.count > 1 ? boards[sample.boardID] : nil,
-                                    stage: stages[sample.stageID],
-                                    selected: linked.contains(sample.id)
+                            ForEach(matches) { candidate in
+                                CardPickerRow(
+                                    card: candidate,
+                                    boardName: boards[candidate.boardID],
+                                    stage: stages[candidate.stageID],
+                                    selected: linked.contains(candidate.id)
                                 ) {
-                                    toggle(sample)
+                                    toggle(candidate)
                                 }
                             }
                         }
@@ -252,7 +255,7 @@ struct SampleLinks: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                     } else {
-                        Text("共 \(samples.count) 张样品卡")
+                        Text("共 \(candidates.count) 张卡片")
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
                     }
@@ -265,7 +268,7 @@ struct SampleLinks: View {
         }
     }
 
-    private struct SamplePickerRow: View {
+    private struct CardPickerRow: View {
         let card: Card
         let boardName: String?
         let stage: StageInfo?
@@ -274,7 +277,7 @@ struct SampleLinks: View {
         @ViewState private var hover = false
 
         var body: some View {
-            let meta = SampleLinks.metaText(card, boardName: boardName)
+            let meta = CardLinks.metaText(card, boardName: boardName)
             Button(action: action) {
                 HStack(alignment: .center, spacing: 10) {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -338,7 +341,7 @@ struct SampleLinks: View {
         }
     }
 
-    private struct LinkedSampleRow: View {
+    private struct LinkedCardRow: View {
         let card: Card
         let boardName: String?
         let stage: StageInfo?
@@ -347,7 +350,7 @@ struct SampleLinks: View {
         @ViewState private var hover = false
 
         var body: some View {
-            let meta = SampleLinks.metaText(card, boardName: boardName)
+            let meta = CardLinks.subtitle(card, stage: nil)
             HStack(spacing: 10) {
                 Button(action: onPreview) {
                     HStack(spacing: 8) {
@@ -357,6 +360,11 @@ struct SampleLinks: View {
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
+                                if let boardName {
+                                    Text(boardName).font(.caption).lineLimit(1).help(boardName)
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                }
                                 if let stage {
                                     HStack(spacing: 4) {
                                         Circle().fill(stage.tint).frame(width: 6, height: 6)
@@ -390,7 +398,7 @@ struct SampleLinks: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("查看样品开发资料")
+                .help("查看卡片详情")
 
                 Button(action: onUnlink) {
                     Image(systemName: "xmark")
@@ -413,27 +421,20 @@ struct SampleLinks: View {
     }
 }
 
-private struct SamplePreview: View {
+private struct CardPreview: View {
     let card: Card
     let stage: String?
-    let hasUnsavedChanges: Bool
-    let onOpenSample: ((Card) -> Void)?
+    let onOpenCard: ((Card) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @ViewState private var missing = false
 
     var body: some View {
         VStack {
             HStack {
-                Text("样品开发资料").font(.headline)
+                Text("卡片详情").font(.headline)
                 Spacer()
-                if let onOpenSample {
-                    if card.archived {
-                        Text("样品已归档，仅可预览").foregroundStyle(.secondary)
-                    } else if hasUnsavedChanges {
-                        Text("请先保存当前订单再前往样品卡").foregroundStyle(.secondary)
-                    }
-                    Button("前往样品卡") { onOpenSample(card) }
-                        .disabled(card.archived || hasUnsavedChanges)
+                if let onOpenCard {
+                    Button("前往卡片") { onOpenCard(card) }
                 }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding()

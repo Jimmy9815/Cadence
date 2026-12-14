@@ -29,14 +29,14 @@ struct CardEditor: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var isNew: Bool
     let original: Card
-    let onOpenSample: ((Card) -> Void)?
+    let onOpenCard: ((Card) -> Void)?
     let dismiss: () -> Void
 
-    init(store: Store, card: Card, onOpenSample: ((Card) -> Void)? = nil, dismiss: @escaping () -> Void) {
+    init(store: Store, card: Card, onOpenCard: ((Card) -> Void)? = nil, dismiss: @escaping () -> Void) {
         self.store = store
         self.original = card
         self.dismiss = dismiss
-        self.onOpenSample = onOpenSample
+        self.onOpenCard = onOpenCard
         _isNew = ViewState(initialValue: !store.data.cards.contains { $0.id == card.id })
         _card = ViewState(initialValue: card)
     }
@@ -107,10 +107,12 @@ struct CardEditor: View {
                 VStack(alignment: .leading, spacing: 13) {
                     fields
                     Divider()
-                    if store.data.boards.first(where: { $0.id == card.boardID })?.kind == .production {
-                        SampleLinks(data: store.data, ids: $card.linkedSampleCardIDs,
-                                    hasUnsavedChanges: changed, onOpenSample: onOpenSample)
-                    }
+                    CardLinks(data: store.data, sourceID: card.id, ids: $card.linkedCardIDs,
+                              onOpenCard: onOpenCard.map { open in
+                                  { target in
+                                      if confirmClose() { open(target) }
+                                  }
+                              })
                     checklist
                     attachments
                     VStack(alignment: .leading, spacing: 8) {
@@ -141,15 +143,18 @@ struct CardEditor: View {
     }
 
     private var fields: some View {
-        VStack(spacing: 5) {
+        let directory = ClientBrandDirectory(store.data.cards)
+        let client = Binding(get: { card.client }, set: { directory.changeClient($0, on: &card) })
+        return VStack(spacing: 5) {
             HStack(spacing: 14) {
                 row("客户", "person") {
-                    NamePicker(label: "客户", value: $card.client, names: store.data.cards.map(\.client),
+                    NamePicker(label: "客户", value: client, names: directory.clients,
                                onDelete: deleteClient)
                         .accessibilityIdentifier("order.client")
                 }.frame(width: 270)
                 row("品牌", "building.2") {
-                    NamePicker(label: "品牌", value: $card.brand, names: store.data.cards.map(\.brand),
+                    NamePicker(label: "品牌", value: $card.brand, names: directory.brands(for: card.client),
+                               requiresClient: card.client.trimmed.isEmpty,
                                onDelete: deleteBrand)
                         .accessibilityIdentifier("order.brand")
                 }
@@ -305,7 +310,7 @@ struct CardEditor: View {
     private func deleteClient(_ name: String) {
         guard store.confirmRemoval(kind: "客户", name: name) else { return }
         if store.change({ try $0.removeClient(name) }) {
-            if card.client.trimmed == name.trimmed { card.client = "" }
+            if card.client.trimmed == name.trimmed { card.client = ""; card.brand = "" }
         } else {
             problem = store.error
             store.error = nil

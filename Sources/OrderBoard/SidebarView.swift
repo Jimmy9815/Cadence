@@ -4,6 +4,10 @@ struct SidebarView: View {
     @Bindable var store: Store
     let onCollapse: () -> Void
     let onExport: () -> Void
+    let onName: (Board?) -> Void
+    let onSettings: (Board?) -> Void
+    @ViewState private var expanded = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.colorScheme) private var colorScheme
     @ViewState private var collapseHovering = false
@@ -34,22 +38,79 @@ struct SidebarView: View {
         }
     }
 
-    private func subtitle(for section: AppSection) -> String {
-        switch section {
-        case .sample:
-            let count = activeCount(for: .sample)
-            return count > 0 ? "\(count) 单进行中" : "暂无进行中"
-        case .production:
-            let count = activeCount(for: .production)
-            return count > 0 ? "\(count) 单进行中" : "暂无进行中"
-        case .orders:
-            return "出货进度"
+    private var boardGroup: some View {
+        let counts = store.data.cards.reduce(into: [String: Int]()) { totals, card in
+            if !card.archived { totals[card.boardID, default: 0] += 1 }
         }
-    }
+        return VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "rectangle.3.group")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16)
+                        Text("看板")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 0 : -90))
+                        Spacer(minLength: 4)
+                    }.contentShape(Rectangle())
+                }
+                Button {
+                    expanded = true
+                    onName(nil)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }.help("新建看板")
+            }.padding(.leading, 6).padding(.trailing, 2)
 
-    private func activeCount(for kind: BoardKind) -> Int {
-        let boardIDs = Set(store.boards(of: kind).map(\.id))
-        return store.data.cards.filter { boardIDs.contains($0.boardID) && !$0.archived }.count
+            if expanded {
+                ForEach(store.boards) { board in
+                    BoardTab(board: board, count: counts[board.id] ?? 0,
+                             selected: !store.showingSettings && store.section == .boards && store.selected == board.id,
+                             select: { store.selectBoard(board) }) {
+                        Button("重命名看板") { onName(board) }
+                        Button("管理阶段") { onSettings(board) }
+                        Button("设为默认看板") { store.change { try $0.setDefault(board) } }
+                            .disabled(board.id == store.data.defaultBoardID)
+                        Divider()
+                        Button("删除看板", role: .destructive) { store.delete(board) }
+                            .disabled(board.id == store.data.defaultBoardID || store.boards.count <= 1)
+                    }.padding(.leading, 8)
+                }
+                Button { onName(nil) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .medium))
+                        Text("新建看板")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }.padding(.leading, 8)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(expanded ? (colorScheme == .dark ? Color.white.opacity(0.04) : Color.black.opacity(0.035)) : .clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(expanded ? (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05)) : .clear, lineWidth: 0.5)
+        )
     }
 
     var body: some View {
@@ -64,15 +125,10 @@ struct SidebarView: View {
                         .padding(.horizontal, 10)
                         .padding(.bottom, 3)
 
-                    ForEach(AppSection.allCases, id: \.self) { section in
-                        SidebarItemRow(
-                            title: section.title,
-                            subtitle: subtitle(for: section),
-                            icon: section.icon,
-                            selected: !store.showingSettings && store.section == section
-                        ) {
-                            store.section = section
-                        }
+                    boardGroup
+                    SidebarItemRow(title: "订单", subtitle: "出货进度", icon: "list.clipboard",
+                                   selected: !store.showingSettings && store.section == .orders) {
+                        store.section = .orders
                     }
                 }
                 .padding(.horizontal, 10)
@@ -95,7 +151,7 @@ struct SidebarView: View {
                     action: store.importBackup
                 )
                 SidebarItemRow(title: "设置", subtitle: nil, icon: "gearshape", selected: store.showingSettings) {
-                    store.showingSettings = true
+                    onSettings(nil)
                 }
             }
             .padding(.horizontal, 10)
@@ -234,5 +290,68 @@ private struct SidebarUtilityRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+private struct BoardTab<Actions: View>: View {
+    let board: Board
+    let count: Int
+    let selected: Bool
+    let select: () -> Void
+    @ViewBuilder let actions: () -> Actions
+    @ViewState private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let selectedFill = scheme == .dark ? Color.white.opacity(0.10) : Color.white
+        let idleFill = scheme == .dark
+            ? Color.white.opacity(hovering ? 0.065 : 0.03)
+            : Color.white.opacity(hovering ? 0.72 : 0.45)
+        let stroke = selected
+            ? (scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.07))
+            : .clear
+
+        HStack(spacing: 4) {
+            Button(action: select) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(selected ? Color.accentColor : Color.secondary.opacity(0.55))
+                        .frame(width: 6, height: 6)
+                    Text(board.name)
+                        .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.85))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if !hovering {
+                        Text(String(count))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }.frame(height: 30).contentShape(Rectangle())
+            }.help(board.name)
+            if hovering {
+                Menu(content: actions) {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("更多操作")
+            }
+        }
+        .padding(.horizontal, 9)
+        .background {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(selected ? selectedFill : idleFill)
+                .shadow(color: selected && scheme == .light ? Color.black.opacity(0.05) : .clear, radius: 2, y: 1)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(stroke, lineWidth: 0.5)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu(menuItems: actions)
     }
 }

@@ -52,12 +52,12 @@ final class AppPreferences {
     private let defaults: UserDefaults
 
     var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
-    static let startupSections: [AppSection] = [.sample, .production]
+    static let startupSections: [AppSection] = AppSection.allCases
     private var startup: AppSection
     var defaultSection: AppSection {
         get { startup }
         set {
-            startup = Self.startupSections.contains(newValue) ? newValue : .sample
+            startup = Self.startupSections.contains(newValue) ? newValue : .boards
             defaults.set(startup.rawValue, forKey: "defaultSection")
         }
     }
@@ -86,7 +86,7 @@ final class AppPreferences {
         self.defaults = defaults
         appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         let saved = defaults.string(forKey: "defaultSection")
-        startup = Self.startupSections.first { $0.rawValue == saved } ?? .sample
+        startup = Self.startupSections.first { $0.rawValue == saved } ?? .boards
         globalHotkeyEnabled = defaults.object(forKey: "globalHotkeyEnabled") as? Bool ?? true
         showMenuBarExtra = defaults.object(forKey: "showMenuBarExtra") as? Bool ?? true
         notificationsEnabled = defaults.object(forKey: "notificationsEnabled") as? Bool ?? true

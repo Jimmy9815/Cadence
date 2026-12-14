@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum SettingsPage: String, CaseIterable {
+enum SettingsPage: String, CaseIterable {
     case general = "通用"
     case boards = "看板与归档"
     case notifications = "通知与提醒"
@@ -23,6 +23,15 @@ private enum SettingsPage: String, CaseIterable {
 }
 
 struct SettingsView: View {
+    init(store: Store, boardID: String = "", page: SettingsPage = .general,
+         openArchive: @escaping (Board) -> Void, editStage: @escaping (String, Stage?) -> Void) {
+        self.store = store
+        self.openArchive = openArchive
+        self.editStage = editStage
+        _boardID = ViewState(initialValue: boardID)
+        _page = ViewState(initialValue: page)
+    }
+
     let store: Store
     let openArchive: (Board) -> Void
     let editStage: (String, Stage?) -> Void
@@ -292,6 +301,7 @@ struct SettingsView: View {
             ?? all.first(where: { $0.id == store.selected })
             ?? all.first
         {
+            stageManager(current)
             card("自动归档与归档库", subtitle: "订单进入完成阶段超过指定天数后自动归档") {
                 ForEach(all) { board in
                     if board.id != all.first?.id { rowDivider }
@@ -323,7 +333,6 @@ struct SettingsView: View {
                 }
             }
 
-            stageManager(current)
         } else {
             Text("暂无看板")
                 .font(.system(size: 13))

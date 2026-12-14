@@ -13,9 +13,15 @@ struct ApplicationSupportPath: DatabasePathProvider {
 }
 
 enum BoardKind: String, CaseIterable, Codable, Sendable {
-    case sample, production
+    case sample, production, custom
 
-    var label: String { self == .sample ? "样品看板" : "量产看板" }
+    var label: String {
+        switch self {
+        case .sample: "样品看板"
+        case .production: "量产看板"
+        case .custom: "自定义看板"
+        }
+    }
 }
 
 struct Board: Identifiable, Codable, Sendable {
@@ -151,7 +157,7 @@ struct Card: Equatable, Identifiable, Codable, Sendable {
 
     var items: [CheckItem] = []
     var files: [Attachment] = []
-    var linkedSampleCardIDs: [String] = []
+    var linkedCardIDs: [String] = []
 
     func matches(_ query: String) -> Bool {
         query.trimmed.isEmpty || ([title, client, brand, notes] + tags).contains {
@@ -194,6 +200,39 @@ extension Attachment {
     }
 }
 
+struct ClientBrandDirectory {
+    private let byClient: [String: Set<String>]
+
+    init(_ cards: [Card]) {
+        var index: [String: Set<String>] = [:]
+        for card in cards {
+            index[card.client.trimmed, default: []].insert(card.brand.trimmed)
+        }
+        byClient = index
+    }
+
+    var clients: [String] { byClient.keys.filter { !$0.isEmpty }.sorted() }
+
+    private func options(_ client: String) -> Set<String> {
+        if client.isEmpty { return byClient.values.reduce(into: Set<String>()) { $0.formUnion($1) } }
+        return byClient[client == BoardFilter.uncategorized ? "" : client.trimmed] ?? []
+    }
+
+    func brands(for client: String) -> [String] {
+        options(client).filter { !$0.isEmpty }.sorted()
+    }
+
+    func validFilter(_ brand: String, for client: String) -> String {
+        options(client).contains(brand == BoardFilter.uncategorized ? "" : brand) ? brand : ""
+    }
+
+    func changeClient(_ client: String, on card: inout Card) {
+        guard card.client != client else { return }
+        card.client = client
+        if client.trimmed.isEmpty || !options(client).contains(card.brand.trimmed) { card.brand = "" }
+    }
+}
+
 enum BoardFilter {
     // Sentinel must never collide with a user-entered client, brand or tag.
     static let uncategorized = "\u{1}uncategorized"
@@ -204,7 +243,7 @@ enum BoardFilter {
     }
 
     private static func nameMatches(_ value: String, filter: String) -> Bool {
-        filter.isEmpty || (filter == uncategorized ? value.trimmed.isEmpty : value == filter)
+        filter.isEmpty || (filter == uncategorized ? value.trimmed.isEmpty : value.trimmed == filter)
     }
 
     private static func tagsMatch(_ tags: [String], filter: String) -> Bool {
@@ -228,21 +267,20 @@ struct Snapshot: Codable, Sendable {
         try checkIDs(cards)
         try checkIDs(cards.flatMap(\.items))
         try checkIDs(cards.flatMap(\.files))
-        let kinds = Dictionary(uniqueKeysWithValues: boards.map { ($0.id, $0.kind) })
-        guard !boards.isEmpty, defaultBoardID.map({ kinds[$0] != nil }) ?? true,
+        let boardIDs = Set(boards.map(\.id))
+        guard !boards.isEmpty, defaultBoardID.map({ boardIDs.contains($0) }) ?? true,
               boards.allSatisfy({ Board.archivePeriods.contains($0.archiveDays) }) else {
             throw BoardError("备份中的看板、默认看板或归档周期无效。")
         }
         let owners = Dictionary(uniqueKeysWithValues: stages.map { ($0.id, $0.boardID) })
-        guard Set(owners.values) == Set(kinds.keys) else { throw BoardError("看板缺少阶段或阶段归属无效。") }
-        let samples = Set(cards.filter { kinds[$0.boardID] == .sample }.map(\.id))
+        guard Set(owners.values) == boardIDs else { throw BoardError("看板缺少阶段或阶段归属无效。") }
+        let cardIDs = Set(cards.map(\.id))
         for card in cards {
             guard owners[card.stageID] == card.boardID else { throw BoardError("订单的看板或阶段无效。") }
             guard card.files.allSatisfy({ !$0.bookmark.isEmpty }) else { throw BoardError("附件书签为空。") }
-            let links = card.linkedSampleCardIDs
-            guard links.isEmpty || (kinds[card.boardID] == .production && Set(links).count == links.count
-                                    && links.allSatisfy(samples.contains)) else {
-                throw BoardError("样品关联无效，量产订单只能关联已有的样品订单。")
+            let links = card.linkedCardIDs
+            guard links.allSatisfy({ $0 != card.id && cardIDs.contains($0) }) else {
+                throw BoardError("关联卡片不存在或指向自身。")
             }
         }
     }
@@ -334,6 +372,11 @@ extension Card {
         autoArchived = try values.decodeIfPresent(Bool.self, forKey: .autoArchived) ?? false
         items = try values.decode([CheckItem].self, forKey: .items)
         files = try values.decode([Attachment].self, forKey: .files)
-        linkedSampleCardIDs = try values.decodeIfPresent([String].self, forKey: .linkedSampleCardIDs) ?? []
+        enum LegacyKey: CodingKey { case linkedSampleCardIDs }
+        let legacy = try decoder.container(keyedBy: LegacyKey.self)
+        let old = try legacy.decodeIfPresent([String].self, forKey: .linkedSampleCardIDs) ?? []
+        let current = try values.decodeIfPresent([String].self, forKey: .linkedCardIDs) ?? []
+        var seen = Set<String>()
+        linkedCardIDs = (current + old).filter { seen.insert($0).inserted }
     }
 }

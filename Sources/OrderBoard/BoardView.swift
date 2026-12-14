@@ -1,17 +1,24 @@
 import SwiftUI
 
 private enum Naming {
+    case board(Board?)
     case stage(String, Stage?)
     var originalName: String {
         switch self {
+        case .board(let board): board?.name ?? ""
         case .stage(_, let stage): stage?.name ?? ""
         }
     }
 
-    var limit: TextLimit { .stage }
+    var limit: TextLimit {
+        if case .board = self { return .board }
+        return .stage
+    }
 
     var title: String {
         switch self {
+        case .board(nil): "新建看板"
+        case .board: "重命名看板"
         case .stage(_, nil): "添加阶段"
         case .stage: "重命名阶段"
         }
@@ -33,6 +40,10 @@ struct BoardView: View {
     @ViewState private var archive: ArchiveFilters?
     @FocusState private var searchFocused: Bool
 
+    private var workspaceTitle: String {
+        store.section == .boards ? (store.board?.name ?? "看板") : store.section.title
+    }
+
     private var hairline: Color {
         colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)
     }
@@ -47,6 +58,15 @@ struct BoardView: View {
             && BoardFilter.matches($0, client: client, brand: brand, tag: tag)
         }
     }
+    @ViewState private var settingsBoard: String?
+    @ViewState private var settingsID = UUID()
+
+    private func openSettings(_ board: Board? = nil) {
+        settingsBoard = board?.id
+        settingsID = UUID()
+        store.showingSettings = true
+    }
+
     @ViewState private var naming: Naming?
     @ViewState private var name = ""
     @FocusState private var nameFocused: Bool
@@ -71,7 +91,12 @@ struct BoardView: View {
             SidebarView(
                 store: store,
                 onCollapse: toggleSidebar,
-                onExport: { store.export() }
+                onExport: { store.export() },
+                onName: { board in
+                    name = board?.name ?? ""
+                    naming = .board(board)
+                },
+                onSettings: openSettings
             )
             .frame(width: 212)
             .opacity(sidebarVisible ? 1 : 0)
@@ -89,7 +114,7 @@ struct BoardView: View {
                             .accessibilityHidden(showingDialog)
                     }
                     if !sidebarVisible || store.showingSettings {
-                        Text(store.showingSettings ? "设置" : store.section.title)
+                        Text(store.showingSettings ? "设置" : workspaceTitle)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.primary)
                             .padding(.leading, sidebarVisible ? 20 : 0)
@@ -108,13 +133,14 @@ struct BoardView: View {
 
                 Group {
                     if store.showingSettings {
-                        SettingsView(store: store, openArchive: { board in
+                        SettingsView(store: store, boardID: settingsBoard ?? "",
+                                     page: settingsBoard == nil ? .general : .boards, openArchive: { board in
                             store.selectBoard(board)
                             archive = ArchiveFilters()
                         }, editStage: { boardID, stage in
                             name = stage?.name ?? ""
                             naming = .stage(boardID, stage)
-                        })
+                        }).id(settingsID)
                     } else if store.section == .orders {
                         ordersContent
                     } else {
@@ -132,7 +158,7 @@ struct BoardView: View {
                 Button("切换侧边栏", action: toggleSidebar)
                     .keyboardShortcut("s", modifiers: [.command, .option])
                     .disabled(showingDialog)
-                Button("设置") { store.showingSettings = true }
+                Button("设置") { openSettings() }
                     .keyboardShortcut(",", modifiers: .command)
                     .disabled(showingDialog)
                 Button("聚焦搜索") { searchFocused = true }
@@ -146,7 +172,7 @@ struct BoardView: View {
         .onChange(of: store.selected) { reset() }
         .overlay {
             if let editor {
-                CardEditor(store: store, card: editor, onOpenSample: openSample) { self.editor = nil }
+                CardEditor(store: store, card: editor, onOpenCard: openCard) { self.editor = nil }
                     .id(editor.id)
             } else if let naming {
                 let canSaveName = !name.trimmed.isEmpty && !naming.limit.exceeds(name)
@@ -256,29 +282,10 @@ struct BoardView: View {
 
     private func toolbar(compact: Bool) -> some View {
         HStack(spacing: compact ? 5 : 8) {
-            if store.boards.count > 1 {
-                BoardDropdown(width: 200) {
-                    HStack(spacing: 5) {
-                        Text(store.board?.name ?? "切换看板").lineLimit(1)
-                        DisclosureMark()
-                    }
-                    .font(.system(size: 12.5, weight: .medium))
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: compact ? 82 : 124, minHeight: 28)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
-                } content: { close in
-                    PanelList(count: store.boards.count) {
-                        ForEach(store.boards) { board in
-                            PanelRow(title: board.name, selected: board.id == store.selected) {
-                                close()
-                                store.selectBoard(board)
-                            }
-                        }
-                    }
-                }
-            }
-            filter("客户", store.active.map(\.client), $client)
-            filter("品牌", store.active.map(\.brand), $brand)
+            let directory = ClientBrandDirectory(store.data.cards)
+            filter("客户", directory.clients, $client)
+                .onChange(of: client) { brand = directory.validFilter(brand, for: client) }
+            filter("品牌", directory.brands(for: client), $brand)
             filter("标签", store.active.flatMap(\.tags), $tag)
             if !client.isEmpty || !brand.isEmpty || !tag.isEmpty || !search.isEmpty {
                 if !search.trimmed.isEmpty && !archived.isEmpty {
@@ -401,10 +408,10 @@ struct BoardView: View {
         }
     }
 
-    private func openSample(_ sample: Card) {
-        guard let current = store.data.cards.first(where: { $0.id == sample.id && !$0.archived }),
-              let board = store.data.boards.first(where: { $0.id == current.boardID && $0.kind == .sample }) else {
-            store.error = "该样品已归档或不存在。"
+    private func openCard(_ target: Card) {
+        guard let current = store.data.cards.first(where: { $0.id == target.id }),
+              let board = store.data.boards.first(where: { $0.id == current.boardID }) else {
+            store.error = "该卡片已不存在。"
             return
         }
         store.selectBoard(board)
@@ -423,6 +430,12 @@ struct BoardView: View {
         guard naming?.limit.exceeds(value) == false else { nameFocused = true; return }
         let saved: Bool
         switch naming {
+        case .board(let board):
+            if let board {
+                saved = store.change { try $0.rename(board, to: value) }
+            } else {
+                saved = store.createBoard(name: value)
+            }
         case .stage(let boardID, let existing):
             let stages = store.data.stages.filter { $0.boardID == boardID }
             guard store.data.boards.contains(where: { $0.id == boardID }),
@@ -808,10 +821,10 @@ private struct Face: View {
             if !card.tags.isEmpty {
                 Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             }
-            if stage.done || !card.items.isEmpty || !card.files.isEmpty || !card.linkedSampleCardIDs.isEmpty {
+            if stage.done || !card.items.isEmpty || !card.files.isEmpty || !card.linkedCardIDs.isEmpty {
                 HStack(spacing: 14) {
-                    if !card.linkedSampleCardIDs.isEmpty {
-                        Label("样品×\(card.linkedSampleCardIDs.count)", systemImage: "link")
+                    if !card.linkedCardIDs.isEmpty {
+                        Label("关联×\(card.linkedCardIDs.count)", systemImage: "link")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 6).padding(.vertical, 3)

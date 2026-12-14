@@ -2,30 +2,9 @@ import SwiftUI
 import UserNotifications
 
 enum AppSection: String, Hashable, CaseIterable {
-    case sample, production, orders
+    case boards, orders
 
-    var title: String {
-        switch self {
-        case .sample: BoardKind.sample.label
-        case .production: BoardKind.production.label
-        case .orders: "订单"
-        }
-    }
-
-    func initialKind(in data: Snapshot) -> BoardKind {
-        let fallback = data.boards.first { $0.id == data.defaultBoardID } ?? data.boards.first
-        let desired: BoardKind = self == .production ? .production : .sample
-        if self != .orders, data.boards.contains(where: { $0.kind == desired }) { return desired }
-        return fallback?.kind ?? .sample
-    }
-
-    var icon: String {
-        switch self {
-        case .sample: "square.stack.3d.up"
-        case .production: "shippingbox"
-        case .orders: "list.clipboard"
-        }
-    }
+    var title: String { self == .boards ? "看板" : "订单" }
 }
 
 @MainActor @Observable
@@ -36,19 +15,16 @@ final class Store {
     var data = Snapshot()
     let preferences: AppPreferences
     var showingSettings = false
-    var section: AppSection = .sample {
-        didSet {
-            showingSettings = false
-            if section != .orders { kind = section == .production ? .production : .sample }
-        }
+    var section: AppSection = .boards {
+        didSet { showingSettings = false }
     }
-    private(set) var kind: BoardKind = .sample
-    private var selections: [BoardKind: String] = [:]
+    private var selection: String?
 
-    var board: Board? { boards.first { $0.id == selected } }
-    var boards: [Board] { boards(of: kind) }
-    func boards(of kind: BoardKind) -> [Board] {
-        data.boards.filter { $0.kind == kind }
+    var boards: [Board] { data.boards }
+    var board: Board? {
+        boards.first { $0.id == selection }
+            ?? boards.first { $0.id == data.defaultBoardID }
+            ?? boards.first
     }
 
     func activeCardCount(for boardID: String) -> Int {
@@ -56,19 +32,14 @@ final class Store {
     }
 
     func selectBoard(_ board: Board) {
-        section = board.kind == .production ? .production : .sample
+        section = .boards
         selected = board.id
     }
 
     var selected: String {
-        get {
-            let choices = boards
-            return choices.first { $0.id == selections[kind] }?.id
-                ?? choices.first { $0.id == data.defaultBoardID }?.id
-                ?? choices.first?.id ?? ""
-        }
+        get { board?.id ?? "" }
         set {
-            if boards.contains(where: { $0.id == newValue }) { selections[kind] = newValue }
+            if boards.contains(where: { $0.id == newValue }) { selection = newValue }
         }
     }
 
@@ -79,7 +50,7 @@ final class Store {
     }
 
     func createBoard(name: String, kind targetKind: BoardKind? = nil) -> Bool {
-        let boardKind = targetKind ?? kind
+        let boardKind = targetKind ?? .custom
         let board = Board(name: name, order: (data.boards.last?.order ?? -1) + 1, kind: boardKind)
         guard change({ try $0.create(board) }) else { return false }
         selectBoard(board)
@@ -132,8 +103,8 @@ final class Store {
             database = try Database(provider)
             version = try database!.dataVersion()
             data = try database!.snapshot()
-            kind = preferences.defaultSection.initialKind(in: data)
-            section = kind == .production ? .production : .sample
+            section = preferences.defaultSection
+            selection = board?.id
             remind()
         } catch { self.error = error.localizedDescription }
     }
@@ -227,7 +198,7 @@ final class Store {
             alert.addButton(withTitle: "覆盖并恢复").hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn,
                   change({ try $0.restore(from: snapshot, keepingBackup: true) }) else { return }
-            selections.removeAll()
+            selection = nil
             if let board = data.boards.first(where: { $0.id == data.defaultBoardID }) { selectBoard(board) }
         } catch { self.error = error.localizedDescription }
     }
