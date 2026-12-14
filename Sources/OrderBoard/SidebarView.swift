@@ -110,14 +110,6 @@ struct SidebarView: View {
 
     private var brandHeader: some View {
         HStack(spacing: 7) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 18, height: 18)
-                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-            Text("业务看板")
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
             Spacer(minLength: 4)
             Button(action: onCollapse) {
                 Image(systemName: "sidebar.left")

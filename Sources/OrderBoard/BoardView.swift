@@ -219,22 +219,21 @@ struct BoardView: View {
             GeometryReader { toolbar(compact: $0.size.width < 950) }.frame(height: 36)
             TimelineView(.periodic(from: .now, by: 60)) { timeline in
                 GeometryReader { proxy in
-                    let gutter = min(14, max(5, (proxy.size.width - 928) / 5))
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
                     let history = Dictionary(grouping: archived, by: \.stageID)
                     BoardScrollView(axes: .horizontal) {
-                        HStack(alignment: .top, spacing: gutter) {
+                        HStack(alignment: .top, spacing: 14) {
                             ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
                                 Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
                                      tint: stage.tint(at: index),
                                      editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
                                      historyCount: history[stage.id]?.count ?? 0,
                                      openHistory: { archive = filteredArchive(stageID: stage.id) }) { name = stage.name; naming = .stage(stage.boardID, stage) }
-                                    .frame(width: max(232, (proxy.size.width - 82) / 4))
+                                    .frame(width: max(264, (proxy.size.width - 82) / 4))
                                     .id(stage.id)
                             }
                         }
-                        .padding(.horizontal, min(20, max(5, (proxy.size.width - 928 - 3 * gutter) / 2)))
+                        .padding(.horizontal, 20)
                         .padding(.top, 10)
                         .padding(.bottom, 20)
                         .frame(height: proxy.size.height)
@@ -612,11 +611,13 @@ private struct Lane: View {
                     .disabled(protected)
                     .help(protected ? "请至少保留一个完成阶段。" : "删除阶段")
                 }.accessibilityLabel("阶段操作")
-                Button { editor = Card(boardID: stage.boardID, stageID: stage.id) } label: {
-                    Image(systemName: "plus")
-                }.buttonStyle(.plain).help("在此阶段新建订单")
-                    .accessibilityLabel("在\(stage.name)新建订单")
-                    .accessibilityIdentifier("stage.\(stage.id).create")
+                if !stage.done {
+                    Button { editor = Card(boardID: stage.boardID, stageID: stage.id) } label: {
+                        Image(systemName: "plus")
+                    }.buttonStyle(.plain).help("在此阶段新建订单")
+                        .accessibilityLabel("在\(stage.name)新建订单")
+                        .accessibilityIdentifier("stage.\(stage.id).create")
+                }
             }.padding(.horizontal, 5)
             if stage.done { periodMenu }
             BoardScrollView {
