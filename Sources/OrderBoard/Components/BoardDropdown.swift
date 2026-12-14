@@ -192,12 +192,13 @@ struct PanelRow: View {
 
 struct PanelList<Content: View>: View {
     let count: Int
+    var maxVisible = 7
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 2) { content() }
-        }.frame(height: CGFloat(min(7, count)) * 34)
+        }.frame(height: CGFloat(min(maxVisible, count)) * 34)
     }
 }
 

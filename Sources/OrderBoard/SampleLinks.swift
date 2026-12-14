@@ -125,6 +125,7 @@ struct CardLinks: View {
         }
 
         @ViewState private var boardID = ""
+        @ViewState private var boardMenuOpen = false
 
         private var filtered: [Card] {
             candidates.filter { card in
@@ -146,11 +147,21 @@ struct CardLinks: View {
             }
         }
 
+        private func selectBoard(_ id: String) {
+            boardID = id
+            withAnimation(.easeOut(duration: 0.14)) {
+                boardMenuOpen = false
+            }
+        }
+
         var body: some View {
             let matches = filtered
             let linked = Set(ids).intersection(candidates.map(\.id))
+            let boardItems = boards.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
+            let selectedBoardName = boardID.isEmpty ? "全部看板" : (boards[boardID] ?? "全部看板")
             let rowHeight: CGFloat = 52
-            let listHeight = min(240, max(112, CGFloat(matches.count) * rowHeight + max(0, CGFloat(matches.count - 1)) * 3))
+            let maxListHeight: CGFloat = boardMenuOpen ? 160 : 210
+            let listHeight = min(maxListHeight, max(112, CGFloat(matches.count) * rowHeight + max(0, CGFloat(matches.count - 1)) * 3))
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
@@ -175,15 +186,75 @@ struct CardLinks: View {
                 }
                 .padding(.horizontal, 10).padding(.vertical, 8)
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onChange(of: query) { _, _ in
+                    if boardMenuOpen {
+                        withAnimation(.easeOut(duration: 0.14)) { boardMenuOpen = false }
+                    }
+                }
                 .task {
                     await Task.yield()
                     searching = true
                 }
 
-                Picker("看板", selection: $boardID) {
-                    Text("全部看板").tag("")
-                    ForEach(boards.sorted { $0.value < $1.value }, id: \.key) { board in
-                        Text(board.value).tag(board.key)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("看板")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                boardMenuOpen.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "rectangle.3.group")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(boardID.isEmpty ? Color.secondary : Color.accentColor)
+                                Text(selectedBoardName)
+                                    .font(.system(size: 12.5, weight: boardID.isEmpty ? .regular : .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                DisclosureMark()
+                                    .rotationEffect(.degrees(boardMenuOpen ? 180 : 0))
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .background(
+                                boardID.isEmpty
+                                    ? Color.secondary.opacity(0.08)
+                                    : Color.accentColor.opacity(0.11),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PanelButton(selected: boardMenuOpen))
+                        .accessibilityLabel("看板")
+                        .accessibilityValue(selectedBoardName)
+                    }
+
+                    if boardMenuOpen {
+                        VStack(alignment: .leading, spacing: 2) {
+                            PanelList(count: boardItems.count + 1, maxVisible: 5) {
+                                PanelRow(title: "全部看板", selected: boardID.isEmpty) {
+                                    selectBoard("")
+                                }
+                                ForEach(boardItems, id: \.key) { board in
+                                    PanelRow(title: board.value, selected: boardID == board.key) {
+                                        selectBoard(board.key)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(5)
+                        .background(
+                            Color(nsColor: .controlBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.1))
+                        )
                     }
                 }
                 Group {
