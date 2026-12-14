@@ -25,6 +25,22 @@ private enum Naming {
     }
 }
 
+enum BoardLaneLayout {
+    static let minWidth: CGFloat = 264
+    static let maxWidth: CGFloat = 420
+    static let spacing: CGFloat = 14
+    static let horizontalPadding: CGFloat = 20
+    static let minDivisor: Int = 3
+
+    static func laneWidth(containerWidth: CGFloat, stageCount: Int) -> CGFloat {
+        let divisor = max(stageCount, minDivisor)
+        let gaps = spacing * CGFloat(divisor - 1)
+        let available = containerWidth - horizontalPadding * 2 - gaps
+        let ideal = floor(available / CGFloat(divisor))
+        return min(maxWidth, max(minWidth, ideal))
+    }
+}
+
 struct BoardView: View {
     @Bindable var store: Store
     @Environment(\.colorScheme) private var colorScheme
@@ -247,19 +263,21 @@ struct BoardView: View {
                 GeometryReader { proxy in
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
                     let history = Dictionary(grouping: archived, by: \.stageID)
+                    let laneWidth = BoardLaneLayout.laneWidth(containerWidth: proxy.size.width,
+                                                              stageCount: store.stages.count)
                     BoardScrollView(axes: .horizontal) {
-                        HStack(alignment: .top, spacing: 14) {
+                        HStack(alignment: .top, spacing: BoardLaneLayout.spacing) {
                             ForEach(Array(store.stages.enumerated()), id: \.element.id) { index, stage in
                                 Lane(store: store, drag: drag, stage: stage, cards: rows[stage.id] ?? [],
                                      tint: stage.tint(at: index),
                                      editor: $editor, now: timeline.date, searching: !search.trimmed.isEmpty,
                                      historyCount: history[stage.id]?.count ?? 0,
                                      openHistory: { archive = filteredArchive(stageID: stage.id) }) { name = stage.name; naming = .stage(stage.boardID, stage) }
-                                    .frame(width: max(264, (proxy.size.width - 82) / 4))
+                                    .frame(width: laneWidth)
                                     .id(stage.id)
                             }
                         }
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, BoardLaneLayout.horizontalPadding)
                         .padding(.top, 10)
                         .padding(.bottom, 20)
                         .frame(height: proxy.size.height)

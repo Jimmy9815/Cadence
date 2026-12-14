@@ -116,3 +116,18 @@ import Testing
     card.stageID = active.id
     #expect(card.countdownDate(in: active) == date)
 }
+
+@Test func boardLaneWidthFillsViewportWithMinDivisorAndClamp() {
+    // 3 columns fill normal viewport without trailing gap
+    #expect(BoardLaneLayout.laneWidth(containerWidth: 1000, stageCount: 3) == 310)
+    // 1 or 2 columns keep the same comfortable width as 3 columns
+    #expect(BoardLaneLayout.laneWidth(containerWidth: 1000, stageCount: 2) == 310)
+    #expect(BoardLaneLayout.laneWidth(containerWidth: 1000, stageCount: 1) == 310)
+    // 4 columns fill wider viewport cleanly
+    #expect(BoardLaneLayout.laneWidth(containerWidth: 1200, stageCount: 4) == 279)
+    // Narrow viewport or 5+ columns clamp to minWidth for horizontal scrolling
+    #expect(BoardLaneLayout.laneWidth(containerWidth: 900, stageCount: 4) == 264)
+    #expect(BoardLaneLayout.laneWidth(containerWidth: 1200, stageCount: 5) == 264)
+    // Ultra-wide viewport clamps to maxWidth so cards stay well-proportioned
+    #expect(BoardLaneLayout.laneWidth(containerWidth: 1800, stageCount: 3) == 420)
+}
