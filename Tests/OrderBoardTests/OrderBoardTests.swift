@@ -1168,10 +1168,16 @@ private func withPreferences(_ test: (UserDefaults, AppPreferences) throws -> Vo
         #expect(throws: BoardError.self) { try db.remove(done) }
         try db.setDefault(board)
         #expect(throws: BoardError.self) { try db.remove(board) }
-        for other in store.boards where other.id != board.id { try db.remove(other) }
+        for other in store.boards where other.id != board.id {
+            if other.kind == .production {
+                #expect(throws: BoardError.self) { try db.remove(other) }
+            } else {
+                try db.remove(other)
+            }
+        }
         let reopened = try Database(path).snapshot()
-        #expect(reopened.boards.map(\.id) == [board.id])
-        #expect(reopened.stages.map(\.id) == [done.id])
+        #expect(Set(reopened.boards.map(\.id)) == Set(store.boards.filter { $0.id == board.id || $0.kind == .production }.map(\.id)))
+        #expect(reopened.stages.filter { $0.boardID == board.id }.map(\.id) == [done.id])
         #expect(throws: BoardError.self) { try db.remove(board) }
     }
 }

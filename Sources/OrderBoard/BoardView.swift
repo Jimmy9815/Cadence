@@ -212,8 +212,11 @@ struct BoardView: View {
             if let dialog = store.orderDialog {
                 OrderDialogs(store: store, dialog: dialog).dropdownHost()
             } else if let editor {
-                CardEditor(store: store, card: editor, onOpenCard: openCard) { self.editor = nil }
-                    .id(editor.id)
+                CardEditor(store: store, card: editor, onOpenCard: openCard) {
+                    self.editor = nil
+                    store.returnToOrder()
+                }
+                .id(editor.id)
             } else if let naming {
                 let canSaveName = !name.trimmed.isEmpty && !naming.limit.exceeds(name)
                 BoardDialog(changed: name.trimmed != naming.originalName, canSave: canSaveName, save: saveName,
@@ -433,6 +436,7 @@ struct BoardView: View {
             store.error = "该卡片已不存在。"
             return
         }
+        if store.section == .orders { store.returnOrderID = store.selectedOrder?.id }
         store.selectBoard(board)
         editor = current
     }

@@ -277,3 +277,117 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
         #expect(try db.snapshot().orders.first?.produced == 1)
     }
 }
+
+@Test @MainActor func protectsLastProductionBoardAndRepairsSelection() throws {
+    let path = P1Path()
+    defer { try? FileManager.default.removeItem(at: path.root) }
+    let store = Store(path)
+    let original = try #require(store.boards.first { $0.kind == .production })
+    #expect(store.isLastProductionBoard(original))
+    let db = try Database(path)
+    var stale = original
+    stale.kind = .custom
+    #expect(throws: BoardError.self) { try db.remove(stale) }
+    try #require(store.createBoard(name: "第二量产", kind: .production))
+    let extra = try #require(store.board)
+    #expect(!store.isLastProductionBoard(original))
+    try db.remove(extra)
+    store.refreshIfChanged()
+    #expect(store.selection == store.data.defaultBoardID)
+    #expect(store.isLastProductionBoard(original))
+    #expect(throws: BoardError.self) { try db.remove(original) }
+}
+
+@Test @MainActor func groupedQuantitiesAndOrderSelectionAfterRefresh() throws {
+    let path = P1Path()
+    defer { try? FileManager.default.removeItem(at: path.root) }
+    let store = Store(path)
+    let item = OrderItem(code: "A", ordered: 1234.5, unit: "双")
+    let other = OrderItem(code: "B", ordered: 2, unit: "件")
+    let order = ProductionOrder(po: "A", items: [item, other])
+    let next = ProductionOrder(po: "B")
+    #expect(order.unitLabel == "混合单位")
+    #expect(ProductionOrder(items: [item, OrderItem()]).unitLabel == "双")
+    #expect(item.ordered.inputQty == "1234.5")
+    #expect(Double.parseQty(item.ordered.inputQty) == item.ordered)
+    #expect(orderPercent(1, 1000) == "<1%")
+    #expect(!order.canRecordProduction([item.id: "0", other.id: " "]))
+    #expect(!order.canRecordProduction([item.id: "1", other.id: "3"]))
+    #expect(order.canRecordProduction([item.id: "1,234.5", other.id: "0"]))
+    for invalid in ["", "0", "-1", "inf", "nan", "1,235", "1,2", "abc"] {
+        #expect(item.productionError(invalid) != nil)
+    }
+    try #require(store.change { db in
+        try db.saveOrder(order, new: true)
+        try db.saveOrder(next, new: true)
+    })
+    store.selectOrder(order.id)
+    try #require(store.recordProduction(order, values: [item.id: " 1,234.5 ", other.id: "0"]))
+    #expect(store.selectedOrder?.produced == 1234.5)
+    #expect(store.selectedOrder?.items.last?.logs.isEmpty == true)
+    let db = try Database(path)
+    var archived = try #require(store.selectedOrder)
+    archived.archived = true
+    archived.autoArchived = true
+    try db.saveOrder(archived)
+    store.refreshIfChanged()
+    #expect(store.selectedOrderID == next.id)
+    store.returnOrderID = order.id
+    store.returnToOrder()
+    #expect(store.selectedOrderID == next.id)
+    #expect(store.returnOrderID == nil)
+    try #require(store.change { db in
+        var last = try #require(db.snapshot().orders.first { $0.id == next.id })
+        last.archived = true
+        try db.saveOrder(last)
+    })
+    #expect(store.selectedOrderID == nil)
+}
+
+@Test func shipmentUndoRestoresStockAndCompletion() throws {
+    try withOrders { db, _ in
+        let item = OrderItem(code: "A", ordered: 2000)
+        let order = ProductionOrder(po: "A", items: [item])
+        func current() throws -> ProductionOrder { try #require(db.snapshot().orders.first) }
+        try db.saveOrder(order, new: true)
+        try db.produce(order.id, quantities: [item.id: 1500])
+        let stale = try current()
+        try db.produce(order.id, quantities: [item.id: 500])
+        #expect(throws: BoardError.self) { try db.shipStock(stale, itemID: item.id) }
+        try db.shipStock(current(), itemID: item.id)
+        let shipped = try current()
+        let batch = try #require(shipped.batchIDs.first)
+        #expect(shipped.completedAt != nil)
+        #expect(throws: BoardError.self) { try db.undoShipment("missing", in: shipped) }
+        #expect(try current().shipped == 2000)
+        try db.undoShipment(batch, in: shipped)
+        let restored = try current()
+        #expect(restored.completedAt == nil)
+        #expect(restored.stock == 2000)
+        #expect(restored.shipped == 0)
+        #expect(try db.snapshot().batches.isEmpty)
+        #expect(throws: BoardError.self) { try db.undoShipment(batch, in: restored) }
+        let log = try #require(restored.items.first?.logs.first)
+        try db.undoProduction(log.id)
+        #expect(try current().stock == 1500)
+    }
+}
+
+@Test func sharedShipmentCannotBeRemovedFromOneOrder() throws {
+    try withOrders { db, _ in
+        let batch = ShipmentBatch(number: "shared", client: "甲")
+        var snapshot = try db.snapshot()
+        snapshot.batches = [batch]
+        snapshot.orders = ["A", "B"].map { po in
+            let item = OrderItem(code: po, ordered: 10, produced: 10,
+                                 allocations: [ShipmentAllocation(batchID: batch.id, quantity: 5)])
+            return ProductionOrder(po: po, client: "甲", items: [item])
+        }
+        try db.restore(from: snapshot)
+        let first = try #require(db.snapshot().orders.first)
+        #expect(throws: BoardError.self) { try db.undoShipment(batch.id, in: first) }
+        let after = try db.snapshot()
+        #expect(after.batches.map(\.id) == [batch.id])
+        #expect(after.orders.map(\.shipped) == [5, 5])
+    }
+}

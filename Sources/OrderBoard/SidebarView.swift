@@ -76,7 +76,7 @@ struct SidebarView: View {
             if expanded {
                 ForEach(store.boards) { board in
                     let isDefault = board.id == store.data.defaultBoardID
-                    let canDelete = !isDefault && store.boards.count > 1
+                    let canDelete = !isDefault && store.boards.count > 1 && !store.isLastProductionBoard(board)
                     BoardTab(board: board, count: counts[board.id] ?? 0,
                              selected: !store.showingSettings && store.section == .boards && store.selected == board.id,
                              isDefault: isDefault, canDelete: canDelete,

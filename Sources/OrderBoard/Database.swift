@@ -262,6 +262,8 @@ final class Database {
 
     func remove(_ board: Board) throws {
         try transaction {
+            let productionIDs = try query("SELECT id FROM boards WHERE kind='production'") { $0.string(0) }
+            guard productionIDs != [board.id] else { throw BoardError("请至少保留一个量产看板。") }
             guard try defaultBoardID() != board.id else {
                 throw BoardError("请先将其他看板设为默认看板。")
             }
@@ -757,6 +759,23 @@ extension Database {
         try run("INSERT INTO shipment_allocations VALUES(?,?,?,?,?,?)", a.id, a.batchID, item, a.quantity, a.mode, a.notes)
     }
 
+    func undoShipment(_ batchID: String, in order: ProductionOrder) throws {
+        try transaction {
+            try checkVersion(order)
+            // A shared batch must never remove allocations hidden from this order's dialog.
+            let owners = try query("""
+                SELECT DISTINCT i.order_id FROM shipment_allocations a
+                JOIN production_order_items i ON i.id=a.order_item_id WHERE a.batch_id=?
+                """, args: [batchID]) { $0.string(0) }
+            guard owners == [order.id], order.batchIDs.contains(batchID) else {
+                throw BoardError("批次已撤销或涉及其他订单，无法单独撤销。")
+            }
+            try run("DELETE FROM shipment_batches WHERE id=?", batchID)
+            try requireChange()
+            try touch(order.id)
+        }
+    }
+
     func shipStock(_ order: ProductionOrder, itemID: String) throws {
         try transaction {
             try checkVersion(order)
@@ -765,6 +784,8 @@ extension Database {
                 LEFT JOIN shipment_allocations a ON a.order_item_id=i.id WHERE i.id=? AND i.order_id=? GROUP BY i.id
                 """, args: [itemID, order.id]) { $0.number(0) }.first ?? 0
             guard stock > 0, !order.archived else { throw BoardError("暂无可发现货。") }
+            guard let item = order.items.first(where: { $0.id == itemID }),
+                  abs(item.stock - stock) < 1e-9 else { throw BoardError("现货数量已变化，请重新确认。") }
             let batch = ShipmentBatch(number: "SH-" + UUID().uuidString.prefix(8), client: order.client, shippedAt: .now)
             try insertBatch(batch)
             try allocate(ShipmentAllocation(batchID: batch.id, quantity: stock), itemID)

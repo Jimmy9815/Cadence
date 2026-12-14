@@ -19,7 +19,22 @@ final class Store {
     var section: AppSection = .boards {
         didSet { showingSettings = false }
     }
-    private var selection: String?
+    private(set) var selection: String?
+    var returnOrderID: String?
+
+    func returnToOrder() {
+        guard let id = returnOrderID else { return }
+        returnOrderID = nil
+        section = .orders
+        selectedOrderID = activeOrders.first { $0.id == id }?.id ?? activeOrders.first?.id
+    }
+
+    private func applySnapshot(_ snapshot: Snapshot) {
+        data = snapshot
+        selection = board?.id
+        selectedOrderID = selectedOrder?.id
+    }
+
     var selectedOrderID: String?
     var orderDialog: OrderDialog?
     var activeOrders: [ProductionOrder] { data.orders.filter { !$0.archived } }
@@ -40,7 +55,6 @@ final class Store {
         copy.restoredAt = restore ? Date() : nil
         if change({ try $0.saveOrder(copy) }) {
             if restore { selectOrder(order.id); orderDialog = nil }
-            else { selectedOrderID = selectedOrder?.id }
         }
     }
 
@@ -48,8 +62,8 @@ final class Store {
         change { db in
             var quantities: [String: Double] = [:]
             for (id, text) in values where !text.trimmed.isEmpty {
-                guard let amount = Double(text.trimmed) else { throw BoardError("请填写有效的产量。") }
-                quantities[id] = amount
+                guard let amount = Double.parseQty(text) else { throw BoardError("请填写有效的产量。") }
+                if amount != 0 { quantities[id] = amount }
             }
             try db.produce(order.id, quantities: quantities)
         }
@@ -118,7 +132,7 @@ final class Store {
             let current = try database.dataVersion()
             let day = Calendar.current.startOfDay(for: .now)
             guard current != version || day != snapshotDay else { return }
-            data = try database.snapshot()
+            applySnapshot(try database.snapshot())
             version = current
             snapshotDay = day
             remind()
@@ -137,10 +151,8 @@ final class Store {
         do {
             database = try Database(provider)
             version = try database!.dataVersion()
-            data = try database!.snapshot()
+            applySnapshot(try database!.snapshot())
             section = preferences.defaultSection
-            selection = board?.id
-            selectedOrderID = activeOrders.first?.id
             remind()
         } catch { self.error = error.localizedDescription }
     }
@@ -150,7 +162,7 @@ final class Store {
         do {
             guard let database else { throw BoardError("数据库不可用") }
             try action(database)
-            data = try database.snapshot()
+            applySnapshot(try database.snapshot())
             remind()
             return true
         } catch {
@@ -168,7 +180,15 @@ final class Store {
         return change { try $0.applyDraft(copy) }
     }
 
+    func isLastProductionBoard(_ board: Board) -> Bool {
+        board.kind == .production && !boards.contains { $0.kind == .production && $0.id != board.id }
+    }
+
     func delete(_ board: Board) {
+        guard !isLastProductionBoard(board) else {
+            error = "请至少保留一个量产看板。"
+            return
+        }
         let count = data.cards.filter { $0.boardID == board.id }.count
         let alert = NSAlert()
         alert.messageText = "永久删除看板「\(board.name)」？"
@@ -234,7 +254,7 @@ final class Store {
             alert.addButton(withTitle: "覆盖并恢复").hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn,
                   change({ try $0.restore(from: snapshot, keepingBackup: true) }) else { return }
-            selection = nil
+            selection = data.boards.first?.id
             selectedOrderID = activeOrders.first?.id
             if let board = data.boards.first(where: { $0.id == data.defaultBoardID }) { selectBoard(board) }
         } catch { self.error = error.localizedDescription }

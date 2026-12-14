@@ -28,21 +28,33 @@ private struct FieldGroup<Content: View>: View {
 }
 
 struct OrderHeaderFields: View {
+    @Environment(Store.self) private var store
     @Binding var order: ProductionOrder
 
     var body: some View {
+        let directory = ClientBrandDirectory(store.data.cards, orders: store.data.orders)
+        let client = Binding(get: { order.client }, set: { name in
+            guard name != order.client else { return }
+            var updated = order
+            updated.client = name
+            if name.trimmed.isEmpty || !directory.brands(for: name).contains(updated.brand.trimmed) {
+                updated.brand = ""
+            }
+            order = updated
+        })
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 FieldGroup(label: "PO 号", required: true) {
                     TextField("例如 PO-2026-001", text: $order.po).dialogField()
                 }
                 FieldGroup(label: "客户") {
-                    TextField("客户名称", text: $order.client).dialogField()
+                    NamePicker(label: "客户", value: client, names: directory.clients)
                 }
             }
             HStack(spacing: 12) {
                 FieldGroup(label: "品牌") {
-                    TextField("品牌名称", text: $order.brand).dialogField()
+                    NamePicker(label: "品牌", value: $order.brand, names: directory.brands(for: order.client),
+                               requiresClient: order.client.trimmed.isEmpty)
                 }
                 FieldGroup(label: "交期") {
                     BoardDatePicker(selection: $order.due)
@@ -60,6 +72,10 @@ struct OrderDialogs: View {
     private func close() { store.orderDialog = nil }
 
     var body: some View {
+        dialogContent.environment(store)
+    }
+
+    @ViewBuilder private var dialogContent: some View {
         switch dialog {
         case .upload:
             OrderImportSheet(store: store)
@@ -149,6 +165,12 @@ struct OrderDialogs: View {
                             Text((batch.shippedAt ?? batch.created).formatted(date: .abbreviated, time: .shortened))
                                 .font(.system(size: 11.5).monospacedDigit())
                                 .foregroundStyle(.secondary)
+                            if let order {
+                                Button("撤销") {
+                                    store.change { try $0.undoShipment(batch.id, in: order) }
+                                }
+                                .buttonStyle(BoardButton(height: 26, inset: 9))
+                            }
                         }
                         VStack(spacing: 5) {
                             ForEach(order?.items ?? []) { item in
@@ -213,15 +235,65 @@ struct OrderDialogs: View {
     }
 }
 
+private struct OrderDraftDialog<Content: View>: View {
+    let store: Store
+    let changed: () -> Bool
+    let valid: () -> Bool
+    let save: () -> Void
+    @ViewBuilder let content: (@escaping () -> Void) -> Content
+    @ViewState private var owner = UUID().uuidString
+
+    private func confirmClose() -> Bool {
+        if changed() {
+            let alert = NSAlert()
+            alert.messageText = "要保存更改吗？"
+            alert.informativeText = valid() ? "放弃后将丢失本次更改。" : "请先补全或修正输入后再保存。"
+            alert.addButton(withTitle: "保存").isEnabled = valid()
+            alert.addButton(withTitle: "放弃").hasDestructiveAction = true
+            alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                save()
+                return store.orderDialog == nil
+            case .alertSecondButtonReturn: break
+            default: return false
+            }
+        }
+        store.orderDialog = nil
+        return true
+    }
+
+    private func cancel() { _ = confirmClose() }
+
+    var body: some View {
+        BoardDialog(close: cancel) {
+            content(cancel)
+        }
+        .onAppear {
+            store.draftOwnerID = owner
+            store.unsavedDraftGuard = confirmClose
+        }
+        .onDisappear {
+            if store.draftOwnerID == owner {
+                store.unsavedDraftGuard = nil
+                store.draftOwnerID = nil
+            }
+        }
+    }
+}
+
 private struct OrderEditor: View {
     let store: Store
     let original: ProductionOrder?
+    @ViewState private var initial: ProductionOrder
     @ViewState private var draft: ProductionOrder
 
     init(store: Store, original: ProductionOrder?) {
         self.store = store
         self.original = original
-        _draft = ViewState(initialValue: original ?? ProductionOrder())
+        let initial = original ?? ProductionOrder()
+        _initial = ViewState(initialValue: initial)
+        _draft = ViewState(initialValue: initial)
     }
 
     private var valid: Bool { !draft.po.trimmed.isEmpty }
@@ -234,7 +306,7 @@ private struct OrderEditor: View {
     }
 
     var body: some View {
-        BoardDialog(changed: draft != original, canSave: valid, save: save, close: { store.orderDialog = nil }) {
+        OrderDraftDialog(store: store, changed: { draft != initial }, valid: { valid }, save: save) { cancel in
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(original == nil ? "新建空白订单" : "编辑订单信息")
@@ -257,7 +329,8 @@ private struct OrderEditor: View {
 
                 HStack(spacing: 8) {
                     Spacer()
-                    Button("取消") { store.orderDialog = nil }
+                    Button("取消", action: cancel)
+                        .keyboardShortcut(.cancelAction)
                         .buttonStyle(BoardButton(height: 30, inset: 12))
                     Button("保存", action: save)
                         .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
@@ -275,6 +348,7 @@ private struct ItemEditor: View {
     let store: Store
     let order: ProductionOrder
     let original: OrderItem?
+    @ViewState private var initial: OrderItem
     @ViewState private var item: OrderItem
     @ViewState private var quantity: String
     @ViewState private var confirming = false
@@ -283,19 +357,28 @@ private struct ItemEditor: View {
         self.store = store
         self.order = order
         self.original = original
-        _item = ViewState(initialValue: original ?? OrderItem())
-        _quantity = ViewState(initialValue: original.map { $0.ordered.qty } ?? "")
+        let initial = original ?? OrderItem()
+        _initial = ViewState(initialValue: initial)
+        _item = ViewState(initialValue: initial)
+        _quantity = ViewState(initialValue: original.map { $0.ordered.inputQty } ?? "")
+    }
+
+    private var valid: Bool {
+        guard let amount = Double.parseQty(quantity) else { return false }
+        return amount > 0 && amount >= item.produced && (!item.code.trimmed.isEmpty || !item.spec.trimmed.isEmpty)
     }
 
     private func save() {
+        guard valid, let amount = Double.parseQty(quantity) else { return }
         var copy = item
-        copy.ordered = Double(quantity.trimmed) ?? 0
+        copy.ordered = amount
         if store.change({ try $0.saveItem(copy, in: order) }) { store.orderDialog = nil }
     }
 
     var body: some View {
-        BoardDialog(changed: item != original || Double(quantity) != original?.ordered,
-                    save: save, close: { store.orderDialog = nil }) {
+        OrderDraftDialog(store: store, changed: {
+            item != initial || quantity != (original?.ordered.inputQty ?? "")
+        }, valid: { valid }, save: save) { cancel in
             VStack(alignment: .leading, spacing: 14) {
                 Text(original == nil ? "新增明细" : "编辑明细")
                     .font(.system(size: 15, weight: .semibold))
@@ -309,6 +392,13 @@ private struct ItemEditor: View {
                 HStack(spacing: 12) {
                     FieldGroup(label: "订购数", required: true) {
                         TextField("0", text: $quantity).dialogField()
+                        if !quantity.isEmpty {
+                            let amount = Double.parseQty(quantity) ?? 0
+                            if amount <= 0 || amount < item.produced {
+                                Text(amount <= 0 ? "请输入有效正数" : "不能低于已制作数量")
+                                    .font(.caption).foregroundStyle(.red)
+                            }
+                        }
                     }
                     FieldGroup(label: "单位") {
                         TextField("双、件、套、PCS", text: $item.unit).dialogField()
@@ -345,11 +435,13 @@ private struct ItemEditor: View {
                         .help(item.produced > 0 ? "已有生产记录的明细不可删除" : "删除该明细")
                     }
                     Spacer()
-                    Button("取消") { store.orderDialog = nil }
+                    Button("取消", action: cancel)
+                        .keyboardShortcut(.cancelAction)
                         .buttonStyle(BoardButton(height: 30, inset: 12))
                     Button("保存", action: save)
                         .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
                         .keyboardShortcut(.defaultAction)
+                        .disabled(!valid)
                 }
             }
             .padding(22)
@@ -373,18 +465,23 @@ private struct BulkProduction: View {
         values.values.contains { !$0.trimmed.isEmpty }
     }
 
+    private var valid: Bool {
+        order.canRecordProduction(values)
+    }
+
     private func save() {
+        guard valid else { return }
         if store.recordProduction(order, values: values) { store.orderDialog = nil }
     }
 
     var body: some View {
         let pending = order.items.filter { $0.produced < $0.ordered }
-        BoardDialog(changed: hasInput, save: save, close: { store.orderDialog = nil }) {
+        OrderDraftDialog(store: store, changed: { hasInput }, valid: { valid }, save: save) { cancel in
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("批量录今日产量")
                         .font(.system(size: 15, weight: .semibold))
-                    Text("只填今日有新增产量的条目，留空项会自动跳过")
+                    Text("至少填写一项正数，留空或填 0 的条目会跳过")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -399,7 +496,7 @@ private struct BulkProduction: View {
                                 .padding(.vertical, 32)
                         } else {
                             ForEach(pending) { item in
-                                let left = max(0, item.ordered - item.produced)
+                                let left = item.pending
                                 HStack(spacing: 10) {
                                     VStack(alignment: .leading, spacing: 1.5) {
                                         Text(item.title)
@@ -410,8 +507,11 @@ private struct BulkProduction: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer(minLength: 8)
+                                    if let error = item.productionError(values[item.id] ?? "", bulk: true) {
+                                        Text(error).font(.caption).foregroundStyle(.red).fixedSize()
+                                    }
                                     Button("填满") {
-                                        values[item.id] = left.qty
+                                        values[item.id] = left.inputQty
                                     }
                                     .buttonStyle(BoardButton(height: 26, inset: 8))
                                     TextField("新增数量", text: Binding(
@@ -432,11 +532,12 @@ private struct BulkProduction: View {
 
                 HStack(spacing: 8) {
                     Spacer()
-                    Button("取消") { store.orderDialog = nil }
+                    Button("取消", action: cancel)
+                        .keyboardShortcut(.cancelAction)
                         .buttonStyle(BoardButton(height: 30, inset: 12))
                     Button("保存产量", action: save)
                         .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
-                        .disabled(!hasInput)
+                        .disabled(!valid)
                 }
             }
             .padding(22)

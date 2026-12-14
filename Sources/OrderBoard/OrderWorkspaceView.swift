@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 func orderPercent(_ value: Double, _ total: Double) -> String {
     guard total > 0, value.isFinite else { return "0%" }
+    if value > 0 && (value / total * 100).rounded() == 0 { return "<1%" }
     return value >= total ? "100%" : "\(min(99, Int((value / total * 100).rounded())))%"
 }
 
@@ -73,6 +74,9 @@ struct OrderWorkspaceView: View {
     let openCard: (Card) -> Void
     var searchFocusTick: Int = 0
     @ViewState private var search = ""
+    @ViewState private var narrow = false
+    @ViewState private var editing: String?
+    @ViewState private var entryFrame = CGRect.zero
     @ViewState private var dropTargeted = false
     @ViewState private var poHovering = false
     @FocusState private var searchFocused: Bool
@@ -92,21 +96,36 @@ struct OrderWorkspaceView: View {
 
                     ScrollView {
                         VStack(spacing: 16) {
-                            HStack(alignment: .top, spacing: 12) {
-                                ProgressSummary(order: order, shipping: false)
-                                ProgressSummary(order: order, shipping: true)
+                            let layout = narrow ? AnyLayout(VStackLayout(spacing: 12))
+                                                : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+                            layout {
+                                HStack(spacing: 12) {
+                                    ProgressSummary(order: order, shipping: false)
+                                    ProgressSummary(order: order, shipping: true)
+                                }
                                 OrderLinks(store: store, order: order, openCard: openCard)
+                                    .id(order.id)
+                                    .frame(maxWidth: narrow ? .infinity : 290)
                             }
                             .fixedSize(horizontal: false, vertical: true)
 
-                            OrderSection(store: store, order: order, shipping: false, search: search)
-                            OrderSection(store: store, order: order, shipping: true, search: search)
+                            OrderSection(store: store, order: order, shipping: false, search: search,
+                                         editing: $editing, entryFrame: $entryFrame)
+                            OrderSection(store: store, order: order, shipping: true, search: search,
+                                         editing: .constant(nil), entryFrame: .constant(.zero))
                         }
                         .padding(.horizontal, 20)
                         .padding(.top, 10)
                         .padding(.bottom, 24)
                     }
                 }
+                .onGeometryChange(for: Bool.self) { $0.size.width < 960 } action: { narrow = $0 }
+                .onChange(of: order.id) { editing = nil }
+                .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { [previous = editing] tap in
+                    if previous != nil, editing == previous, !entryFrame.contains(tap.location) {
+                        editing = nil
+                    }
+                })
                 .onChange(of: searchFocusTick) { searchFocused = true }
             } else {
                 emptyState
@@ -319,9 +338,9 @@ private struct ProgressSummary: View {
         let color: Color = shipping ? (order.overdue ? .red : .green) : .blue
         let done = order.items.filter { (shipping ? $0.shipped : $0.produced) >= $0.ordered }.count
 
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             OrderRing(value: value, total: total, color: color, width: 8.5, stock: shipping ? order.stock : 0)
-                .frame(width: 82, height: 82)
+                .frame(width: 74, height: 74)
                 .overlay {
                     VStack(spacing: 1) {
                         Text(orderPercent(value, total))
@@ -346,6 +365,12 @@ private struct ProgressSummary: View {
                         .background(Color.secondary.opacity(0.09), in: Capsule())
                 }
 
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                if !order.unitLabel.isEmpty {
+                    Text("单位 · " + order.unitLabel)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 VStack(spacing: 6) {
                     metric(shipping ? "已出货" : "已制作", value, color, dot: color)
                     if shipping {
@@ -385,6 +410,7 @@ private struct OrderLinks: View {
     let store: Store
     let order: ProductionOrder
     let openCard: (Card) -> Void
+    @ViewState private var showAll = false
     @ViewState private var notesHovering = false
     @Environment(\.colorScheme) private var colorScheme
 
@@ -423,16 +449,18 @@ private struct OrderLinks: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(linkedCards.prefix(2)) { card in
+                    ForEach(linkedCards.prefix(showAll ? linkedCards.count : 2)) { card in
                         LinkedCardChip(card: card, open: { openCard(card) }) {
                             store.change { try $0.linkCard(card.id, orderID: order.id, remove: true) }
                         }
                     }
                     HStack(spacing: 6) {
                         if linkedCards.count > 2 {
-                            Text("另有 \(linkedCards.count - 2) 张关联卡片")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                            Button(showAll ? "收起关联卡片" : "另有 \(linkedCards.count - 2) 张关联卡片") {
+                                showAll.toggle()
+                            }
+                            .buttonStyle(.link)
+                            .font(.system(size: 11))
                         }
                         Spacer(minLength: 0)
                         linkPicker(available, compact: true)
@@ -476,7 +504,7 @@ private struct OrderLinks: View {
     }
 
     private func linkPicker(_ available: [Card], compact: Bool = false) -> some View {
-        BoardDropdown(width: 245, alignment: .trailing) {
+        BoardDropdown(width: 300, alignment: .trailing) {
             HStack(spacing: 4) {
                 Image(systemName: "link")
                     .font(.system(size: 11))
@@ -491,21 +519,53 @@ private struct OrderLinks: View {
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
         } content: { close in
+            LinkCandidates(cards: available, stages: store.data.stages) { card in
+                close()
+                store.change { try $0.linkCard(card.id, orderID: order.id) }
+            }
+        }
+    }
+}
+
+private struct LinkCandidates: View {
+    let cards: [Card]
+    let stages: [Stage]
+    let select: (Card) -> Void
+    @ViewState private var query = ""
+
+    var body: some View {
+        let matches = cards.filter { card in
+            query.trimmed.isEmpty || [card.title, card.client, card.brand].contains {
+                $0.localizedCaseInsensitiveContains(query.trimmed)
+            }
+        }
+        VStack {
+            TextField("搜索标题、客户或品牌", text: $query)
+                .textFieldStyle(.roundedBorder)
             ScrollView {
-                if available.isEmpty {
-                    Text("暂无可关联的量产卡")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .padding()
-                }
-                ForEach(available) { card in
-                    PanelRow(title: card.title, icon: "rectangle.on.rectangle") {
-                        close()
-                        store.change { try $0.linkCard(card.id, orderID: order.id) }
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    if matches.isEmpty {
+                        Text(cards.isEmpty ? "暂无可关联的量产卡" : "没有匹配的卡片")
+                            .foregroundStyle(.secondary).padding(8)
+                    }
+                    ForEach(matches) { card in
+                        let stage = stages.first { $0.id == card.stageID }?.name ?? "未知阶段"
+                        Button { select(card) } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(card.title)
+                                Text([card.client.isEmpty ? "未设客户" : card.client,
+                                      card.brand.isEmpty ? "未设品牌" : card.brand, stage].joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .lineLimit(1)
+                            .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
-            .frame(height: min(220, CGFloat(max(2, available.count)) * 34))
+            .frame(height: min(220, CGFloat(max(1, matches.count)) * 50))
         }
     }
 }
@@ -558,10 +618,13 @@ private struct OrderSection: View {
     let order: ProductionOrder
     let shipping: Bool
     let search: String
-    @ViewState private var editing: String?
-    @ViewState private var amount = ""
+    @Binding var editing: String?
+    @Binding var entryFrame: CGRect
+    @ViewState private var drafts: [String: String] = [:]
+    @ViewState private var shipment: OrderItem?
+    @ViewState private var submitted: String?
     @ViewState private var p2 = false
-    @FocusState private var focused: Bool
+    @FocusState private var focused: String?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -631,11 +694,11 @@ private struct OrderSection: View {
                                 color: color,
                                 isEditing: editing == item.id,
                                 onEditItem: { store.orderDialog = .item(order, item) },
-                                onShipStock: { store.change { try $0.shipStock(order, itemID: item.id) } },
-                                onToggleEntry: {
+                                onShipStock: { shipment = item },
+                                onToggleEntry: { [previous = editing] in
                                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) {
-                                        editing = editing == item.id ? nil : item.id
-                                        amount = ""
+                                        editing = previous == item.id ? nil : item.id
+                                        submitted = nil
                                     }
                                 }
                             )
@@ -650,6 +713,22 @@ private struct OrderSection: View {
             }
         }
         .orderPanel()
+        .onChange(of: expanded) { if !expanded { editing = nil } }
+        .onChange(of: search) { editing = nil }
+        .alert("确认发出现货？", isPresented: Binding(
+            get: { shipment != nil }, set: { if !$0 { shipment = nil } }
+        ), presenting: shipment) { item in
+            Button("取消", role: .cancel) {}
+            Button("确认出货") {
+                guard order.items.first(where: { $0.id == item.id })?.stock == item.stock else {
+                    store.error = "现货数量已变化，请重新确认。"
+                    return
+                }
+                store.change { try $0.shipStock(order, itemID: item.id) }
+            }
+        } message: { item in
+            Text("款号：\(item.title)\n本次出货：\(item.stock.qty) \(item.unit)")
+        }
         .alert("导入出货", isPresented: $p2) {
             Button("知道了") {}
         } message: {
@@ -723,86 +802,100 @@ private struct OrderSection: View {
     }
 
     private func quickEntry(_ item: OrderItem) -> some View {
-        let left = max(0, item.ordered - item.produced)
+        let left = item.pending
+        let amount = drafts[item.id] ?? ""
+        let error = item.productionError(amount)
         func record(_ text: String) {
+            submitted = item.id
+            guard item.productionError(text) == nil else { return }
             if store.recordProduction(order, values: [item.id: text]) {
                 editing = nil
-                amount = ""
+                drafts[item.id] = nil
+                submitted = nil
             }
         }
-        func submit() { record(amount) }
+        func submit() { record(drafts[item.id] ?? "") }
 
-        return HStack(spacing: 8) {
-            Text("录今日产量")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+        return VStack(alignment: .trailing, spacing: 3) {
+            HStack(spacing: 8) {
+                Text("录今日产量")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
 
-            HStack(spacing: 5) {
-                ForEach([50, 100, 200], id: \.self) { n in
-                    if Double(n) < left {
-                        Button("+\(n)") { record(String(n)) }
-                            .buttonStyle(BoardButton(height: 25, inset: 8))
+                HStack(spacing: 5) {
+                    ForEach([50, 100, 200], id: \.self) { n in
+                        if Double(n) < left {
+                            Button("+\(n)") { record(String(n)) }
+                                .buttonStyle(BoardButton(height: 25, inset: 8))
+                        }
+                    }
+                    Button("全部完成 (+\(left.qty))") { record(left.inputQty) }
+                        .buttonStyle(BoardButton(height: 25, inset: 9))
+                }
+
+                Spacer(minLength: 6)
+
+                HStack(spacing: 5) {
+                    TextField("输入数量", text: Binding(
+                        get: { drafts[item.id] ?? "" },
+                        set: { drafts[item.id] = $0 }
+                    ))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5).monospacedDigit())
+                        .frame(width: 88)
+                        .focused($focused, equals: item.id)
+                        .onAppear { focused = item.id }
+                        .onExitCommand { editing = nil }
+                        .onSubmit(submit)
+                    if !item.unit.isEmpty {
+                        Text(item.unit)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
                     }
                 }
-                Button("全部完成 (+\(left.qty))") { record(String(left)) }
-                    .buttonStyle(BoardButton(height: 25, inset: 9))
-            }
+                .padding(.horizontal, 9)
+                .frame(height: 27)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(colorScheme == .dark ? Color.black.opacity(0.25) : Color.white)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 0.75)
+                )
 
-            Spacer(minLength: 6)
+                Button("确认", action: submit)
+                    .buttonStyle(BoardButton(primary: true, height: 27, inset: 11))
+                    .disabled(error != nil)
 
-            HStack(spacing: 5) {
-                TextField("输入数量", text: $amount)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5).monospacedDigit())
-                    .frame(width: 88)
-                    .focused($focused)
-                    .onAppear { focused = true }
-                    .onSubmit(submit)
-                if !item.unit.isEmpty {
-                    Text(item.unit)
-                        .font(.system(size: 11.5))
+                Button {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.16)) {
+                        editing = nil
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
                 }
+                .buttonStyle(.plain)
+                .help("收起")
             }
-            .padding(.horizontal, 9)
-            .frame(height: 27)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.black.opacity(0.25) : Color.white)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.12 : 0.06))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.75)
             )
-
-            Button("确认", action: submit)
-                .buttonStyle(BoardButton(primary: true, height: 27, inset: 11))
-                .disabled(amount.trimmed.isEmpty)
-
-            Button {
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.16)) {
-                    editing = nil
-                    amount = ""
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
+            if let error, !amount.isEmpty || submitted == item.id {
+                Text(error).font(.caption).foregroundStyle(.red).padding(.trailing, 100)
             }
-            .buttonStyle(.plain)
-            .help("收起")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.12 : 0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.75)
-        )
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { entryFrame = $0 }
         .padding(.horizontal, 12)
         .padding(.bottom, 10)
     }
@@ -922,7 +1015,7 @@ private struct OrderProgressBar: View {
                     if ratio > 0 {
                         Capsule()
                             .fill(color)
-                            .frame(width: max(6, g.size.width * ratio))
+                            .frame(width: min(g.size.width, max(3, g.size.width * ratio)))
                     }
                 }
         }

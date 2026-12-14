@@ -203,10 +203,13 @@ extension Attachment {
 struct ClientBrandDirectory {
     private let byClient: [String: Set<String>]
 
-    init(_ cards: [Card]) {
+    init(_ cards: [Card], orders: [ProductionOrder] = []) {
         var index: [String: Set<String>] = [:]
         for card in cards {
             index[card.client.trimmed, default: []].insert(card.brand.trimmed)
+        }
+        for order in orders {
+            index[order.client.trimmed, default: []].insert(order.brand.trimmed)
         }
         byClient = index
     }
@@ -426,6 +429,23 @@ struct ShipmentAllocation: Identifiable, Codable, Equatable {
     var notes = ""
 }
 
+extension Double {
+    var inputQty: String {
+        let text = String(self)
+        return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+    }
+
+    static func parseQty(_ text: String) -> Double? {
+        let input = text.trimmed
+        if input.contains(","), input.wholeMatch(of: /[+-]?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?/) == nil {
+            return nil
+        }
+        let clean = input.replacingOccurrences(of: ",", with: "")
+        guard let value = Double(clean), value.isFinite else { return nil }
+        return value
+    }
+}
+
 struct OrderItem: Identifiable, Codable, Equatable {
     var id = UUID().uuidString
     var code = ""
@@ -437,6 +457,19 @@ struct OrderItem: Identifiable, Codable, Equatable {
     var produced = 0.0
     var logs: [ProductionLog] = []
     var allocations: [ShipmentAllocation] = []
+    var pending: Double { max(0, ordered - produced) }
+
+    func productionError(_ text: String, bulk: Bool = false) -> String? {
+        if bulk && text.trimmed.isEmpty { return nil }
+        guard let amount = Double.parseQty(text) else { return "请输入有效数字" }
+        if amount < 0 { return "不能为负数" }
+        if !bulk && amount == 0 { return "须大于零" }
+        if amount > pending && (pending == 0 || amount - pending > min(1e-9, ordered.ulp)) {
+            return "超过待产量"
+        }
+        return nil
+    }
+
     var shipped: Double { allocations.reduce(0) { $0 + $1.quantity } }
     var stock: Double { max(0, produced - shipped) }
     var title: String { [code, spec].filter { !$0.isEmpty }.joined(separator: " · ") }
@@ -473,6 +506,21 @@ struct ProductionOrder: Identifiable, Codable, Equatable {
     var updated = Date()
     var items: [OrderItem] = []
     var links: [CardOrderLink] = []
+    func canRecordProduction(_ values: [String: String]) -> Bool {
+        var hasPositive = false
+        for item in items {
+            guard let text = values[item.id], !text.trimmed.isEmpty else { continue }
+            guard item.productionError(text, bulk: true) == nil else { return false }
+            if let amount = Double.parseQty(text), amount > 0 { hasPositive = true }
+        }
+        return hasPositive
+    }
+
+    var unitLabel: String {
+        let units = Set(items.map { $0.unit.trimmed }.filter { !$0.isEmpty })
+        return units.count > 1 ? "混合单位" : units.first ?? ""
+    }
+
     var total: Double { items.reduce(0) { $0 + $1.ordered } }
     var produced: Double { items.reduce(0) { $0 + $1.produced } }
     var shipped: Double { items.reduce(0) { $0 + $1.shipped } }
