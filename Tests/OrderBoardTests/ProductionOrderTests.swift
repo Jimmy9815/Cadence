@@ -391,3 +391,95 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
         #expect(after.orders.map(\.shipped) == [5, 5])
     }
 }
+
+@Test func shipmentImportStockAggregationAndUndo() throws {
+    try withOrders { db, _ in
+        let item = OrderItem(code: "A", ordered: 10)
+        let order = ProductionOrder(po: "PO", client: "甲", items: [item])
+        func current() throws -> ProductionOrder { try #require(db.snapshot().orders.first) }
+        try db.saveOrder(order, new: true)
+        try db.produce(order.id, quantities: [item.id: 6])
+        let batch = ShipmentBatch(number: "SH1", client: "甲", shippedAt: Date(timeIntervalSince1970: 1700000000),
+                                  sourceName: "明细.csv", sourceHash: "hash", notes: "备注",
+                                  created: Date(timeIntervalSince1970: 1700000001))
+        let before = try current()
+        try db.importShipment(batch, allocations: [(item.id, 3, "ai", "首行"), (item.id, 1, "manual", "")],
+                              in: before, autoProduce: false)
+        let partial = try current()
+        #expect(partial.stock == 2)
+        #expect(partial.shipped == 4)
+        #expect(partial.items.first?.allocations.count == 2)
+        #expect(partial.items.first?.allocations.first { $0.mode == "ai" }?.notes == "首行")
+        #expect(try db.snapshot().batches.first == batch)
+        let next = ShipmentBatch(number: "SH2", client: "甲", shippedAt: .now)
+        #expect(throws: BoardError.self) {
+            try db.importShipment(next, allocations: [(item.id, 1, "ai", "")], in: before, autoProduce: true)
+        }
+        #expect(throws: BoardError.self) {
+            try db.importShipment(next, allocations: [(item.id, 4, "ai", ""), (item.id, 3, "ai", "")],
+                                  in: partial, autoProduce: true)
+        }
+        let rows = [(item.id, 2.0, "ai", ""), (item.id, 4.0, "ai", "")]
+        #expect(throws: BoardError.self) {
+            try db.importShipment(next, allocations: rows, in: partial, autoProduce: false)
+        }
+        #expect(try current() == partial)
+        try db.importShipment(next, allocations: rows, in: partial, autoProduce: true)
+        let full = try current()
+        #expect(full.completedAt != nil)
+        #expect(full.produced == 10 && full.shipped == 10)
+        let logs = try #require(full.items.first?.logs)
+        #expect(logs.count == 2)
+        #expect(logs.first { $0.notes == "出货导入自动补齐 · SH2" }?.delta == 4)
+        try db.undoShipment(next.id, in: full)
+        let undone = try current()
+        #expect(undone.completedAt == nil)
+        #expect(undone.shipped == 4 && undone.produced == 10)
+        #expect(try db.snapshot().batches.count == 1)
+    }
+}
+
+@Test func shipmentImportRejectsInvalidRowsAndRollsBack() throws {
+    try withOrders { db, _ in
+        let item = OrderItem(code: "A", ordered: 1)
+        try db.saveOrder(ProductionOrder(po: "PO", items: [item]), new: true)
+        let order = try #require(db.snapshot().orders.first)
+        let batch = ShipmentBatch(number: "SH", client: "", shippedAt: .now)
+        for value in [0.0, -1, .infinity, .nan] {
+            #expect(throws: BoardError.self) {
+                try db.importShipment(batch, allocations: [(item.id, value, "ai", "")], in: order, autoProduce: true)
+            }
+        }
+        #expect(throws: BoardError.self) {
+            try db.importShipment(batch, allocations: [], in: order, autoProduce: true)
+        }
+        #expect(throws: BoardError.self) {
+            try db.importShipment(batch, allocations: [(item.id, 1, "ai", ""), ("other", 1, "ai", "")],
+                                  in: order, autoProduce: true)
+        }
+        #expect(try db.snapshot().orders.first == order)
+        #expect(try db.snapshot().batches.isEmpty)
+        var archived = order
+        archived.archived = true
+        try db.saveOrder(archived)
+        let saved = try #require(db.snapshot().orders.first)
+        #expect(throws: BoardError.self) {
+            try db.importShipment(batch, allocations: [(item.id, 1, "ai", "")], in: saved, autoProduce: true)
+        }
+    }
+}
+
+@Test func shipmentImportSnapsFractionalProductionToOrdered() throws {
+    try withOrders { db, _ in
+        let item = OrderItem(code: "A", ordered: 0.3)
+        try db.saveOrder(ProductionOrder(po: "PO", items: [item]), new: true)
+        let order = try #require(db.snapshot().orders.first)
+        let batch = ShipmentBatch(number: "SH", client: "", shippedAt: .now)
+        try db.importShipment(batch, allocations: [(item.id, 0.1, "ai", ""), (item.id, 0.2, "ai", "")],
+                              in: order, autoProduce: true)
+        let updated = try #require(db.snapshot().orders.first)
+        #expect(updated.produced == item.ordered)
+        #expect(updated.completedAt != nil)
+        try updated.items.first?.validate()
+    }
+}

@@ -2,6 +2,7 @@ import SwiftUI
 
 enum OrderDialog {
     case upload, uploadFile(URL), header(ProductionOrder?), item(ProductionOrder, OrderItem?), bulk(ProductionOrder)
+    case shipmentImport(ProductionOrder)
     case logs(String), batches(String), archive
 }
 
@@ -81,6 +82,8 @@ struct OrderDialogs: View {
             OrderImportSheet(store: store)
         case .uploadFile(let url):
             OrderImportSheet(store: store, initialURL: url)
+        case .shipmentImport(let order):
+            ShipmentImportSheet(store: store, order: order)
         case .header(let order):
             OrderEditor(store: store, original: order)
         case let .item(order, item):
@@ -171,6 +174,10 @@ struct OrderDialogs: View {
                                 }
                                 .buttonStyle(BoardButton(height: 26, inset: 9))
                             }
+                        }
+                        let detail = [batch.sourceName ?? "", batch.notes].filter { !$0.trimmed.isEmpty }.joined(separator: " · ")
+                        if !detail.isEmpty {
+                            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(detail)
                         }
                         VStack(spacing: 5) {
                             ForEach(order?.items ?? []) { item in

@@ -253,3 +253,81 @@ struct DeepSeekImportTests {
         #expect(recovered.orders.first?.items.map(\.code) == ["A", "B", "A"])
     }
 }
+
+extension DeepSeekImportTests {
+    @Test func shipmentMatchingAndFiltering() async throws {
+        let order = ProductionOrder(po: "P1", client: "甲", brand: "品牌A", items: [
+            OrderItem(id: "first", code: "ABC", spec: "M", ordered: 20, unit: "PCS", produced: 5),
+            OrderItem(id: "second", code: "ABC", spec: "L", ordered: 10)
+        ])
+        let api = service("""
+        ```json
+        {"batchNumber":123,"shippedAt":"2026-12-14","notes":"加急","warnings":"核对","lines":[
+        {"itemID":"first","quantity":"3 PCS","po":"p1","notes":"包装","confidence":"high"},
+        {"itemID":"foreign","code":" ＡＢＣ ","spec":"l","quantity":2},
+        {"code":"abc","spec":"M","quantity":1},
+        {"code":"ABC","quantity":4},{"itemID":"unknown","spec":"XXL","quantity":5},
+        {"quantity":0},{"quantity":-1},{"quantity":true},{"quantity":"NaN"},
+        {"po":"P2","itemID":"first","quantity":8}]}
+        ```
+        """) { request in
+            let data = try #require(request.httpBody)
+            let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let messages = try #require(body["messages"] as? [[String: String]])
+            let input = try #require(messages.last?["content"])
+            for token in ["P1", "甲", "品牌A", "first", "second", "remaining", "produced", "shipped",
+                          "ordered", "出货.csv", "双转 PCS", "原始明细"] {
+                #expect(input.contains(token))
+            }
+        }
+        let result = try await api.parseShipmentText("原始明细", order: order, fileName: "出货.csv", instruction: "双转 PCS")
+        let lines = result.shipment.lines
+        #expect(result.shipment.batchNumber == "123")
+        #expect(result.shipment.shippedAt == OrderImportParser.date("2026-12-14", date1904: false))
+        #expect(result.shipment.notes == "加急")
+        #expect(lines.map(\.matchedItemID) == ["first", "second", "first", nil, nil])
+        #expect(lines.allSatisfy { $0.included })
+        #expect(lines.first?.unit == "PCS")
+        #expect(lines.first?.notes == "包装")
+        #expect(lines.first?.confidence == "high")
+        #expect(result.warnings.count == 6)
+        #expect(result.warnings.last?.contains("P2") == true)
+        var drafts = lines.map(ShipmentDraftLine.init)
+        #expect(!ShipmentReview(drafts, order: order).valid)
+        drafts[3].included = false
+        drafts[4].included = false
+        drafts[2].amount = "4"
+        let review = ShipmentReview(drafts, order: order)
+        #expect(review.valid && review.shortage == 4)
+        #expect(review.total == 9)
+        drafts[2].amount = "18"
+        #expect(ShipmentReview(drafts, order: order).excessive == ["first"])
+        drafts[2].amount = "nan"
+        #expect(!ShipmentReview(drafts, order: order).valid)
+    }
+
+    @Test func shipmentSheetRetryPreservesOrderAndWarnings() async throws {
+        let api = service(#"{"batchNumber":"A","lines":[{"code":"X","quantity":1}],"warnings":["核对"]}"#) { request in
+            if String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("Sheet: bad") {
+                throw BoardError("网络异常")
+            }
+        }
+        let sheets = ["first", "bad", "last"].map { ImportSheet(name: $0, rows: [["数据"]]) }
+        let result = try await api.parseShipmentSheets(sheets, order: ProductionOrder(po: "PO"))
+        #expect(result.failures.map(\.index) == [1])
+        #expect(result.shipment.lines.count == 2)
+        let retry = service("""
+        {"batchNumber":"B","shippedAt":"2026-12-12","notes":"补充","lines":[{"quantity":2}],"warnings":["核对","提示"]}
+        """) { request in
+            #expect(String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("Sheet: bad"))
+        }
+        let recovered = try await retry.retryFailedShipment(result) { _, total in #expect(total == 1) }
+        #expect(recovered.failures.isEmpty)
+        #expect(recovered.shipment.lines.map(\.quantity) == [1, 2, 1])
+        #expect(recovered.shipment.lines.first?.id == result.shipment.lines.first?.id)
+        #expect(recovered.shipment.batchNumber == "A")
+        #expect(recovered.shipment.shippedAt != nil)
+        #expect(recovered.shipment.notes == "补充")
+        #expect(recovered.warnings == ["核对", "提示"])
+    }
+}

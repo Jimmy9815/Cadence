@@ -777,6 +777,49 @@ extension Database {
         }
     }
 
+    func importShipment(_ batch: ShipmentBatch,
+                        allocations: [(itemID: String, quantity: Double, mode: String, notes: String)],
+                        in order: ProductionOrder, autoProduce: Bool) throws {
+        try transaction {
+            try checkVersion(order)
+            guard !order.archived else { throw BoardError("归档订单不能导入出货。") }
+            guard !allocations.isEmpty else { throw BoardError("请选择出货明细。") }
+            var totals: [String: Double] = [:]
+            for line in allocations {
+                guard line.quantity.isFinite, line.quantity > 0 else { throw BoardError("出货数量须为正数。") }
+                totals[line.itemID, default: 0] += line.quantity
+            }
+            for (id, quantity) in totals {
+                guard let (ordered, produced, shipped) = try query("""
+                    SELECT ordered_qty,produced_qty,COALESCE(SUM(quantity),0) FROM production_order_items i
+                    JOIN production_orders o ON o.id=i.order_id
+                    LEFT JOIN shipment_allocations a ON a.order_item_id=i.id
+                    WHERE i.id=? AND i.order_id=? AND o.archived=0 GROUP BY i.id
+                    """, args: [id, order.id], { ($0.number(0), $0.number(1), $0.number(2)) }).first else {
+                    throw BoardError("明细不属于当前订单或订单已归档。")
+                }
+                let total = shipped + quantity
+                guard total.isFinite, total <= ordered + 1e-9 else {
+                    throw BoardError("累计出货量超过订购数量，请核对欠货量。")
+                }
+                if total > produced + 1e-9 {
+                    guard autoProduce else { throw BoardError("现货不足，请先录入产量或勾选自动补齐。") }
+                    let target = abs(ordered - total) <= 1e-9 ? ordered : total
+                    try run("UPDATE production_order_items SET produced_qty=? WHERE id=?", target, id)
+                    try requireChange()
+                    try insertLog(ProductionLog(delta: total - produced, notes: "出货导入自动补齐 · \(batch.number)"),
+                                  order.id, id)
+                }
+            }
+            try insertBatch(batch)
+            for line in allocations {
+                try allocate(ShipmentAllocation(batchID: batch.id, quantity: line.quantity,
+                                                mode: line.mode, notes: line.notes), line.itemID)
+            }
+            try touch(order.id)
+        }
+    }
+
     func shipStock(_ order: ProductionOrder, itemID: String) throws {
         try transaction {
             try checkVersion(order)

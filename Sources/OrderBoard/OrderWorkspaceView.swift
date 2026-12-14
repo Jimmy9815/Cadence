@@ -626,7 +626,6 @@ private struct OrderSection: View {
     @ViewState private var drafts: [String: String] = [:]
     @ViewState private var shipment: OrderItem?
     @ViewState private var submitted: String?
-    @ViewState private var p2 = false
     @FocusState private var focused: String?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -732,11 +731,6 @@ private struct OrderSection: View {
         } message: { item in
             Text("款号：\(item.title)\n本次出货：\(item.stock.qty) \(item.unit)")
         }
-        .alert("导入出货", isPresented: $p2) {
-            Button("知道了") {}
-        } message: {
-            Text("批量导入将在 P2 上线，目前可点击「发出现货」逐项出货。")
-        }
     }
 
     private var header: some View {
@@ -784,7 +778,8 @@ private struct OrderSection: View {
                         store.orderDialog = .batches(order.id)
                     }
                     .buttonStyle(BoardButton(height: 27, inset: 9))
-                    Button("导入出货 (P2)") { p2 = true }
+                    Button("导入出货") { store.orderDialog = .shipmentImport(order) }
+                        .disabled(order.archived || order.items.isEmpty)
                         .buttonStyle(BoardButton(height: 27, inset: 9))
                 } else {
                     Button("产量记录 (\(order.items.reduce(0) { $0 + $1.logs.count }))") {
