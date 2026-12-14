@@ -51,6 +51,14 @@ final class AppPreferences {
     static let upcomingOptions = [3, 7, 14]
     private let defaults: UserDefaults
 
+    var aiImportEnabled: Bool { didSet { defaults.set(aiImportEnabled, forKey: "aiImportEnabled") } }
+    var deepSeekBaseURL: String { didSet { defaults.set(deepSeekBaseURL, forKey: "deepSeekBaseURL") } }
+    var deepSeekModel: String { didSet { defaults.set(deepSeekModel, forKey: "deepSeekModel") } }
+
+    func deepSeekService(key: DeepSeekKey) -> DeepSeekService {
+        DeepSeekService(apiKey: key.value, baseURL: deepSeekBaseURL, model: deepSeekModel)
+    }
+
     var productionExpanded: Bool { didSet { defaults.set(productionExpanded, forKey: "productionExpanded") } }
     var shippingExpanded: Bool { didSet { defaults.set(shippingExpanded, forKey: "shippingExpanded") } }
     var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
@@ -86,6 +94,9 @@ final class AppPreferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        aiImportEnabled = defaults.object(forKey: "aiImportEnabled") as? Bool ?? true
+        deepSeekBaseURL = defaults.string(forKey: "deepSeekBaseURL") ?? DeepSeekService.defaultURL
+        deepSeekModel = defaults.string(forKey: "deepSeekModel") ?? DeepSeekService.defaultModel
         productionExpanded = defaults.object(forKey: "productionExpanded") as? Bool ?? true
         shippingExpanded = defaults.bool(forKey: "shippingExpanded")
         appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system

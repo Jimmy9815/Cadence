@@ -7,10 +7,18 @@ struct OrderImportSheet: View {
     @ViewState private var sheets: [ImportSheet] = []
     @ViewState private var index = 0
     @ViewState private var mapping = OrderMapping()
-    @ViewState private var draft = ProductionOrder()
+    @ViewState private var drafts: [ProductionOrder] = []
+    @ViewState private var active = 0
+    @ViewState private var excluded: Set<String> = []
+    @ViewState private var modes: [String: OrderImportMode] = [:]
+    @ViewState private var targets: [String: String] = [:]
     @ViewState private var expanded = false
-    @ViewState private var mode = OrderImportMode.create
-    @ViewState private var targetID = ""
+    @ViewState private var paste = false
+    @ViewState private var pasted = ""
+    @ViewState private var instruction = ""
+    @ViewState private var usedAI = false
+    @ViewState private var warnings: [String] = []
+    @ViewState private var operation: Task<Void, Never>?
     @ViewState private var generate = true
     @ViewState private var busy = false
     @ViewState private var targeted = false
@@ -22,30 +30,38 @@ struct OrderImportSheet: View {
     @ViewState private var inferred = ProductionOrder()
     @Environment(\.colorScheme) private var colorScheme
 
-    private var matches: [ProductionOrder] {
-        store.data.orders.filter { $0.po.trimmed.caseInsensitiveCompare(draft.po.trimmed) == .orderedSame }
+    private var draft: ProductionOrder {
+        get { drafts[active] }
+        nonmutating set { drafts[active] = newValue }
     }
-    private var existing: ProductionOrder? { matches.first { $0.id == targetID } ?? matches.first }
-    private var valid: Bool { !draft.po.trimmed.isEmpty && !draft.items.isEmpty && !busy }
+    private var selected: [ProductionOrder] { drafts.filter { !excluded.contains($0.id) } }
+    private var mode: OrderImportMode { modes[draft.id] ?? .create }
+    private func matches(_ order: ProductionOrder) -> [ProductionOrder] {
+        store.data.orders.filter { $0.po.trimmed.caseInsensitiveCompare(order.po.trimmed) == .orderedSame }
+    }
+    private func existing(_ order: ProductionOrder) -> ProductionOrder? {
+        let options = matches(order)
+        return options.first { $0.id == targets[order.id] } ?? options.first
+    }
+    private var valid: Bool {
+        !busy && !selected.isEmpty && selected.allSatisfy { !$0.po.trimmed.isEmpty && !$0.items.isEmpty }
+    }
 
     var body: some View {
-        BoardDialog(changed: !sheets.isEmpty, canSave: valid, save: save, close: { store.orderDialog = nil }) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sheets.isEmpty ? "导入新订单" : "自动整理预览")
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(sheets.isEmpty ? "选择或拖入采购单表格，系统将自动识别型号、规格与数量" : "核对表头信息与明细列后即可一键生成订单页面")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
+        BoardDialog(changed: !drafts.isEmpty || !pasted.isEmpty, canSave: valid, save: save, close: { store.orderDialog = nil }) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(drafts.isEmpty ? "导入新订单" : "自动整理预览").font(.headline)
+                    if busy { ProgressView().controlSize(.small) }
                     Spacer()
-                    if !sheets.isEmpty {
-                        Button("重新选择文件", action: choose)
-                            .buttonStyle(BoardButton(height: 28, inset: 10))
-                            .disabled(busy)
+                    if !drafts.isEmpty {
+                        Button(paste ? "修改文本" : "重新选择文件") {
+                            if paste { drafts = []; message = "" } else { choose() }
+                        }
+                        .buttonStyle(BoardButton(height: 28, inset: 10))
+                        .disabled(busy)
                     }
-                    Button("取消") { store.orderDialog = nil }
+                    Button("取消") { operation?.cancel(); store.orderDialog = nil }
                         .buttonStyle(BoardButton(height: 28, inset: 10))
                 }
 
@@ -63,16 +79,55 @@ struct OrderImportSheet: View {
                     .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
-                if sheets.isEmpty { upload } else { preview }
+                Group {
+                    if drafts.isEmpty { input } else { preview }
+                }
+                .disabled(busy)
             }
             .padding(22)
-            .frame(width: sheets.isEmpty ? 500 : 820)
+            .frame(width: drafts.isEmpty ? 500 : 820)
+            .onDisappear { operation?.cancel() }
             .onAppear {
                 if !loadedInitial, let url = initialURL {
                     loadedInitial = true
                     load(url)
                 }
             }
+        }
+    }
+
+    private var instructions: some View {
+        TextField("拆分 / 整理指令（可选） · 按交期拆单 / 双转 PCS / 只保留 FX1", text: $instruction)
+            .dialogField()
+    }
+
+    private var input: some View {
+        VStack(spacing: 12) {
+            Picker("", selection: $paste) {
+                Text("上传表格").tag(false)
+                Text("粘贴文本").tag(true)
+            }
+            .labelsHidden().pickerStyle(.segmented)
+            .onChange(of: paste) { message = "" }
+            instructions
+            if paste {
+                TextEditor(text: $pasted)
+                    .font(.body).frame(height: 160).padding(6)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(alignment: .topLeading) {
+                        if pasted.isEmpty {
+                            Text("粘贴微信、邮件或表格文本").foregroundStyle(.secondary)
+                                .padding(10).allowsHitTesting(false)
+                        }
+                    }
+                Button("AI 识别订单", action: reorganize)
+                    .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
+                    .disabled(pasted.trimmed.isEmpty)
+            } else { upload }
+            Text(paste || store.preferences.aiImportEnabled
+                 ? "AI 解析会将原文、指令及客户和品牌名录发送至配置的 API。"
+                 : "当前使用本地列映射，整理指令仅在 AI 解析时生效。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -153,33 +208,62 @@ struct OrderImportSheet: View {
     private var preview: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(busy ? "正在整理…" : "\(fileName) · 识别 \(draft.items.count) 项 · 共 \(draft.total.qty)")
-                    .badge(draft.items.isEmpty ? .orange : .green)
-                    .lineLimit(1)
+                let count = drafts.reduce(0) { $0 + $1.items.count }
+                Text(usedAI ? "AI 识别 · \(drafts.count) 张订单 · 共 \(count) 项" : "本地规则")
+                    .badge(usedAI ? .green : .blue)
+                Text("\(fileName) · \(draft.items.count) 项 · 共 \(draft.total.qty)")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                Button(expanded ? "收起列映射" : "调整列映射") { expanded.toggle() }
+                if !sheets.isEmpty {
+                    Button(expanded ? "收起列映射" : "调整列映射（本地规则）") {
+                        if usedAI { selectSheet(0) }
+                        expanded.toggle()
+                    }
                     .buttonStyle(BoardButton(height: 27, inset: 10))
+                }
             }
-
+            HStack {
+                instructions
+                Button("AI 重新整理", action: reorganize)
+                    .buttonStyle(BoardButton(height: 28, inset: 10))
+            }
+            if drafts.count > 1 { switches }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    if !warnings.isEmpty {
+                        Text(warnings.joined(separator: "\n")).font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
                     if expanded { mappingPanel }
 
-                    OrderHeaderFields(order: $draft)
-                        .onChange(of: draft.client) { applyTemplate() }
-                        .onChange(of: draft.po) { mode = .create; targetID = "" }
+                    let current = draft
+                    OrderHeaderFields(order: Binding(get: {
+                        drafts.first { $0.id == current.id } ?? current
+                    }, set: { updated in
+                        guard let position = drafts.firstIndex(where: { $0.id == updated.id }) else { return }
+                        if drafts[position].po != updated.po {
+                            modes[updated.id] = nil
+                            targets[updated.id] = nil
+                        }
+                        drafts[position] = updated
+                    }))
+                    .id(current.id)
+                    .onChange(of: current.client) { applyTemplate() }
 
-                    if let existing {
+                    if let existing = existing(current) {
+                        let matches = matches(current)
                         HStack(spacing: 8) {
                             Label("PO 已存在", systemImage: "exclamationmark.circle.fill")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.orange)
                             choice(existing.client + (existing.archived ? " · 归档" : " · 进行中"),
                                    matches.map { "\($0.client) · \($0.created.formatted()) · \($0.items.count) 项" }) {
-                                targetID = matches[$0].id
+                                targets[current.id] = matches[$0].id
                             }
                             choice(mode.rawValue, OrderImportMode.allCases.map(\.rawValue)) {
-                                mode = OrderImportMode.allCases[$0]
+                                modes[current.id] = OrderImportMode.allCases[$0]
                             }
                             if existing.archived && mode != .create {
                                 Text("将恢复到侧边栏").font(.caption).foregroundStyle(.secondary)
@@ -245,9 +329,29 @@ struct OrderImportSheet: View {
                     .foregroundStyle(.secondary)
                     .onTapGesture { generate.toggle() }
                 Spacer()
-                Button("生成订单页面", action: save)
+                Button(drafts.count > 1 ? "生成 \(selected.count) 个订单" : "生成订单页面", action: save)
                     .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
                     .disabled(!valid)
+            }
+        }
+    }
+
+    private var switches: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                ForEach(Array(drafts.enumerated()), id: \.element.id) { position, order in
+                    HStack(spacing: 6) {
+                        Toggle("", isOn: Binding(get: { !excluded.contains(order.id) }, set: { include in
+                            if include { excluded.remove(order.id) } else { excluded.insert(order.id) }
+                        })).labelsHidden().toggleStyle(BoardCheckbox())
+                        let title = order.po.trimmed.isEmpty ? "待填 PO" : order.po
+                        Button("\(title) · \(order.items.count) 项") { active = position }
+                            .buttonStyle(.plain)
+                    }
+                    .padding(8)
+                    .background((active == position ? Color.accentColor : .secondary).opacity(0.13),
+                                in: RoundedRectangle(cornerRadius: 8))
+                }
             }
         }
     }
@@ -318,32 +422,87 @@ struct OrderImportSheet: View {
     }
 
     private func load(_ url: URL) {
+        guard !busy else { return }
         busy = true
         message = ""
-        Task {
+        operation = Task {
             defer { busy = false }
             do {
-                sheets = try await Task.detached { try OrderImportParser.parse(url) }.value
+                let parsed = try await Task.detached { try OrderImportParser.parse(url) }.value
+                try Task.checkCancellation()
+                sheets = parsed
                 fileName = url.deletingPathExtension().lastPathComponent
                 expanded = false
+                if store.preferences.aiImportEnabled {
+                    let key = DeepSeekKey.resolve()
+                    if key.source != .none {
+                        await recognize(key, fallback: true)
+                        return
+                    }
+                }
                 selectSheet(0)
             } catch { message = error.localizedDescription }
         }
     }
 
+    private func reorganize() {
+        guard !busy else { return }
+        busy = true
+        message = ""
+        operation = Task {
+            defer { busy = false }
+            await recognize(.resolve(), fallback: false)
+        }
+    }
+
+    private func recognize(_ key: DeepSeekKey, fallback: Bool) async {
+        do {
+            let service = store.preferences.deepSeekService(key: key)
+            let directory = ClientBrandDirectory(store.data.cards)
+            let clients = Set(directory.clients + store.data.orders.map { $0.client.trimmed })
+            let brands = Set(directory.brands(for: "") + store.data.orders.map { $0.brand.trimmed })
+            let source = sheets
+            let text = paste ? pasted : await Task.detached { DeepSeekService.serializeSheets(source) }.value
+            try Task.checkCancellation()
+            let result = try await service.parseOrders(text, fileName: fileName, instruction: instruction,
+                                                       clients: clients.subtracting([""]).sorted(),
+                                                       brands: brands.subtracting([""]).sorted())
+            try Task.checkCancellation()
+            reset(result.orders, ai: true)
+            warnings = result.warnings
+            expanded = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            message = "AI 解析失败 · " + error.localizedDescription
+            if fallback {
+                selectSheet(0)
+                message += " 已切换至本地规则。"
+            }
+        }
+    }
+
+    private func reset(_ orders: [ProductionOrder], ai: Bool) {
+        active = 0
+        drafts = orders
+        usedAI = ai
+        warnings = []
+        excluded = []
+        targets = [:]
+        modes = [:]
+    }
+
     private func selectSheet(_ i: Int) {
         index = i
         mapping = OrderMapping.detect(sheets[i])
-        draft = OrderImportParser.preview(sheets[i], mapping)
-        inferred = draft
-        targetID = ""
-        mode = .create
+        inferred = OrderImportParser.preview(sheets[i], mapping)
+        reset([inferred], ai: false)
         if draft.po.isEmpty { draft.po = fileName }
         appliedClient = ""
         applyTemplate()
     }
 
     private func applyTemplate() {
+        guard !usedAI, !drafts.isEmpty else { return }
         let client = draft.client.trimmed
         guard !client.isEmpty, client != appliedClient,
               let saved = store.data.templates.first(where: { $0.client == client && $0.kind == "order" }) else { return }
@@ -364,13 +523,21 @@ struct OrderImportSheet: View {
 
     private func save() {
         guard valid else { return }
-        var id = draft.id
+        let orders = selected
+        var firstID = ""
         if store.change({ db in
-            let template = draft.client.trimmed.isEmpty ? nil : try mapping.template(client: draft.client, sheet: sheets[index])
-            id = try db.importOrder(draft, existing: existing, mode: mode, template: template, generate: generate)
+            try db.transaction {
+                for order in orders {
+                    let template = usedAI || order.client.trimmed.isEmpty ? nil
+                        : try mapping.template(client: order.client, sheet: sheets[index])
+                    let id = try db.importOrder(order, existing: existing(order), mode: modes[order.id] ?? .create,
+                                                template: template, generate: generate)
+                    if firstID.isEmpty { firstID = id }
+                }
+            }
         }) {
             store.orderDialog = nil
-            store.selectOrder(id)
+            store.selectOrder(firstID)
         }
     }
 }

@@ -2,11 +2,13 @@ import SwiftUI
 
 enum SettingsPage: String, CaseIterable {
     case general = "通用"
+    case ai = "AI 解析"
     case boards = "看板与归档"
     case notifications = "通知与提醒"
 
     var icon: String {
         switch self {
+        case .ai: "sparkles"
         case .general: "gearshape"
         case .boards: "rectangle.3.group"
         case .notifications: "bell"
@@ -15,6 +17,7 @@ enum SettingsPage: String, CaseIterable {
 
     var detail: String {
         switch self {
+        case .ai: "配置 DeepSeek API 与订单智能结构化解析。"
         case .general: "管理外观模式、默认启动视图与系统集成。"
         case .boards: "统一配置各看板自动归档规则、归档库与阶段。"
         case .notifications: "配置交期系统通知时间与菜单栏临期范围。"
@@ -101,6 +104,7 @@ struct SettingsView: View {
                     }
 
                     switch page {
+                    case .ai: ai
                     case .general: general
                     case .boards: boards
                     case .notifications: notifications
@@ -210,6 +214,92 @@ struct SettingsView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(hairline, lineWidth: 0.75)
         )
+    }
+
+    @ViewState private var customKey = ""
+    @ViewState private var keyStatus = ""
+    @ViewState private var configured = false
+    @ViewState private var testing = false
+    @ViewState private var feedback = ""
+
+    private func refreshKey() {
+        let key = DeepSeekKey.resolve()
+        configured = key.source != .none
+        keyStatus = switch key.source {
+        case .keychain: "已使用自定义 Key · \(key.maskedKey)"
+        case .localFile: "已复用本机配置 (~/.config/codexquota/deepseek.json) · \(key.maskedKey)"
+        case .environment: "已使用环境变量 DEEPSEEK_API_KEY · \(key.maskedKey)"
+        case .none: "未配置 API Key"
+        }
+    }
+
+    private func updateKey(_ value: String) {
+        do {
+            try DeepSeekKey.save(value)
+            customKey = ""
+            feedback = ""
+            refreshKey()
+        } catch { feedback = error.localizedDescription }
+    }
+
+    private var ai: some View {
+        @Bindable var preferences = store.preferences
+        return Group {
+            card("智能导入") {
+                settingRow("导入订单时默认使用 AI 解析", subtitle: "关闭或无 Key 时使用本地列映射。") {
+                    Toggle("", isOn: $preferences.aiImportEnabled).toggleStyle(.switch)
+                }
+            }
+            card("DeepSeek API", subtitle: "AI 解析会将订单内容、整理指令及客户和品牌名录发送至下方服务。") {
+                settingRow("API Key", subtitle: keyStatus, statusDot: configured ? .green : .orange) {
+                    EmptyView()
+                }
+                rowDivider
+                SecureField("留空则自动复用本机 deepseek.json", text: $customKey)
+                HStack {
+                    Button("保存 Key") { updateKey(customKey) }.disabled(customKey.trimmed.isEmpty)
+                    Button("清除自定义 Key") { updateKey("") }
+                }
+                .padding(.top, 8)
+                rowDivider
+                settingRow("Base URL") {
+                    TextField(DeepSeekService.defaultURL, text: $preferences.deepSeekBaseURL).frame(width: 285)
+                }
+                rowDivider
+                settingRow("模型") {
+                    HStack {
+                        TextField(DeepSeekService.defaultModel, text: $preferences.deepSeekModel).frame(width: 200)
+                        Menu("切换") {
+                            ForEach([DeepSeekService.defaultModel, "deepseek-reasoner"], id: \.self) { model in
+                                Button(model) { preferences.deepSeekModel = model }
+                            }
+                        }
+                    }
+                }
+                rowDivider
+                HStack {
+                    Button(testing ? "测试中…" : "测试连接") {
+                        refreshKey()
+                        let service = preferences.deepSeekService(key: .resolve())
+                        testing = true
+                        feedback = ""
+                        Task {
+                            defer { testing = false }
+                            do {
+                                try await service.testConnection()
+                                feedback = "连接成功"
+                            } catch { feedback = "连接失败 · " + error.localizedDescription }
+                        }
+                    }
+                    .disabled(!customKey.isEmpty)
+                    Text(customKey.isEmpty ? feedback : "请先保存 Key").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(testing)
+            .onAppear { refreshKey() }
+            .onChange(of: preferences.deepSeekBaseURL) { feedback = "" }
+            .onChange(of: preferences.deepSeekModel) { feedback = "" }
+        }
     }
 
     // MARK: - 1. 通用
