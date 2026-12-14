@@ -333,7 +333,7 @@ extension DeepSeekImportTests {
 }
 
 extension DeepSeekImportTests {
-    @Test func shipmentMatchesMultiplePOsAndKeepsUnknownLines() async throws {
+    @Test func shipmentMatchesMultiplePOsAndFiltersUnknownPOs() async throws {
         let first = ProductionOrder(po: "P1", items: [OrderItem(id: "a", code: "X", ordered: 6, produced: 3)])
         let second = ProductionOrder(po: "P2", items: [
             OrderItem(id: "b", code: "X", ordered: 8, produced: 1),
@@ -354,18 +354,13 @@ extension DeepSeekImportTests {
         }
         let result = try await api.parseShipmentText("多 PO", orders: orders, defaultOrderID: first.id)
         let lines = result.shipment.lines
-        #expect(lines.map(\.matchedOrderID) == [first.id, second.id, nil, first.id])
-        #expect(lines.map(\.matchedItemID) == ["a", "b", nil, "a"])
-        #expect(result.warnings == ["PO P3 未找到对应进行中订单"])
-        var rows = lines.map(ShipmentDraftLine.init)
-        #expect(!ShipmentReview(rows, orders: orders).valid)
-        rows[2].included = false
+        #expect(lines.map(\.matchedOrderID) == [first.id, second.id, first.id])
+        #expect(lines.map(\.matchedItemID) == ["a", "b", "a"])
+        #expect(result.warnings == ["PO P3 未找到对应进行中订单，已过滤"])
+        let rows = lines.map(ShipmentDraftLine.init)
         let review = ShipmentReview(rows, orders: orders)
         #expect(review.valid && review.orderIDs.count == 2)
         #expect(review.total == 9 && review.shortage == 5)
-        rows[2].included = true
-        rows[2].target = rows[0].target
-        #expect(!ShipmentReview(rows, orders: orders).valid)
 
         let ambiguous = service(#"{"lines":[{"code":"X","quantity":1},{"code":"Y","quantity":1}]}"#)
         let fallback = try await ambiguous.parseShipmentText("无 PO", orders: orders)
