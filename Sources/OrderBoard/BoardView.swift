@@ -54,10 +54,14 @@ struct BoardView: View {
     @ViewState private var tag = ""
     @ViewState private var editor: Card?
     @ViewState private var archive: ArchiveFilters?
+    @ViewState private var orderSearchFocusTick = 0
     @FocusState private var searchFocused: Bool
 
     private var workspaceTitle: String {
-        store.section == .boards ? (store.board?.name ?? "看板") : store.section.title
+        if store.section == .boards {
+            return store.board?.name ?? "看板"
+        }
+        return store.selectedOrder?.po ?? store.section.title
     }
 
     private var hairline: Color {
@@ -158,11 +162,14 @@ struct BoardView: View {
                             naming = .stage(boardID, stage)
                         }).id(settingsID)
                     } else if store.section == .orders {
-                        OrderWorkspaceView(store: store, openCard: openCard).id(store.selectedOrder?.id)
+                        OrderWorkspaceView(store: store, openCard: openCard, searchFocusTick: orderSearchFocusTick)
+                            .id(store.selectedOrder?.id)
                     } else {
                         boardContent
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .disabled(showingDialog)
@@ -178,9 +185,15 @@ struct BoardView: View {
                 Button("设置") { openSettings() }
                     .keyboardShortcut(",", modifiers: .command)
                     .disabled(showingDialog)
-                Button("聚焦搜索") { searchFocused = true }
+                Button("聚焦搜索") {
+                    if store.section == .orders {
+                        orderSearchFocusTick += 1
+                    } else {
+                        searchFocused = true
+                    }
+                }
                     .keyboardShortcut("f", modifiers: .command)
-                    .disabled(showingDialog || store.showingSettings || store.section == .orders)
+                    .disabled(showingDialog || store.showingSettings || (store.section == .orders && store.selectedOrder == nil))
             }
             .hidden()
             .accessibilityHidden(true)

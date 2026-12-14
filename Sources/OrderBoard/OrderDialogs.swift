@@ -1,18 +1,54 @@
 import SwiftUI
 
 enum OrderDialog {
-    case upload, header(ProductionOrder?), item(ProductionOrder, OrderItem?), bulk(ProductionOrder)
+    case upload, uploadFile(URL), header(ProductionOrder?), item(ProductionOrder, OrderItem?), bulk(ProductionOrder)
     case logs(String), batches(String), archive
+}
+
+private struct FieldGroup<Content: View>: View {
+    let label: String
+    var required: Bool = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 3) {
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                if required {
+                    Text("*")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.red)
+                }
+            }
+            content()
+        }
+    }
 }
 
 struct OrderHeaderFields: View {
     @Binding var order: ProductionOrder
+
     var body: some View {
-        HStack {
-            TextField("PO 号（必填）", text: $order.po).dialogField()
-            TextField("客户", text: $order.client).dialogField()
-            TextField("品牌", text: $order.brand).dialogField()
-            BoardDatePicker(selection: $order.due)
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                FieldGroup(label: "PO 号", required: true) {
+                    TextField("例如 PO-2026-001", text: $order.po).dialogField()
+                }
+                FieldGroup(label: "客户") {
+                    TextField("客户名称", text: $order.client).dialogField()
+                }
+            }
+            HStack(spacing: 12) {
+                FieldGroup(label: "品牌") {
+                    TextField("品牌名称", text: $order.brand).dialogField()
+                }
+                FieldGroup(label: "交期") {
+                    BoardDatePicker(selection: $order.due)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         }
     }
 }
@@ -25,23 +61,49 @@ struct OrderDialogs: View {
 
     var body: some View {
         switch dialog {
-        case .upload: OrderImportSheet(store: store)
-        case .header(let order): OrderEditor(store: store, original: order)
-        case let .item(order, item): ItemEditor(store: store, order: order, original: item)
-        case .bulk(let order): BulkProduction(store: store, order: order)
+        case .upload:
+            OrderImportSheet(store: store)
+        case .uploadFile(let url):
+            OrderImportSheet(store: store, initialURL: url)
+        case .header(let order):
+            OrderEditor(store: store, original: order)
+        case let .item(order, item):
+            ItemEditor(store: store, order: order, original: item)
+        case .bulk(let order):
+            BulkProduction(store: store, order: order)
         case .archive:
-            list("订单归档库", empty: store.archivedOrders.isEmpty) {
+            list("订单归档库", subtitle: "已归档的订单可随时恢复到侧边栏", empty: store.archivedOrders.isEmpty, emptyText: "暂无已归档的订单") {
                 ForEach(store.archivedOrders) { order in
-                    HStack {
-                        Text(order.po).bold()
-                        Text(order.client).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("恢复到侧边栏") { store.archiveOrder(order, restore: true) }
-                        Button("永久删除") { deleting = order }
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(order.po).font(.system(size: 13, weight: .semibold))
+                                if !order.client.isEmpty {
+                                    Text(order.client).badge(.blue)
+                                }
+                            }
+                            Text("共 \(order.items.count) 项 · 制作 \(orderPercent(order.produced, order.total)) · 出货 \(orderPercent(order.shipped, order.total))")
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Button("恢复到侧边栏") {
+                            store.archiveOrder(order, restore: true)
+                        }
+                        .buttonStyle(BoardButton(height: 27, inset: 10))
+                        Button {
+                            deleting = order
+                        } label: {
+                            Text("永久删除").foregroundStyle(.red)
+                        }
+                        .buttonStyle(BoardButton(height: 27, inset: 10))
                     }
-                    Divider()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
-            }.alert("永久删除「\(deleting?.po ?? "")」？", isPresented: Binding(
+            }
+            .alert("永久删除「\(deleting?.po ?? "")」？", isPresented: Binding(
                 get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { order in
                     Button("取消", role: .cancel) {}
                     Button("永久删除", role: .destructive) { store.change { try $0.deleteOrder(order) } }
@@ -49,58 +111,104 @@ struct OrderDialogs: View {
         case .logs(let id):
             let items = store.data.orders.first { $0.id == id }?.items ?? []
             let logs = items.flatMap { item in item.logs.map { (item, $0) } }.sorted { $0.1.loggedAt > $1.1.loggedAt }
-            list("产量记录", empty: logs.isEmpty) {
+            list("产量记录", subtitle: "按录入时间倒序显示，可单条撤销", empty: logs.isEmpty, emptyText: "暂无产量录入记录") {
                 ForEach(logs, id: \.1.id) { item, log in
-                    HStack {
-                        Text(log.loggedAt.formatted()).foregroundStyle(.secondary)
-                        Text(item.title)
-                        Spacer()
-                        Text("+\(log.delta.qty) \(item.unit)").bold()
-                        Button("撤销") { store.change { try $0.undoProduction(log.id) } }
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                            Text(log.loggedAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Text("+\(log.delta.qty) \(item.unit)")
+                            .badge(.blue)
+                            .monospacedDigit()
+                        Button("撤销") {
+                            store.change { try $0.undoProduction(log.id) }
+                        }
+                        .buttonStyle(BoardButton(height: 26, inset: 9))
                     }
-                    Divider()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
             }
         case .batches(let id):
             let order = store.data.orders.first { $0.id == id }
             let ids = order?.batchIDs ?? []
-            list("出货批次", empty: ids.isEmpty) {
+            list("出货批次", subtitle: "记录每次发出的现货明细", empty: ids.isEmpty, emptyText: "暂无出货批次记录") {
                 ForEach(store.data.batches.filter { ids.contains($0.id) }) { batch in
-                    HStack {
-                        Text(batch.number).bold()
-                        Spacer()
-                        Text((batch.shippedAt ?? batch.created).formatted()).foregroundStyle(.secondary)
-                    }
-                    ForEach(order?.items ?? []) { item in
-                        ForEach(item.allocations.filter { $0.batchID == batch.id }) { allocation in
-                            HStack {
-                                Text(item.title)
-                                Spacer()
-                                Text("\(allocation.quantity.qty) \(item.unit)")
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label(batch.number, systemImage: "shippingbox")
+                                .font(.system(size: 13, weight: .semibold))
+                            Spacer()
+                            Text((batch.shippedAt ?? batch.created).formatted(date: .abbreviated, time: .shortened))
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        VStack(spacing: 5) {
+                            ForEach(order?.items ?? []) { item in
+                                ForEach(item.allocations.filter { $0.batchID == batch.id }) { allocation in
+                                    HStack {
+                                        Text(item.title)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("\(allocation.quantity.qty) \(item.unit)")
+                                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                    }
+                                }
                             }
                         }
                     }
-                    Divider()
+                    .padding(12)
+                    .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
             }
         }
     }
 
-    private func list<Rows: View>(_ title: String, empty: Bool, @ViewBuilder rows: @escaping () -> Rows) -> some View {
+    private func list<Rows: View>(
+        _ title: String,
+        subtitle: String,
+        empty: Bool,
+        emptyText: String,
+        @ViewBuilder rows: @escaping () -> Rows
+    ) -> some View {
         BoardDialog(close: close) {
-            VStack(spacing: 14) {
-                HStack {
-                    Text(title).font(.headline)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(.system(size: 15, weight: .semibold))
+                        Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button("关闭", action: close)
+                        .buttonStyle(BoardButton(height: 27, inset: 10))
                 }
+
                 ScrollView {
-                    LazyVStack(spacing: 10) {
-                        if empty { Text("暂无记录").foregroundStyle(.secondary).padding() }
-                        rows()
+                    LazyVStack(spacing: 8) {
+                        if empty {
+                            Text(emptyText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 36)
+                        } else {
+                            rows()
+                        }
                     }
-                }.frame(maxHeight: 340)
-            }.buttonStyle(BoardButton()).padding(20).frame(width: 650)
+                }
+                .frame(maxHeight: 360)
+            }
+            .padding(20)
+            .frame(width: 620)
         }
     }
 }
@@ -109,12 +217,15 @@ private struct OrderEditor: View {
     let store: Store
     let original: ProductionOrder?
     @ViewState private var draft: ProductionOrder
+
     init(store: Store, original: ProductionOrder?) {
         self.store = store
         self.original = original
         _draft = ViewState(initialValue: original ?? ProductionOrder())
     }
+
     private var valid: Bool { !draft.po.trimmed.isEmpty }
+
     private func save() {
         if store.change({ try $0.saveOrder(draft, new: original == nil) }) {
             store.selectOrder(draft.id)
@@ -124,18 +235,38 @@ private struct OrderEditor: View {
 
     var body: some View {
         BoardDialog(changed: draft != original, canSave: valid, save: save, close: { store.orderDialog = nil }) {
-            VStack(alignment: .leading, spacing: 15) {
-                Text(original == nil ? "新建空白订单" : "编辑订单信息").font(.headline)
-                OrderHeaderFields(order: $draft)
-                TextField("订单备注", text: $draft.notes, axis: .vertical).lineLimit(2...6).textFieldStyle(.plain)
-                    .padding(10).background(.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
-                HStack {
-                    Spacer()
-                    Button("取消") { store.orderDialog = nil }.buttonStyle(BoardButton())
-                    Button("保存", action: save).buttonStyle(BoardButton(primary: true))
-                        .keyboardShortcut(.defaultAction).disabled(!valid)
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(original == nil ? "新建空白订单" : "编辑订单信息")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("填写订单号、客户、品牌与交期，方便在侧边栏与看板中联动追踪")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                 }
-            }.padding(20).frame(width: 650)
+
+                OrderHeaderFields(order: $draft)
+
+                FieldGroup(label: "订单备注") {
+                    TextField("补充交货要求、包装说明或其他注意事项…", text: $draft.notes, axis: .vertical)
+                        .lineLimit(3...6)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .padding(10)
+                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("取消") { store.orderDialog = nil }
+                        .buttonStyle(BoardButton(height: 30, inset: 12))
+                    Button("保存", action: save)
+                        .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!valid)
+                }
+            }
+            .padding(22)
+            .frame(width: 540)
         }
     }
 }
@@ -153,7 +284,7 @@ private struct ItemEditor: View {
         self.order = order
         self.original = original
         _item = ViewState(initialValue: original ?? OrderItem())
-        _quantity = ViewState(initialValue: original.map { String($0.ordered) } ?? "")
+        _quantity = ViewState(initialValue: original.map { $0.ordered.qty } ?? "")
     }
 
     private func save() {
@@ -165,26 +296,66 @@ private struct ItemEditor: View {
     var body: some View {
         BoardDialog(changed: item != original || Double(quantity) != original?.ordered,
                     save: save, close: { store.orderDialog = nil }) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(original == nil ? "新增明细" : "编辑明细").font(.headline)
-                TextField("型号 / 料号", text: $item.code).dialogField()
-                TextField("品名 / 规格尺码", text: $item.spec).dialogField()
-                HStack {
-                    TextField("订购数", text: $quantity).dialogField()
-                    TextField("单位（双、件、套、PCS）", text: $item.unit).dialogField()
+            VStack(alignment: .leading, spacing: 14) {
+                Text(original == nil ? "新增明细" : "编辑明细")
+                    .font(.system(size: 15, weight: .semibold))
+
+                FieldGroup(label: "型号 / 料号") {
+                    TextField("例如 FX1-01", text: $item.code).dialogField()
                 }
-                Text("已制作 \(item.produced.qty)  ·  已出货 \(item.shipped.qty)").foregroundStyle(.secondary)
-                TextField("备注", text: $item.notes).dialogField()
-                HStack {
+                FieldGroup(label: "品名 / 规格尺码") {
+                    TextField("例如 护胸 / L 码", text: $item.spec).dialogField()
+                }
+                HStack(spacing: 12) {
+                    FieldGroup(label: "订购数", required: true) {
+                        TextField("0", text: $quantity).dialogField()
+                    }
+                    FieldGroup(label: "单位") {
+                        TextField("双、件、套、PCS", text: $item.unit).dialogField()
+                    }
+                }
+                FieldGroup(label: "备注") {
+                    TextField("可选备注", text: $item.notes).dialogField()
+                }
+
+                if original != nil {
+                    HStack(spacing: 12) {
+                        Text("已制作 \(item.produced.qty) \(item.unit)")
+                            .font(.system(size: 11.5).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text("·").foregroundStyle(.tertiary)
+                        Text("已出货 \(item.shipped.qty) \(item.unit)")
+                            .font(.system(size: 11.5).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+
+                HStack(spacing: 8) {
                     if original != nil {
-                        Button("删除明细") { confirming = true }.disabled(item.produced > 0)
+                        Button {
+                            confirming = true
+                        } label: {
+                            Text("删除明细").foregroundStyle(item.produced > 0 ? Color.secondary : Color.red)
+                        }
+                        .buttonStyle(BoardButton(height: 30, inset: 10))
+                        .disabled(item.produced > 0)
+                        .help(item.produced > 0 ? "已有生产记录的明细不可删除" : "删除该明细")
                     }
                     Spacer()
                     Button("取消") { store.orderDialog = nil }
-                    Button("保存", action: save).buttonStyle(BoardButton(primary: true)).keyboardShortcut(.defaultAction)
+                        .buttonStyle(BoardButton(height: 30, inset: 12))
+                    Button("保存", action: save)
+                        .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
+                        .keyboardShortcut(.defaultAction)
                 }
-            }.buttonStyle(BoardButton()).padding(20).frame(width: 460)
-        }.alert("删除该明细？", isPresented: $confirming) {
+            }
+            .padding(22)
+            .frame(width: 460)
+        }
+        .alert("删除该明细？", isPresented: $confirming) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
                 if store.change({ try $0.saveItem(item, in: order, deleting: true) }) { store.orderDialog = nil }
@@ -197,34 +368,79 @@ private struct BulkProduction: View {
     let store: Store
     let order: ProductionOrder
     @ViewState private var values: [String: String] = [:]
+
+    private var hasInput: Bool {
+        values.values.contains { !$0.trimmed.isEmpty }
+    }
+
     private func save() {
         if store.recordProduction(order, values: values) { store.orderDialog = nil }
     }
 
     var body: some View {
         let pending = order.items.filter { $0.produced < $0.ordered }
-        BoardDialog(changed: !values.isEmpty, save: save, close: { store.orderDialog = nil }) {
-            VStack(spacing: 14) {
-                Text("批量录今日产量").font(.headline)
+        BoardDialog(changed: hasInput, save: save, close: { store.orderDialog = nil }) {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("批量录今日产量")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("只填今日有新增产量的条目，留空项会自动跳过")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+
                 ScrollView {
-                    LazyVStack {
-                        if pending.isEmpty { Text("暂无待产明细") }
-                        ForEach(pending) { item in
-                            HStack {
-                                Text(item.title)
-                                Spacer()
-                                Text("待产 \((item.ordered - item.produced).qty) \(item.unit)").foregroundStyle(.secondary)
-                                TextField("新增数量", text: Binding(get: { values[item.id] ?? "" }, set: { values[item.id] = $0 })).dialogField().frame(width: 110)
+                    LazyVStack(spacing: 7) {
+                        if pending.isEmpty {
+                            Text("本单所有明细均已生产完成")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 32)
+                        } else {
+                            ForEach(pending) { item in
+                                let left = max(0, item.ordered - item.produced)
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 1.5) {
+                                        Text(item.title)
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .lineLimit(1)
+                                        Text("待产 \(left.qty) \(item.unit)")
+                                            .font(.system(size: 11).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Button("填满") {
+                                        values[item.id] = left.qty
+                                    }
+                                    .buttonStyle(BoardButton(height: 26, inset: 8))
+                                    TextField("新增数量", text: Binding(
+                                        get: { values[item.id] ?? "" },
+                                        set: { values[item.id] = $0 }
+                                    ))
+                                    .dialogField()
+                                    .frame(width: 108)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                         }
                     }
-                }.frame(maxHeight: 320)
-                HStack {
-                    Spacer()
-                    Button("取消") { store.orderDialog = nil }.buttonStyle(BoardButton())
-                    Button("保存产量", action: save).buttonStyle(BoardButton(primary: true)).disabled(values.isEmpty)
                 }
-            }.padding(20).frame(width: 590)
+                .frame(maxHeight: 340)
+
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("取消") { store.orderDialog = nil }
+                        .buttonStyle(BoardButton(height: 30, inset: 12))
+                    Button("保存产量", action: save)
+                        .buttonStyle(BoardButton(primary: true, height: 30, inset: 14))
+                        .disabled(!hasInput)
+                }
+            }
+            .padding(22)
+            .frame(width: 580)
         }
     }
 }
