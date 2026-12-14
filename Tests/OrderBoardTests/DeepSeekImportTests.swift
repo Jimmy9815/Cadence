@@ -58,7 +58,7 @@ struct DeepSeekImportTests {
         """) { request in
             #expect(request.url?.absoluteString == "https://api.deepseek.com/chat/completions")
             #expect(request.httpMethod == "POST")
-            #expect(request.timeoutInterval == 60)
+            #expect(request.timeoutInterval == 90)
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer mock")
             let data = try #require(request.httpBody)
             let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -109,6 +109,35 @@ struct DeepSeekImportTests {
         }
         await #expect(throws: BoardError.self) {
             try await service(#"{"orders":[{"items":[{"ordered":0}]}]}"#).parseOrders("test")
+        }
+    }
+
+    @Test func looseTypesAndTruncation() async throws {
+        let api = service("""
+        结果如下：
+        {"po":20260415,"client":"客户A","items":[{"code":1001,"spec":"L","ordered":"1,200 PCS"}],"warnings":"单条提示"}
+        """)
+        let result = try await api.parseOrders("raw")
+        #expect(result.orders.count == 1)
+        let order = try #require(result.orders.first)
+        #expect(order.po == "20260415" && order.client == "客户A")
+        let item = try #require(order.items.first)
+        #expect(item.code == "1001" && item.ordered == 1200 && item.unit == "PCS")
+        #expect(result.warnings == ["单条提示"])
+
+        let truncated = DeepSeekService(apiKey: "mock") { request in
+            let body: [String: Any] = ["choices": [["finish_reason": "length", "message": ["content": "{\"orders\":["]]]]
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200,
+                                                        httpVersion: nil, headerFields: nil))
+            return (data, response)
+        }
+        do {
+            _ = try await truncated.parseOrders("big")
+            Issue.record("应报告截断错误")
+        } catch {
+            #expect(error.localizedDescription.contains("截断"))
         }
     }
 }

@@ -113,59 +113,149 @@ struct DeepSeekService: Sendable {
 
     private struct Response: Decodable {
         struct Choice: Decodable {
-            struct Message: Decodable { let content: String }
+            struct Message: Decodable { let content: String? }
             let message: Message
+            let finish_reason: String?
         }
         let choices: [Choice]
     }
 
-    private func request(system: String, input: String) async throws -> Data {
+    static var logURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/OrderBoard/deepseek.log")
+    }
+
+    private static func appendLog(_ message: String) {
+        let url = logURL
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let formatter = ISO8601DateFormatter()
+        let entry = "[\(formatter.string(from: Date()))] \(message)\n"
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let size = attrs[.size] as? Int, size > 1_000_000 {
+            try? Data().write(to: url)
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(entry.utf8))
+        } else {
+            try? Data(entry.utf8).write(to: url)
+        }
+    }
+
+    private static func extractJSON(_ raw: String) -> String {
+        var content = raw.trimmed
+        if let fenceStart = content.range(of: "```") {
+            let afterStart = content[fenceStart.upperBound...]
+            if let fenceEnd = afterStart.range(of: "```") {
+                var inner = String(afterStart[..<fenceEnd.lowerBound]).trimmed
+                if inner.lowercased().hasPrefix("json") {
+                    inner = String(inner.dropFirst(4)).trimmed
+                }
+                if inner.hasPrefix("{") { content = inner }
+            }
+        }
+        if let first = content.firstIndex(of: "{"), let last = content.lastIndex(of: "}"), first <= last {
+            return String(content[first...last])
+        }
+        return content
+    }
+
+    private func request(system: String, input: String, maxTokens: Int = 8192) async throws -> Data {
         guard !apiKey.isEmpty else { throw BoardError("请在设置的「AI 解析」中配置 API Key。") }
         guard let url = URL(string: baseURL), url.scheme?.lowercased() == "https",
               url.host?.isEmpty == false, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil else { throw BoardError("请输入有效的 HTTPS Base URL。") }
-        var request = URLRequest(url: url.appendingPathComponent("chat/completions"), timeoutInterval: 60)
+        var request = URLRequest(url: url.appendingPathComponent("chat/completions"), timeoutInterval: 90)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": model, "response_format": ["type": "json_object"],
+            "model": model,
+            "temperature": 0,
+            "max_tokens": maxTokens,
+            "response_format": ["type": "json_object"],
             "messages": [["role": "system", "content": system], ["role": "user", "content": input]]
         ])
         let (data, response) = try await transport(request)
-        guard let http = response as? HTTPURLResponse else { throw BoardError("API 响应无效。") }
+        guard let http = response as? HTTPURLResponse else {
+            Self.appendLog("ERROR invalid_response model=\(model)")
+            throw BoardError("API 响应无效。")
+        }
         guard (200..<300).contains(http.statusCode) else {
+            let bodyPreview = String(decoding: data.prefix(400), as: UTF8.self)
+            Self.appendLog("ERROR http=\(http.statusCode) model=\(model) body=\(bodyPreview)")
             let reason = [401: "请检查 API Key", 402: "余额不足", 429: "请求过于频繁"][http.statusCode]
                 ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             throw BoardError("DeepSeek HTTP \(http.statusCode) · \(reason)")
         }
-        guard var content = try JSONDecoder().decode(Response.self, from: data).choices.first?.message.content.trimmed,
-              !content.isEmpty else { throw BoardError("AI 未返回内容。") }
-        if content.hasPrefix("```"), content.hasSuffix("```") {
-            content = String(content.dropFirst(3).dropLast(3)).trimmed
-            if content.lowercased().hasPrefix("json") { content = String(content.dropFirst(4)).trimmed }
+        let decoded: Response
+        do {
+            decoded = try JSONDecoder().decode(Response.self, from: data)
+        } catch {
+            let bodyPreview = String(decoding: data.prefix(400), as: UTF8.self)
+            Self.appendLog("ERROR envelope_decode=\(error) body=\(bodyPreview)")
+            throw BoardError("DeepSeek 响应格式异常。")
         }
-        return Data(content.utf8)
+        guard let choice = decoded.choices.first else {
+            Self.appendLog("ERROR empty_choices model=\(model)")
+            throw BoardError("AI 未返回内容。")
+        }
+        if choice.finish_reason == "length" {
+            Self.appendLog("ERROR truncated finish_reason=length model=\(model) chars=\(choice.message.content?.count ?? 0)")
+            throw BoardError("订单内容过长导致 AI 输出被截断，建议按工作表或拆分指令分批导入。")
+        }
+        guard let rawContent = choice.message.content?.trimmed, !rawContent.isEmpty else {
+            Self.appendLog("ERROR empty_content model=\(model)")
+            throw BoardError("AI 未返回内容。")
+        }
+        let cleaned = Self.extractJSON(rawContent)
+        return Data(cleaned.utf8)
     }
 
     func testConnection() async throws {
-        let data = try await request(system: "只返回 JSON 对象。", input: #"返回 {"ok":true}"#)
+        let data = try await request(system: "只返回 JSON 对象。", input: #"返回 {"ok":true}"#, maxTokens: 64)
         guard try JSONSerialization.jsonObject(with: data) is [String: Any] else {
             throw BoardError("模型未返回 JSON 对象。")
         }
     }
 
-    private struct Payload: Decodable {
-        struct Order: Decodable {
-            let po, client, brand, due, notes: String?
-            let items: [Item]?
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        CFGetTypeID(number) == CFBooleanGetTypeID()
+    }
+
+    private static func looseString(_ value: Any?) -> String {
+        switch value {
+        case let s as String: return s.trimmed
+        case let n as NSNumber:
+            if isBoolean(n) { return n.boolValue ? "true" : "false" }
+            let d = n.doubleValue
+            if d.isFinite && d.rounded() == d && abs(d) < 1e15 {
+                return String(Int64(d))
+            }
+            return n.stringValue
+        default: return ""
         }
-        struct Item: Decodable {
-            let code, spec, unit, due, notes: String?
-            let ordered: Double?
+    }
+
+    private static func looseQuantity(_ value: Any?) -> (Double, String)? {
+        if let n = value as? NSNumber, !isBoolean(n) {
+            let d = n.doubleValue
+            return (d.isFinite && d > 0) ? (d, "") : nil
         }
-        let orders: [Order]
-        let warnings: [String]?
+        if let s = value as? String {
+            return OrderImportParser.quantity(s)
+        }
+        return nil
+    }
+
+    private static func looseWarnings(_ value: Any?) -> [String] {
+        if let arr = value as? [Any] {
+            return arr.map { looseString($0) }.filter { !$0.isEmpty }
+        }
+        let single = looseString(value)
+        return single.isEmpty ? [] : [single]
     }
 
     func parseOrders(_ text: String, fileName: String = "", instruction: String = "",
@@ -179,27 +269,68 @@ struct DeepSeekService: Sendable {
         \(text)
         """
         let data = try await request(system: Self.prompt, input: input)
-        let payload = try JSONDecoder().decode(Payload.self, from: data)
-        var warnings = payload.warnings ?? []
+        let rootObject: [String: Any]
+        do {
+            guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                let preview = String(decoding: data.prefix(500), as: UTF8.self)
+                Self.appendLog("ERROR root_not_object preview=\(preview)")
+                throw BoardError("AI 返回结果不是有效的 JSON 对象。")
+            }
+            rootObject = parsed
+        } catch let err as BoardError {
+            throw err
+        } catch {
+            let preview = String(decoding: data.prefix(500), as: UTF8.self)
+            Self.appendLog("ERROR json_parse=\(error) preview=\(preview)")
+            throw BoardError("AI 返回的 JSON 解析失败，详情已记录至 deepseek.log。")
+        }
+
+        let rawOrders: [[String: Any]]
+        if let list = rootObject["orders"] as? [[String: Any]] {
+            rawOrders = list
+        } else if rootObject["items"] is [[String: Any]] {
+            rawOrders = [rootObject]
+        } else {
+            let preview = String(decoding: data.prefix(500), as: UTF8.self)
+            Self.appendLog("ERROR missing_orders keys=\(Array(rootObject.keys)) preview=\(preview)")
+            throw BoardError("AI 返回结果缺少 orders 字段，详情已记录至 deepseek.log。")
+        }
+
+        var warnings = Self.looseWarnings(rootObject["warnings"])
         if text.hasSuffix(Self.cutoff) { warnings.insert("表格过长已截断，部分数据未参与解析。", at: 0) }
-        func date(_ raw: String?) -> Date? {
-            guard let raw = raw?.trimmed, !raw.isEmpty else { return nil }
+        func date(_ raw: String) -> Date? {
+            guard !raw.isEmpty, raw.lowercased() != "null" else { return nil }
             let value = OrderImportParser.date(raw, date1904: false)
             if value == nil { warnings.append("无法识别日期：\(raw)") }
             return value
         }
         var orders: [ProductionOrder] = []
-        for (index, raw) in payload.orders.enumerated() {
-            var order = ProductionOrder(po: raw.po?.trimmed ?? "", client: raw.client?.trimmed ?? "",
-                                        brand: raw.brand?.trimmed ?? "", due: date(raw.due), notes: raw.notes ?? "")
-            for (offset, item) in (raw.items ?? []).enumerated() {
-                let code = item.code?.trimmed ?? "", spec = item.spec?.trimmed ?? ""
-                guard let quantity = item.ordered, quantity > 0, !code.isEmpty || !spec.isEmpty else {
+        for (index, raw) in rawOrders.enumerated() {
+            var order = ProductionOrder(
+                po: Self.looseString(raw["po"]),
+                client: Self.looseString(raw["client"]),
+                brand: Self.looseString(raw["brand"]),
+                due: date(Self.looseString(raw["due"])),
+                notes: Self.looseString(raw["notes"])
+            )
+            let rawItems = raw["items"] as? [[String: Any]] ?? []
+            for (offset, item) in rawItems.enumerated() {
+                let code = Self.looseString(item["code"])
+                let spec = Self.looseString(item["spec"])
+                guard let (quantity, suffixUnit) = Self.looseQuantity(item["ordered"]),
+                      quantity > 0, !code.isEmpty || !spec.isEmpty else {
                     warnings.append("第 \(index + 1) 单第 \(offset + 1) 项数量或型号规格无效，已忽略。")
                     continue
                 }
-                order.items.append(OrderItem(code: code, spec: spec, ordered: quantity, unit: item.unit?.trimmed ?? "",
-                                             due: date(item.due), notes: item.notes ?? ""))
+                let unit = Self.looseString(item["unit"])
+                order.items.append(OrderItem(
+                    code: code,
+                    spec: spec,
+                    ordered: quantity,
+                    unit: unit.isEmpty ? suffixUnit : unit,
+                    due: date(Self.looseString(item["due"])),
+                    notes: Self.looseString(item["notes"])
+                ))
             }
             if order.items.isEmpty { warnings.append("第 \(index + 1) 单没有有效明细，已跳过。") }
             else { orders.append(order) }
