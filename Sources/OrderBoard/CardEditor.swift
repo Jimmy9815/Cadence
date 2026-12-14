@@ -75,7 +75,7 @@ struct CardEditor: View {
         .allowsHitTesting(phase != .closing)
         .onAppear {
             store.draftOwnerID = original.id
-            store.unsavedDraftGuard = confirmClose
+            store.unsavedDraftGuard = { confirmClose() }
             guard animatesCreation, phase == .opening else { return }
             withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.24)) {
                 phase = .visible
@@ -110,7 +110,7 @@ struct CardEditor: View {
                     CardLinks(data: store.data, sourceID: card.id, ids: $card.linkedCardIDs,
                               onOpenCard: onOpenCard.map { open in
                                   { target in
-                                      if confirmClose() { open(target) }
+                                      if confirmClose(openingLinkedCard: true) { open(target) }
                                   }
                               })
                     checklist
@@ -308,7 +308,12 @@ struct CardEditor: View {
     }
 
     private func deleteClient(_ name: String) {
-        guard store.confirmRemoval(kind: "客户", name: name) else { return }
+        let alert = NSAlert()
+        alert.messageText = "删除客户「\(name)」？"
+        alert.informativeText = "所有看板中使用该客户的卡片（含归档）都会清空客户和品牌。其他客户的同名品牌不受影响。此操作无法撤销。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "删除").hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
         if store.change({ try $0.removeClient(name) }) {
             if card.client.trimmed == name.trimmed { card.client = ""; card.brand = "" }
         } else {
@@ -343,7 +348,7 @@ struct CardEditor: View {
         next = ""
     }
 
-    private func confirmClose() -> Bool {
+    private func confirmClose(openingLinkedCard: Bool = false) -> Bool {
         guard phase != .closing, changed else { return true }
         let alert = NSAlert()
         alert.messageText = "要保存当前订单的更改吗？"
@@ -352,14 +357,14 @@ struct CardEditor: View {
         alert.addButton(withTitle: "放弃").hasDestructiveAction = true
         alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
         switch alert.runModal() {
-        case .alertFirstButtonReturn: return save()
+        case .alertFirstButtonReturn: return save(closeAfterSave: !openingLinkedCard)
         case .alertSecondButtonReturn: return true
         default: return false
         }
     }
 
     @discardableResult
-    private func save() -> Bool {
+    private func save(closeAfterSave: Bool = true) -> Bool {
         guard phase != .closing else { return false }
         guard !card.title.trimmed.isEmpty else {
             titleFocused = true
@@ -376,7 +381,7 @@ struct CardEditor: View {
             store.error = nil
             return false
         }
-        close()
+        if closeAfterSave { close() }
         return true
     }
 }

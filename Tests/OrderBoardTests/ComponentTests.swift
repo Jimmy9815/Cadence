@@ -131,3 +131,37 @@ import Testing
     // Ultra-wide viewport clamps to maxWidth so cards stay well-proportioned
     #expect(BoardLaneLayout.laneWidth(containerWidth: 1800, stageCount: 3) == 420)
 }
+
+@MainActor @Test func delayedCreationDismissDoesNotCloseLinkedEditor() {
+    let draft = Card(boardID: "board", stageID: "stage")
+    let target = Card(boardID: "board", stageID: "stage", title: "关联卡片")
+    var editor: Card? = target
+    let dismissedDraft = BoardView.dismissEditor(&editor, id: draft.id)
+    #expect(!dismissedDraft)
+    #expect(editor == target)
+    let dismissedTarget = BoardView.dismissEditor(&editor, id: target.id)
+    #expect(dismissedTarget)
+    #expect(editor == nil)
+}
+
+@MainActor @Test func apiKeyFeedbackTakesPriorityOverPendingInput() {
+    #expect(SettingsView.keyMessage(feedback: "保存失败", pending: "draft") == "保存失败")
+    #expect(SettingsView.keyMessage(feedback: "Key 已保存", pending: "") == "Key 已保存")
+    #expect(SettingsView.keyMessage(feedback: "", pending: "draft") == "请先保存 Key")
+    #expect(SettingsView.keyMessage(feedback: "", pending: "") == "")
+}
+
+@Test func panelDismissesOnlyForOutsideEventsAndLeavesTriggerToButton() {
+    let region = PanelHitRegion(panel: CGRect(x: 100, y: 90, width: 180, height: 200),
+                                trigger: CGRect(x: 100, y: 54, width: 90, height: 30))
+    let trigger = CGPoint(x: 140, y: 70)
+    for type in [NSEvent.EventType.leftMouseDown, .rightMouseDown, .scrollWheel] {
+        #expect(!region.shouldDismiss(at: CGPoint(x: 145, y: 120), type: type))
+        #expect(region.shouldDismiss(at: CGPoint(x: 220, y: 70), type: type))
+    }
+    #expect(!region.shouldDismiss(at: trigger, type: .leftMouseDown))
+    #expect(region.shouldDismiss(at: trigger, type: .leftMouseDown, controlClick: true))
+    #expect(region.shouldDismiss(at: trigger, type: .scrollWheel))
+    let contextMenu = PanelHitRegion(panel: region.panel, trigger: nil)
+    #expect(contextMenu.shouldDismiss(at: trigger, type: .leftMouseDown))
+}

@@ -216,6 +216,8 @@ struct SettingsView: View {
         )
     }
 
+    private let apiControlWidth: CGFloat = 285
+    @ViewState private var revealKey = false
     @ViewState private var customKey = ""
     @ViewState private var keyStatus = ""
     @ViewState private var configured = false
@@ -233,11 +235,24 @@ struct SettingsView: View {
         }
     }
 
+    static func keyMessage(feedback: String, pending: String) -> String {
+        if !feedback.isEmpty { return feedback }
+        return pending.isEmpty ? "" : "请先保存 Key"
+    }
+
+    private var pendingKey: Binding<String> {
+        Binding(get: { customKey }, set: {
+            customKey = $0
+            feedback = ""
+        })
+    }
+
     private func updateKey(_ value: String) {
         do {
             try DeepSeekKey.save(value)
             customKey = ""
-            feedback = ""
+            revealKey = false
+            feedback = value.isEmpty ? "已清除自定义 Key" : "Key 已保存"
             refreshKey()
         } catch { feedback = error.localizedDescription }
     }
@@ -247,34 +262,51 @@ struct SettingsView: View {
         return Group {
             card("智能导入") {
                 settingRow("导入订单时默认使用 AI 解析", subtitle: "关闭或无 Key 时使用本地列映射。") {
-                    Toggle("", isOn: $preferences.aiImportEnabled).toggleStyle(.switch)
+                    Toggle("导入订单时默认使用 AI 解析", isOn: $preferences.aiImportEnabled).toggleStyle(BoardSwitch())
                 }
             }
             card("DeepSeek API", subtitle: "AI 解析会将订单内容、整理指令及客户和品牌名录发送至下方服务。") {
                 settingRow("API Key", subtitle: keyStatus, statusDot: configured ? .green : .orange) {
-                    EmptyView()
+                    VStack(alignment: .trailing, spacing: 8) {
+                        HStack {
+                            if revealKey {
+                                TextField("输入新 Key", text: pendingKey)
+                            } else {
+                                SecureField("输入新 Key", text: pendingKey)
+                            }
+                            Button { revealKey.toggle() } label: {
+                                Image(systemName: revealKey ? "eye.slash" : "eye").frame(width: 22, height: 24)
+                            }
+                            .buttonStyle(.plain)
+                            .help(revealKey ? "隐藏待保存的 Key" : "显示待保存的 Key")
+                            .accessibilityLabel(revealKey ? "隐藏待保存的 Key" : "显示待保存的 Key")
+                        }
+                        HStack {
+                            Button("保存 Key") { updateKey(customKey) }.disabled(customKey.trimmed.isEmpty)
+                            Button("清除自定义 Key") { updateKey("") }
+                        }
+                    }
+                    .frame(width: apiControlWidth)
                 }
-                rowDivider
-                SecureField("留空则自动复用本机 deepseek.json", text: $customKey)
-                HStack {
-                    Button("保存 Key") { updateKey(customKey) }.disabled(customKey.trimmed.isEmpty)
-                    Button("清除自定义 Key") { updateKey("") }
-                }
-                .padding(.top, 8)
                 rowDivider
                 settingRow("Base URL") {
-                    TextField(DeepSeekService.defaultURL, text: $preferences.deepSeekBaseURL).frame(width: 285)
+                    TextField(DeepSeekService.defaultURL, text: $preferences.deepSeekBaseURL).frame(width: apiControlWidth)
                 }
                 rowDivider
                 settingRow("模型") {
                     HStack {
-                        TextField(DeepSeekService.defaultModel, text: $preferences.deepSeekModel).frame(width: 200)
-                        Menu("切换") {
+                        TextField(DeepSeekService.defaultModel, text: $preferences.deepSeekModel)
+                        BoardDropdown(width: 196, alignment: .trailing) {
+                            dropdownButton(title: "切换", width: 72)
+                        } content: { close in
                             ForEach([DeepSeekService.defaultModel, "deepseek-reasoner"], id: \.self) { model in
-                                Button(model) { preferences.deepSeekModel = model }
+                                PanelRow(title: model, selected: preferences.deepSeekModel == model) {
+                                    preferences.deepSeekModel = model
+                                    close()
+                                }
                             }
                         }
-                    }
+                    }.frame(width: apiControlWidth)
                 }
                 rowDivider
                 HStack {
@@ -292,11 +324,12 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(!customKey.isEmpty)
-                    Text(customKey.isEmpty ? feedback : "请先保存 Key").font(.caption).foregroundStyle(.secondary)
+                    Text(Self.keyMessage(feedback: feedback, pending: customKey)).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .disabled(testing)
             .onAppear { refreshKey() }
+            .onDisappear { revealKey = false }
             .onChange(of: preferences.deepSeekBaseURL) { feedback = "" }
             .onChange(of: preferences.deepSeekModel) { feedback = "" }
         }

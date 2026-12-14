@@ -92,7 +92,7 @@ struct OrderWorkspaceView: View {
                 VStack(spacing: 0) {
                     toolbar(order)
                         .padding(.horizontal, 20)
-                        .frame(height: 40)
+                        .frame(height: WorkspaceLayout.toolbarHeight)
 
                     ScrollView {
                         VStack(spacing: 16) {
@@ -128,7 +128,10 @@ struct OrderWorkspaceView: View {
                 })
                 .onChange(of: searchFocusTick) { searchFocused = true }
             } else {
-                emptyState
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: WorkspaceLayout.toolbarHeight).allowsHitTesting(false)
+                    emptyState.frame(maxHeight: .infinity)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -512,6 +512,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         padded.id = UUID().uuidString
         padded.client = " 星辰 "
         padded.brand = "其他"
+        padded.archived = true
         try db.save(padded)
         var similar = original
         similar.id = UUID().uuidString
@@ -530,11 +531,16 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
         #expect(card(second.id)?.client == "其他")
         #expect(card(similar.id)?.client == "星辰二")
 
+        #expect(card(first.id)?.brand == "")
+        #expect(card(padded.id)?.brand == "")
+        #expect(card(second.id)?.brand == "Kempa")
+        #expect(card(similar.id)?.brand == "Kempa二")
+
         try db.removeBrand("Kempa")
         after = try db.snapshot()
         #expect(card(first.id)?.brand == "")
         #expect(card(second.id)?.brand == "")
-        #expect(card(padded.id)?.brand == "其他")
+        #expect(card(padded.id)?.brand == "")
         #expect(card(similar.id)?.brand == "Kempa二")
         for entry in after.cards { #expect(entry.updated == stamps[entry.id]) }
     }

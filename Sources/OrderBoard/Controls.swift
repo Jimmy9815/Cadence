@@ -130,3 +130,31 @@ extension View {
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
     }
 }
+
+struct BoardSegments: View {
+    let first: String
+    let second: String
+    @Binding var selection: Bool
+
+    var body: some View {
+        HStack(spacing: 3) {
+            segment(first, value: false)
+            segment(second, value: true)
+        }
+        .padding(3)
+        .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func segment(_ title: String, value: Bool) -> some View {
+        let selected = selection == value
+        return Button { selection = value } label: {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PanelButton(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}

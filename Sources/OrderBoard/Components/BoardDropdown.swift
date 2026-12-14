@@ -1,6 +1,7 @@
 import SwiftUI
 
 private struct Presentation {
+    let id: UUID
     let anchor: Anchor<CGRect>
     let alignment: HorizontalAlignment
     let panel: AnyView
@@ -16,6 +17,7 @@ private enum PanelKey: PreferenceKey {
 
 private struct ContextMenuPresentation {
     let id = UUID()
+    let owner: UUID
     let globalPoint: CGPoint
     let panel: AnyView
 }
@@ -26,13 +28,14 @@ private final class ContextMenuHost {
     var presentation: ContextMenuPresentation?
     var dropdownDismissCount = 0
 
-    func show(at globalPoint: CGPoint, panel: AnyView) {
+    func show(owner: UUID, at globalPoint: CGPoint, panel: AnyView) {
         NSApp.keyWindow?.makeFirstResponder(nil)
         dropdownDismissCount += 1
-        presentation = ContextMenuPresentation(globalPoint: globalPoint, panel: panel)
+        presentation = ContextMenuPresentation(owner: owner, globalPoint: globalPoint, panel: panel)
     }
 
-    func dismiss() {
+    func dismiss(owner: UUID? = nil) {
+        if let owner, presentation?.owner != owner { return }
         presentation = nil
     }
 }
@@ -68,26 +71,32 @@ private struct DropdownPanel<Content: View>: View {
                 .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
         }
         .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.1)))
-        .modifier(PanelEscape(close: close))
         .onExitCommand(perform: close)
     }
 }
 
-private struct DropdownHostModifier: ViewModifier {
+private struct DropdownHostModifier<Scope: Equatable>: ViewModifier {
+    let scope: Scope
     @ViewState private var contextHost = ContextMenuHost()
 
     func body(content: Content) -> some View {
         content
             .environment(\.contextMenuHost, contextHost)
+            .onChange(of: scope) {
+                contextHost.dismiss()
+                contextHost.dropdownDismissCount += 1
+            }
             .overlayPreferenceValue(PanelKey.self) { presentation in
                 if let p = presentation {
                     GeometryReader { geometry in
-                        Color.clear.contentShape(Rectangle())
-                            .onTapGesture(perform: p.close)
-                            .overlay(RightClickCatcher { _, _ in p.close() })
-                        PanelPlacement(trigger: geometry[p.anchor], alignment: p.alignment) {
-                            p.panel
+                        let trigger = geometry[p.anchor]
+                        let origin = geometry.frame(in: .global).origin
+                        PanelPlacement(trigger: trigger, alignment: p.alignment) {
+                            p.panel.background {
+                                PanelMonitor(trigger: trigger.offsetBy(dx: origin.x, dy: origin.y), close: p.close)
+                            }
                         }
+                        .id(p.id)
                     }
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in p.close() }
                     .accessibilityAction(.escape, p.close)
@@ -98,11 +107,10 @@ private struct DropdownHostModifier: ViewModifier {
                     GeometryReader { geometry in
                         let origin = geometry.frame(in: .global).origin
                         let point = CGPoint(x: menu.globalPoint.x - origin.x, y: menu.globalPoint.y - origin.y)
-                        Color.clear.contentShape(Rectangle())
-                            .onTapGesture { contextHost.dismiss() }
-                            .overlay(RightClickCatcher { _, _ in contextHost.dismiss() })
                         PanelPlacement(trigger: CGRect(origin: point, size: .zero), alignment: .leading) {
-                            menu.panel
+                            menu.panel.background {
+                                PanelMonitor(trigger: nil) { contextHost.dismiss(owner: menu.owner) }
+                            }
                         }
                         .id(menu.id)
                     }
@@ -162,17 +170,19 @@ private struct BoardContextMenuModifier<MenuContent: View>: ViewModifier {
     let width: CGFloat?
     @ViewBuilder let menuContent: (@escaping () -> Void) -> MenuContent
     @Environment(\.contextMenuHost) private var host
+    @ViewState private var owner = UUID()
 
     func body(content: Content) -> some View {
         content.overlay {
             RightClickCatcher { locationInWindow, contentHeight in
                 guard let host else { return }
                 let globalPoint = CGPoint(x: locationInWindow.x, y: contentHeight - locationInWindow.y)
-                let close = { host.dismiss() }
+                let close = { host.dismiss(owner: owner) }
                 let panel = DropdownPanel(width: width, close: close, content: menuContent)
-                host.show(at: globalPoint, panel: AnyView(panel))
+                host.show(owner: owner, at: globalPoint, panel: AnyView(panel))
             }
         }
+        .onDisappear { host?.dismiss(owner: owner) }
     }
 }
 
@@ -216,7 +226,11 @@ struct PanelPlacement: Layout {
 
 extension View {
     func dropdownHost() -> some View {
-        modifier(DropdownHostModifier())
+        dropdownHost(dismissOn: false)
+    }
+
+    func dropdownHost<Scope: Equatable>(dismissOn scope: Scope) -> some View {
+        modifier(DropdownHostModifier(scope: scope))
     }
 
     func boardContextMenu<Content: View>(width: CGFloat? = 184, @ViewBuilder content: @escaping (@escaping () -> Void) -> Content) -> some View {
@@ -232,6 +246,7 @@ struct BoardDropdown<Label: View, Content: View>: View {
     @ViewBuilder var content: (@escaping () -> Void) -> Content
     @Environment(\.contextMenuHost) private var contextMenuHost
     @ViewState private var open = false
+    @ViewState private var id = UUID()
 
     var body: some View {
         Button {
@@ -254,29 +269,84 @@ struct BoardDropdown<Label: View, Content: View>: View {
                 guard open else { return nil }
                 let close = { open = false }
                 let panel = DropdownPanel(width: width, close: close, content: content)
-                return Presentation(anchor: anchor, alignment: alignment, panel: AnyView(panel), close: close)
+                return Presentation(id: id, anchor: anchor, alignment: alignment, panel: AnyView(panel), close: close)
             }
     }
 }
 
-// Keep Escape inside the dropdown even when the enclosing dialog owns focus.
-private struct PanelEscape: ViewModifier {
-    let close: () -> Void
-    @ViewState private var monitor: Any?
+struct PanelHitRegion {
+    let panel: CGRect
+    let trigger: CGRect?
 
-    func body(content: Content) -> some View {
-        content.onAppear {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.keyCode == 53, event.window == NSApp.keyWindow,
-                      (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true
-                else { return event }
-                close()
-                return nil
+    func shouldDismiss(at point: CGPoint, type: NSEvent.EventType, controlClick: Bool = false) -> Bool {
+        if panel.contains(point) { return false }
+        // Let the original button toggle itself on mouse-up.
+        if type == .leftMouseDown, !controlClick, trigger?.contains(point) == true { return false }
+        return true
+    }
+}
+
+// Observe the panel's actual bounds without installing a hit-testing backdrop.
+private struct PanelMonitor: View {
+    let trigger: CGRect?
+    let close: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            EventView(region: PanelHitRegion(panel: geometry.frame(in: .global), trigger: trigger), close: close)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private struct EventView: NSViewRepresentable {
+        let region: PanelHitRegion
+        let close: () -> Void
+
+        func makeNSView(context: Context) -> MonitorView {
+            let view = MonitorView()
+            view.monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]
+            ) { [weak view] event in
+                guard let view else { return event }
+                return view.handle(event)
             }
-        }.onDisappear {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
+            return view
+        }
+
+        func updateNSView(_ view: MonitorView, context: Context) {
+            view.configuration = self
+        }
+
+        static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
+            if let monitor = view.monitor { NSEvent.removeMonitor(monitor) }
+            view.monitor = nil
+            view.configuration = nil
+        }
+
+        final class MonitorView: NSView {
+            var monitor: Any?
+            var configuration: EventView?
+            override var isFlipped: Bool { true }
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+            func handle(_ event: NSEvent) -> NSEvent? {
+                guard let window, let configuration else { return event }
+                if event.type == .keyDown {
+                    guard event.keyCode == 53, event.window === window,
+                          (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return event }
+                    configuration.close()
+                    return nil
+                }
+                if event.window === window {
+                    let point = convert(event.locationInWindow, from: nil)
+                    let region = configuration.region
+                    let global = CGPoint(x: point.x + region.panel.minX, y: point.y + region.panel.minY)
+                    if !region.shouldDismiss(at: global, type: event.type,
+                                             controlClick: event.modifierFlags.contains(.control)) { return event }
+                }
+                configuration.close()
+                return event
+            }
         }
     }
 }

@@ -152,12 +152,8 @@ struct OrderImportSheet: View {
 
     private var input: some View {
         VStack(spacing: 12) {
-            Picker("", selection: $paste) {
-                Text("上传表格").tag(false)
-                Text("粘贴文本").tag(true)
-            }
-            .labelsHidden().pickerStyle(.segmented)
-            .onChange(of: paste) { pendingDrop = nil; message = "" }
+            BoardSegments(first: "上传表格", second: "粘贴文本", selection: $paste)
+                .onChange(of: paste) { pendingDrop = nil; message = "" }
             instructions
             if paste {
                 TextEditor(text: $pasted)
@@ -278,10 +274,8 @@ struct OrderImportSheet: View {
             if sheets.count > 1 {
                 HStack {
                     Text("AI 解析范围")
-                    Picker("", selection: $allSheets) {
-                        Text("当前工作表").tag(false)
-                        Text("全部工作表").tag(true)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width: 215)
+                    BoardSegments(first: "当前工作表", second: "全部工作表", selection: $allSheets)
+                        .frame(width: 215)
                     if !allSheets {
                         choice(sheets[index].name, sheets.map(\.name), selected: index) { i in
                             if usedAI { index = i } else if i != index { selectSheet(i) }

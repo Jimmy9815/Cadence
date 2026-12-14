@@ -434,8 +434,9 @@ final class Database {
         guard !target.isEmpty else { return }
         try transaction {
             let rows = try query("SELECT id,\(column) FROM cards") { ($0.string(0), $0.string(1)) }
+            let fields = column == "client_name" ? "client_name='', brand=''" : "brand=''"
             for (id, value) in rows where value.trimmed == target {
-                try run("UPDATE cards SET \(column)='' WHERE id=?", id)
+                try run("UPDATE cards SET \(fields) WHERE id=?", id)
             }
         }
     }

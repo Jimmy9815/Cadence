@@ -326,14 +326,13 @@ private struct BoardTab: View {
                         .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.85))
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if !active {
-                        Text(String(count))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
                 }.frame(height: 30).contentShape(Rectangle())
             }.help(board.name)
-            if active {
+            ZStack {
+                Text(String(count))
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .opacity(active ? 0 : 1)
                 BoardDropdown(width: 176, onOpenChange: { menuOpen = $0 }) {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11.5, weight: .medium))
@@ -343,7 +342,9 @@ private struct BoardTab: View {
                     actionRows(close)
                 }
                 .accessibilityLabel("更多操作")
+                .opacity(active ? 1 : 0)
             }
+            .frame(width: 30)
         }
         .padding(.horizontal, 9)
         .background {
@@ -402,13 +403,8 @@ private struct OrderGroup: View {
         VStack(spacing: 4) {
             HStack(spacing: 4) {
                 Button {
-                    if store.activeOrders.isEmpty {
-                        store.section = .orders
-                        store.showingSettings = false
-                        expanded = true
-                    } else {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
-                    }
+                    store.section = .orders
+                    store.showingSettings = false
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "list.clipboard")
@@ -417,19 +413,27 @@ private struct OrderGroup: View {
                             .frame(width: 16)
                         Text("订单")
                             .font(.system(size: 12.5, weight: .semibold))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(expanded ? 0 : -90))
-                        Spacer(minLength: 4)
-                        if !store.activeOrders.isEmpty {
-                            Text("\(store.activeOrders.count)")
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .padding(.trailing, 2)
-                        }
                     }
+                    .frame(height: 22)
                     .contentShape(Rectangle())
+                }
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(expanded ? "折叠订单" : "展开订单")
+                Spacer(minLength: 4)
+                if !store.activeOrders.isEmpty {
+                    Text("\(store.activeOrders.count)")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 2)
                 }
                 Button(action: startImport) {
                     Image(systemName: "plus")

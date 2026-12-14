@@ -41,7 +41,27 @@ enum BoardLaneLayout {
     }
 }
 
+enum WorkspaceLayout {
+    static let toolbarHeight: CGFloat = 40
+}
+
+private struct MenuScope: Equatable {
+    let section: AppSection
+    let board: String?
+    let order: String?
+    let settings: Bool
+    let settingsID: UUID
+    let sidebar: Bool
+    let dialog: Bool
+}
+
 struct BoardView: View {
+    static func dismissEditor(_ current: inout Card?, id: String) -> Bool {
+        guard current?.id == id else { return false }
+        current = nil
+        return true
+    }
+
     @Bindable var store: Store
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -136,7 +156,11 @@ struct BoardView: View {
                             .accessibilityHidden(showingDialog)
                     }
                     if !sidebarVisible || store.showingSettings {
-                        Text(store.showingSettings ? "设置" : workspaceTitle)
+                        let fullTitle = store.showingSettings ? "设置" : workspaceTitle
+                        Text(fullTitle)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(fullTitle)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.primary)
                             .padding(.leading, sidebarVisible ? 20 : 0)
@@ -178,7 +202,9 @@ struct BoardView: View {
             .accessibilityHidden(showingDialog)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .dropdownHost()
+        .dropdownHost(dismissOn: MenuScope(section: store.section, board: store.selection,
+                                           order: store.selectedOrderID, settings: store.showingSettings,
+                                           settingsID: settingsID, sidebar: sidebarVisible, dialog: showingDialog))
         .background {
             Group {
                 Button("切换侧边栏", action: toggleSidebar)
@@ -213,7 +239,7 @@ struct BoardView: View {
                 OrderDialogs(store: store, dialog: dialog).dropdownHost()
             } else if let editor {
                 CardEditor(store: store, card: editor, onOpenCard: openCard) {
-                    self.editor = nil
+                    guard Self.dismissEditor(&self.editor, id: editor.id) else { return }
                     store.returnToOrder()
                 }
                 .id(editor.id)
@@ -263,7 +289,7 @@ struct BoardView: View {
 
     private var boardContent: some View {
         VStack(spacing: 0) {
-            GeometryReader { toolbar(compact: $0.size.width < 950) }.frame(height: 36)
+            GeometryReader { toolbar(compact: $0.size.width < 950) }.frame(height: WorkspaceLayout.toolbarHeight)
             TimelineView(.periodic(from: .now, by: 60)) { timeline in
                 GeometryReader { proxy in
                     let rows = Dictionary(grouping: filtered, by: \.stageID)
@@ -381,8 +407,7 @@ struct BoardView: View {
             .disabled(store.stages.isEmpty)
         }
         .padding(.horizontal, compact ? 10 : 20)
-        .padding(.top, 4)
-        .padding(.bottom, 4)
+        .frame(height: WorkspaceLayout.toolbarHeight)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -819,6 +844,7 @@ private struct Face: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 5) {
                 Text(card.title).font(.system(size: 15, weight: .semibold)).lineLimit(3)
+                    .foregroundStyle(Color.primary.opacity(stage.done ? 0.72 : 1))
                     .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
                 if stage.done {
                     Image(systemName: "checkmark.circle").foregroundStyle(.green).fixedSize()
@@ -872,14 +898,12 @@ private struct Face: View {
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if stage.done {
-                    RoundedRectangle(cornerRadius: 11).fill(Color.green.opacity(0.055))
+                    RoundedRectangle(cornerRadius: 11).fill(Color.green.opacity(0.035))
                         .strokeBorder(Color.green.opacity(0.2))
                 }
             }
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
             .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-            .saturation(stage.done ? 0.4 : 1)
-            .opacity(stage.done ? 0.65 : 1)
     }
 
     private var names: some View {
