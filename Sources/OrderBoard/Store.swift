@@ -19,6 +19,40 @@ final class Store {
         didSet { showingSettings = false }
     }
     private var selection: String?
+    var selectedOrderID: String?
+    var orderDialog: OrderDialog?
+    var activeOrders: [ProductionOrder] { data.orders.filter { !$0.archived } }
+    var archivedOrders: [ProductionOrder] { data.orders.filter(\.archived) }
+    var selectedOrder: ProductionOrder? {
+        activeOrders.first { $0.id == selectedOrderID } ?? activeOrders.first
+    }
+
+    func selectOrder(_ id: String) {
+        section = .orders
+        selectedOrderID = id
+    }
+
+    func archiveOrder(_ order: ProductionOrder, restore: Bool = false) {
+        var copy = order
+        copy.archived = !restore
+        copy.autoArchived = false
+        copy.restoredAt = restore ? Date() : nil
+        if change({ try $0.saveOrder(copy) }) {
+            if restore { selectOrder(order.id); orderDialog = nil }
+            else { selectedOrderID = selectedOrder?.id }
+        }
+    }
+
+    func recordProduction(_ order: ProductionOrder, values: [String: String]) -> Bool {
+        change { db in
+            var quantities: [String: Double] = [:]
+            for (id, text) in values where !text.trimmed.isEmpty {
+                guard let amount = Double(text.trimmed) else { throw BoardError("请填写有效的产量。") }
+                quantities[id] = amount
+            }
+            try db.produce(order.id, quantities: quantities)
+        }
+    }
 
     var boards: [Board] { data.boards }
     var board: Board? {
@@ -105,6 +139,7 @@ final class Store {
             data = try database!.snapshot()
             section = preferences.defaultSection
             selection = board?.id
+            selectedOrderID = activeOrders.first?.id
             remind()
         } catch { self.error = error.localizedDescription }
     }
@@ -192,13 +227,14 @@ final class Store {
             let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
             try snapshot.validateBackup()
             let alert = NSAlert()
-            alert.messageText = "恢复备份并覆盖当前看板数据？"
+            alert.messageText = "恢复备份并覆盖当前看板及订单数据？"
             alert.informativeText = "恢复前会自动将当前数据库备份到同目录的 orderboard.sqlite.bak，替换上一次备份。"
             alert.addButton(withTitle: "取消")
             alert.addButton(withTitle: "覆盖并恢复").hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn,
                   change({ try $0.restore(from: snapshot, keepingBackup: true) }) else { return }
             selection = nil
+            selectedOrderID = activeOrders.first?.id
             if let board = data.boards.first(where: { $0.id == data.defaultBoardID }) { selectBoard(board) }
         } catch { self.error = error.localizedDescription }
     }

@@ -126,10 +126,7 @@ struct SidebarView: View {
                         .padding(.bottom, 3)
 
                     boardGroup
-                    SidebarItemRow(title: "订单", subtitle: "出货进度", icon: "list.clipboard",
-                                   selected: !store.showingSettings && store.section == .orders) {
-                        store.section = .orders
-                    }
+                    OrderGroup(store: store)
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 10)
@@ -384,5 +381,92 @@ private struct BoardTab: View {
             onDelete()
         }
         .disabled(!canDelete)
+    }
+}
+
+private struct OrderGroup: View {
+    let store: Store
+    @ViewState private var expanded = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func startImport() {
+        expanded = true
+        store.orderDialog = .upload
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Button {
+                    store.section = .orders
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "list.clipboard").foregroundStyle(.secondary).frame(width: 16)
+                        Text("订单").fontWeight(.semibold)
+                        Image(systemName: "chevron.down").font(.caption).rotationEffect(.degrees(expanded ? 0 : -90))
+                        Spacer()
+                        Text("\(store.activeOrders.count)").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Button("导入新订单", systemImage: "plus", action: startImport).labelStyle(.iconOnly)
+            }.buttonStyle(BoardButton(height: 24, inset: 6, subtle: true))
+            if expanded {
+                ForEach(store.activeOrders) { order in
+                    OrderTab(store: store, order: order).padding(.leading, 5)
+                }
+                Button(action: startImport) {
+                    Label("导入新订单", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(BoardButton(height: 28, subtle: true)).padding(.leading, 6)
+            }
+        }
+        .padding(6)
+        .background(Color.primary.opacity(expanded ? 0.035 : 0), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(expanded ? 0.05 : 0), lineWidth: 0.5))
+        .onChange(of: store.selectedOrderID) { expanded = true }
+    }
+}
+
+private struct OrderTab: View {
+    let store: Store
+    let order: ProductionOrder
+    @ViewState private var hover = false
+    @ViewState private var open = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let selected = store.section == .orders && !store.showingSettings && store.selectedOrder?.id == order.id
+        HStack(spacing: 2) {
+            Button { store.selectOrder(order.id) } label: {
+                HStack(spacing: 6) {
+                    OrderRing(value: order.shipped, total: order.total, color: order.overdue ? .red : .green, width: 3)
+                        .frame(width: 21, height: 21)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(order.po).font(.system(size: 12, weight: .semibold))
+                        Text("\(order.client) · 做\(orderPercent(order.produced, order.total))")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.lineLimit(1)
+            }.buttonStyle(BoardButton(height: 40, inset: 5, subtle: true))
+            ZStack {
+                Text(orderPercent(order.shipped, order.total)).font(.caption).monospacedDigit()
+                    .foregroundStyle(order.overdue ? Color.red : .green).opacity(hover || open ? 0 : 1)
+                BoardDropdown(width: 164, alignment: .trailing, onOpenChange: { open = $0 }) {
+                    Image(systemName: "ellipsis").frame(width: 30, height: 26)
+                } content: { close in
+                    VStack(spacing: 2) {
+                        PanelRow(title: "编辑订单信息", icon: "pencil") { close(); store.orderDialog = .header(order) }
+                        PanelRow(title: "归档订单", icon: "archivebox") { close(); store.archiveOrder(order) }
+                    }
+                }.opacity(hover || open ? 1 : 0)
+            }.frame(width: 34)
+        }
+        .background {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(Color.white.opacity(scheme == .dark ? (selected ? 0.10 : 0.03) : (selected ? 1 : 0.45)))
+                .shadow(color: selected && scheme == .light ? .black.opacity(0.05) : .clear, radius: 2, y: 1)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(selected ? 0.07 : 0), lineWidth: 0.5))
+        .onHover { hover = $0 }
     }
 }

@@ -86,7 +86,7 @@ struct BoardView: View {
     @ViewState private var naming: Naming?
     @ViewState private var name = ""
     @FocusState private var nameFocused: Bool
-    private var showingDialog: Bool { editor != nil || naming != nil || archive != nil }
+    private var showingDialog: Bool { editor != nil || naming != nil || archive != nil || store.orderDialog != nil }
     private var filtered: [Card] {
         store.active.filter {
             BoardFilter.matches($0, client: client, brand: brand, tag: tag) && $0.matches(search)
@@ -158,7 +158,7 @@ struct BoardView: View {
                             naming = .stage(boardID, stage)
                         }).id(settingsID)
                     } else if store.section == .orders {
-                        ordersContent
+                        OrderWorkspaceView(store: store, openCard: openCard).id(store.selectedOrder?.id)
                     } else {
                         boardContent
                     }
@@ -188,7 +188,9 @@ struct BoardView: View {
         .onChange(of: store.section) { reset() }
         .onChange(of: store.selected) { reset() }
         .overlay {
-            if let editor {
+            if let dialog = store.orderDialog {
+                OrderDialogs(store: store, dialog: dialog).dropdownHost()
+            } else if let editor {
                 CardEditor(store: store, card: editor, onOpenCard: openCard) { self.editor = nil }
                     .id(editor.id)
             } else if let naming {
@@ -235,28 +237,6 @@ struct BoardView: View {
         .accessibilityLabel("展开侧边栏")
     }
 
-    private var ordersContent: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text("订单")
-                    .font(.system(size: 15, weight: .semibold))
-                Text("出货进度")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 4)
-            .padding(.bottom, 4)
-            .background(Color(nsColor: .windowBackgroundColor))
-
-            ContentUnavailableView("订单", systemImage: "list.clipboard",
-                description: Text("订单导入与出货进度看板开发中。"))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
-        }
-    }
-
     private var boardContent: some View {
         VStack(spacing: 0) {
             GeometryReader { toolbar(compact: $0.size.width < 950) }.frame(height: 36)
@@ -284,7 +264,7 @@ struct BoardView: View {
                         .frame(height: proxy.size.height)
                     }
                     .coordinateSpace(name: "board")
-                    .overlay(alignment: .topLeading) { DragPreview(drag: drag, stages: store.stages) }
+                    .overlay(alignment: .topLeading) { DragPreview(drag: drag, stages: store.stages, store: store) }
                     .clipped()
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { drag.size = $0 }
                     .onDisappear { drag.reset() }
@@ -542,7 +522,7 @@ private struct Lane: View {
 
     private func orderCards(_ orders: [Card]) -> some View {
         ForEach(orders) { card in
-            Face(card: card, stage: stage)
+            Face(card: card, stage: stage, store: store)
                 .contentShape(Rectangle())
                 .onTapGesture { editor = card }
                 .accessibilityElement(children: .combine)
@@ -774,10 +754,11 @@ private struct CardMovement: ViewModifier {
 private struct DragPreview: View {
     let drag: CardDrag
     let stages: [Stage]
+    let store: Store
 
     var body: some View {
         if let card = drag.card, let stage = stages.first(where: { $0.id == card.stageID }) {
-            Face(card: card, stage: stage)
+            Face(card: card, stage: stage, store: store)
                 .frame(width: drag.frame.width, height: drag.frame.height)
                 .offset(x: drag.frame.minX, y: drag.frame.minY)
                 .allowsHitTesting(false)
@@ -807,6 +788,7 @@ struct DueBadge: View {
 private struct Face: View {
     let card: Card
     let stage: Stage
+    let store: Store
     private var countdown: Date? { card.countdownDate(in: stage) }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -818,6 +800,10 @@ private struct Face: View {
                 } else {
                     Text(card.priority.label).badge(card.priority.tint).fixedSize()
                 }
+            }
+            ForEach(store.data.orders.filter { order in order.links.contains { $0.cardID == card.id } }) { order in
+                Text(order.total > 0 && order.shipped >= order.total ? "订单已出齐" : "订单 " + orderPercent(order.shipped, order.total))
+                    .badge(order.overdue ? .red : .green).help(order.po)
             }
             if let date = countdown {
                 ViewThatFits(in: .horizontal) {

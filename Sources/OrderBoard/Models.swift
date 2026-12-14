@@ -257,6 +257,10 @@ struct Snapshot: Codable, Sendable {
     var stages: [Stage] = []
     var cards: [Card] = []
 
+    var orders: [ProductionOrder] = []
+    var batches: [ShipmentBatch] = []
+    var templates: [ImportTemplate] = []
+
     func validateBackup() throws {
         func checkIDs<T: Identifiable>(_ rows: [T]) throws where T.ID == String {
             guard rows.allSatisfy({ !$0.id.trimmed.isEmpty && !$0.id.utf8.contains(0) }),
@@ -275,6 +279,21 @@ struct Snapshot: Codable, Sendable {
         let owners = Dictionary(uniqueKeysWithValues: stages.map { ($0.id, $0.boardID) })
         guard Set(owners.values) == boardIDs else { throw BoardError("看板缺少阶段或阶段归属无效。") }
         let cardIDs = Set(cards.map(\.id))
+        try checkIDs(orders)
+        try checkIDs(batches)
+        try checkIDs(templates)
+        let items = orders.flatMap(\.items)
+        try checkIDs(items)
+        try checkIDs(items.flatMap(\.logs))
+        try checkIDs(items.flatMap(\.allocations))
+        let batchIDs = Set(batches.map(\.id))
+        for order in orders {
+            guard !order.po.trimmed.isEmpty, order.batchIDs.isSubset(of: batchIDs),
+                  order.links.allSatisfy({ cardIDs.contains($0.cardID) }) else {
+                throw BoardError("订单编号、出货批次或关联卡片无效。")
+            }
+            for item in order.items { try item.validate() }
+        }
         for card in cards {
             guard owners[card.stageID] == card.boardID else { throw BoardError("订单的看板或阶段无效。") }
             guard card.files.allSatisfy({ !$0.bookmark.isEmpty }) else { throw BoardError("附件书签为空。") }
@@ -378,5 +397,107 @@ extension Card {
         let current = try values.decodeIfPresent([String].self, forKey: .linkedCardIDs) ?? []
         var seen = Set<String>()
         linkedCardIDs = (current + old).filter { seen.insert($0).inserted }
+    }
+}
+
+struct ProductionLog: Identifiable, Codable, Equatable {
+    var id = UUID().uuidString
+    var delta: Double
+    var loggedAt = Date()
+    var notes = ""
+}
+
+struct ShipmentBatch: Identifiable, Codable, Equatable {
+    var id = UUID().uuidString
+    var number: String
+    var client: String
+    var shippedAt: Date?
+    var sourceName: String?
+    var sourceHash: String?
+    var notes = ""
+    var created = Date()
+}
+
+struct ShipmentAllocation: Identifiable, Codable, Equatable {
+    var id = UUID().uuidString
+    var batchID: String
+    var quantity: Double
+    var mode = "manual"
+    var notes = ""
+}
+
+struct OrderItem: Identifiable, Codable, Equatable {
+    var id = UUID().uuidString
+    var code = ""
+    var spec = ""
+    var ordered = 0.0
+    var unit = ""
+    var due: Date?
+    var notes = ""
+    var produced = 0.0
+    var logs: [ProductionLog] = []
+    var allocations: [ShipmentAllocation] = []
+    var shipped: Double { allocations.reduce(0) { $0 + $1.quantity } }
+    var stock: Double { max(0, produced - shipped) }
+    var title: String { [code, spec].filter { !$0.isEmpty }.joined(separator: " · ") }
+
+    func validate() throws {
+        guard !code.trimmed.isEmpty || !spec.trimmed.isEmpty,
+              ordered.isFinite, ordered > 0, produced.isFinite, produced >= 0,
+              produced <= ordered, shipped <= produced + 1e-9,
+              allocations.allSatisfy({ $0.quantity > 0 && $0.quantity.isFinite }),
+              logs.allSatisfy({ $0.delta > 0 && $0.delta.isFinite }) else {
+            throw BoardError("请填写型号或规格，订购数须大于零，且已出货 ≤ 已制作 ≤ 订购数。")
+        }
+    }
+}
+
+struct CardOrderLink: Codable, Equatable {
+    var cardID: String
+    var created = Date()
+}
+
+struct ProductionOrder: Identifiable, Codable, Equatable {
+    var id = UUID().uuidString
+    var po = ""
+    var client = ""
+    var brand = ""
+    var due: Date?
+    var notes = ""
+    var archived = false
+    var autoArchived = false
+    var completedAt: Date?
+    var restoredAt: Date?
+    var importBatchID: String?
+    var created = Date()
+    var updated = Date()
+    var items: [OrderItem] = []
+    var links: [CardOrderLink] = []
+    var total: Double { items.reduce(0) { $0 + $1.ordered } }
+    var produced: Double { items.reduce(0) { $0 + $1.produced } }
+    var shipped: Double { items.reduce(0) { $0 + $1.shipped } }
+    var stock: Double { items.reduce(0) { $0 + $1.stock } }
+    var overdue: Bool { (due?.daysLeft() ?? 0) < 0 && shipped < total }
+    var batchIDs: Set<String> { Set(items.flatMap { $0.allocations.map(\.batchID) }) }
+}
+
+struct ImportTemplate: Identifiable, Codable, Equatable {
+    var id = UUID().uuidString
+    var client: String
+    var kind = "order"
+    var mappingJSON: String
+    var updated = Date()
+}
+
+extension Snapshot {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        boards = try c.decode([Board].self, forKey: .boards)
+        defaultBoardID = try c.decodeIfPresent(String.self, forKey: .defaultBoardID)
+        stages = try c.decode([Stage].self, forKey: .stages)
+        cards = try c.decode([Card].self, forKey: .cards)
+        orders = try c.decodeIfPresent([ProductionOrder].self, forKey: .orders) ?? []
+        batches = try c.decodeIfPresent([ShipmentBatch].self, forKey: .batches) ?? []
+        templates = try c.decodeIfPresent([ImportTemplate].self, forKey: .templates) ?? []
     }
 }

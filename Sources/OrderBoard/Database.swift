@@ -11,6 +11,9 @@ struct BoardError: LocalizedError {
 private struct Row {
     let statement: OpaquePointer
     func string(_ i: Int32) -> String { String(cString: sqlite3_column_text(statement, i)) }
+    func number(_ i: Int32) -> Double { sqlite3_column_double(statement, i) }
+    func optionalDate(_ i: Int32) -> Date? { sqlite3_column_type(statement, i) == SQLITE_NULL ? nil : date(i) }
+    func text(_ i: Int32) -> String? { sqlite3_column_type(statement, i) == SQLITE_NULL ? nil : string(i) }
     func int(_ i: Int32) -> Int { Int(sqlite3_column_int64(statement, i)) }
     func date(_ i: Int32) -> Date { Date(timeIntervalSince1970: sqlite3_column_double(statement, i)) }
     func data(_ i: Int32) throws -> Data {
@@ -39,6 +42,10 @@ final class Database {
         try run("PRAGMA foreign_keys=ON")
         try transaction {
             for sql in Self.schema { try run(sql) }
+            let itemColumns = try query("PRAGMA table_info(production_order_items)") { $0.string(1) }
+            if !itemColumns.contains("produced_qty") {
+                try run("ALTER TABLE production_order_items ADD COLUMN produced_qty REAL NOT NULL DEFAULT 0")
+            }
             let boardColumns = try query("PRAGMA table_info(boards)") { $0.string(1) }
             if !boardColumns.contains("kind") {
                 try run("ALTER TABLE boards ADD COLUMN kind TEXT NOT NULL DEFAULT 'sample'")
@@ -131,6 +138,14 @@ final class Database {
             id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES production_orders(id) ON DELETE CASCADE,
             sku TEXT, item_name TEXT, ordered_qty REAL NOT NULL, unit TEXT, due_date REAL, notes TEXT, sort_order INTEGER)
         """,
+        """
+        CREATE TABLE IF NOT EXISTS production_logs(
+            id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES production_orders(id) ON DELETE CASCADE,
+            order_item_id TEXT NOT NULL REFERENCES production_order_items(id) ON DELETE CASCADE,
+            delta REAL NOT NULL, logged_at REAL NOT NULL, notes TEXT)
+        """,
+        "CREATE INDEX IF NOT EXISTS logs_order ON production_logs(order_id,logged_at)",
+        "CREATE INDEX IF NOT EXISTS logs_item ON production_logs(order_item_id)",
         "CREATE INDEX IF NOT EXISTS order_items_parent ON production_order_items(order_id,sort_order)",
         "CREATE INDEX IF NOT EXISTS order_items_sku ON production_order_items(sku)",
         """
@@ -193,6 +208,7 @@ final class Database {
             let rc: Int32
             switch value {
             case let v as String: rc = sqlite3_bind_text(s, i, v, -1, copy)
+            case let v as Double: rc = sqlite3_bind_double(s, i, v)
             case let v as Int: rc = sqlite3_bind_int64(s, i, Int64(v))
             case let v as Bool: rc = sqlite3_bind_int(s, i, v ? 1 : 0)
             case let v as Date: rc = sqlite3_bind_double(s, i, v.timeIntervalSince1970)
@@ -453,6 +469,9 @@ final class Database {
         try transaction {
             if keepingBackup { try backupBeforeRestore() }
             // Cards and boards cascade to checklist items, attachments, card links and policies.
+            try run("DELETE FROM production_orders")
+            try run("DELETE FROM shipment_batches")
+            try run("DELETE FROM client_import_templates")
             try run("DELETE FROM default_board")
             try run("DELETE FROM cards")
             try run("DELETE FROM columns")
@@ -469,6 +488,17 @@ final class Database {
             }
             for card in snapshot.cards {
                 try writeCard(card, updated: card.updated, completedAt: card.completedAt, restoredAt: card.restoredAt)
+            }
+            for batch in snapshot.batches { try insertBatch(batch) }
+            for template in snapshot.templates { try saveTemplate(template) }
+            for order in snapshot.orders {
+                try writeOrder(order)
+                for (index, item) in order.items.enumerated() {
+                    try writeItem(item, order.id, index)
+                    for log in item.logs { try insertLog(log, order.id, item.id) }
+                    for allocation in item.allocations { try allocate(allocation, item.id) }
+                }
+                for link in order.links { try insertLink(link, order.id) }
             }
             for card in snapshot.cards {
                 for id in card.linkedCardIDs {
@@ -532,6 +562,304 @@ final class Database {
                     bookmark: r.data(4), directory: r.int(5) != 0, project: r.int(6) != 0, created: r.date(7)))
             }
         }
+        try readOrders(into: &result)
         return result
+    }
+}
+
+extension Database {
+    private func readOrders(into result: inout Snapshot) throws {
+        result.batches = try query("SELECT * FROM shipment_batches ORDER BY shipped_at DESC,rowid DESC") {
+            ShipmentBatch(id: $0.string(0), number: $0.text(1) ?? "", client: $0.text(2) ?? "",
+                          shippedAt: $0.optionalDate(3), sourceName: $0.text(4), sourceHash: $0.text(5),
+                          notes: $0.text(6) ?? "", created: $0.date(7))
+        }
+        result.templates = try query("SELECT * FROM client_import_templates") {
+            ImportTemplate(id: $0.string(0), client: $0.string(1), kind: $0.string(2),
+                           mappingJSON: $0.string(3), updated: $0.date(4))
+        }
+        let logs = try query("SELECT * FROM production_logs ORDER BY logged_at DESC,rowid DESC") {
+            ($0.string(2), ProductionLog(id: $0.string(0), delta: $0.number(3),
+                                        loggedAt: $0.date(4), notes: $0.text(5) ?? ""))
+        }
+        let allocations = try query("SELECT * FROM shipment_allocations ORDER BY rowid") {
+            ($0.string(2), ShipmentAllocation(id: $0.string(0), batchID: $0.string(1), quantity: $0.number(3),
+                                             mode: $0.text(4) ?? "", notes: $0.text(5) ?? ""))
+        }
+        let history = Dictionary(grouping: logs, by: { $0.0 })
+        let shipments = Dictionary(grouping: allocations, by: { $0.0 })
+        let rows = try query("""
+            SELECT id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,produced_qty
+            FROM production_order_items ORDER BY sort_order,rowid
+            """) { r in
+            let id = r.string(0)
+            return (r.string(1), OrderItem(id: id, code: r.text(2) ?? "", spec: r.text(3) ?? "",
+                ordered: r.number(4), unit: r.text(5) ?? "", due: r.optionalDate(6), notes: r.text(7) ?? "",
+                produced: r.number(8), logs: history[id]?.map { $0.1 } ?? [],
+                allocations: shipments[id]?.map { $0.1 } ?? []))
+        }
+        let items = Dictionary(grouping: rows, by: { $0.0 })
+        let pairs = try query("SELECT * FROM card_order_links ORDER BY created_at") {
+            ($0.string(1), CardOrderLink(cardID: $0.string(0), created: $0.date(2)))
+        }
+        let links = Dictionary(grouping: pairs, by: { $0.0 })
+        result.orders = try query("SELECT * FROM production_orders ORDER BY created_at DESC,rowid DESC") { r in
+            let id = r.string(0)
+            return ProductionOrder(id: id, po: r.string(1), client: r.string(2), brand: r.text(3) ?? "",
+                due: r.optionalDate(4), notes: r.text(5) ?? "", archived: r.int(6) != 0,
+                autoArchived: r.int(7) != 0, completedAt: r.optionalDate(8), restoredAt: r.optionalDate(9),
+                importBatchID: r.text(10), created: r.date(11), updated: r.date(12),
+                items: items[id]?.map { $0.1 } ?? [], links: links[id]?.map { $0.1 } ?? [])
+        }
+    }
+
+    private func writeOrder(_ o: ProductionOrder) throws {
+        guard !o.po.trimmed.isEmpty else { throw BoardError("请填写 PO 号。") }
+        try run("""
+            INSERT INTO production_orders VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET po_number=excluded.po_number,client_name=excluded.client_name,
+            brand=excluded.brand,due_date=excluded.due_date,notes=excluded.notes,archived=excluded.archived,
+            auto_archived=excluded.auto_archived,restored_at=excluded.restored_at,
+            import_batch_id=excluded.import_batch_id,updated_at=excluded.updated_at
+            """, o.id, o.po.trimmed, o.client.trimmed, o.brand.trimmed, o.due, o.notes, o.archived,
+            o.autoArchived, o.completedAt, o.restoredAt, o.importBatchID, o.created, o.updated)
+    }
+
+    private func writeItem(_ i: OrderItem, _ orderID: String, _ position: Int) throws {
+        try i.validate()
+        try run("""
+            INSERT INTO production_order_items(id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,sort_order,produced_qty)
+            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET sku=excluded.sku,item_name=excluded.item_name,
+            ordered_qty=excluded.ordered_qty,unit=excluded.unit,due_date=excluded.due_date,notes=excluded.notes,
+            sort_order=excluded.sort_order WHERE order_id=excluded.order_id AND produced_qty=excluded.produced_qty
+            """, i.id, orderID, i.code.trimmed, i.spec.trimmed, i.ordered, i.unit.trimmed, i.due, i.notes, position, i.produced)
+        try requireChange()
+    }
+
+    private func requireChange() throws {
+        guard sqlite3_changes(db) == 1 else { throw BoardError("数据已变化，请刷新后重试。") }
+    }
+
+    private func checkVersion(_ o: ProductionOrder) throws {
+        let current = try query("SELECT updated_at FROM production_orders WHERE id=?", args: [o.id]) { $0.date(0) }
+        guard current.first == o.updated else { throw BoardError("订单已变化，请重新打开。") }
+    }
+
+    private func touch(_ id: String) throws {
+        try run("""
+            UPDATE production_orders SET updated_at=?,completed_at=CASE
+            WHEN EXISTS(SELECT 1 FROM production_order_items WHERE order_id=?)
+            AND NOT EXISTS(SELECT 1 FROM production_order_items i WHERE i.order_id=?
+            AND ordered_qty > COALESCE((SELECT SUM(quantity) FROM shipment_allocations WHERE order_item_id=i.id),0)+1e-9)
+            THEN COALESCE(completed_at,?) END WHERE id=?
+            """, Date(), id, id, Date(), id)
+        try requireChange()
+    }
+
+    func saveOrder(_ order: ProductionOrder, new: Bool = false, generate: Bool = false) throws {
+        try transaction {
+            if new {
+                guard try query("SELECT id FROM production_orders WHERE id=?", args: [order.id], { $0.string(0) }).isEmpty
+                    else { throw BoardError("该订单已存在。") }
+            } else { try checkVersion(order) }
+            try writeOrder(order)
+            if new {
+                for (index, item) in order.items.enumerated() { try writeItem(item, order.id, index) }
+            }
+            if generate { try generateCard(order) }
+            try touch(order.id)
+        }
+    }
+
+    func saveItem(_ item: OrderItem, in order: ProductionOrder, deleting: Bool = false) throws {
+        try transaction {
+            try checkVersion(order)
+            if deleting {
+                try removeItem(item.id, order.id)
+            } else {
+                let index = order.items.firstIndex { $0.id == item.id } ?? order.items.count
+                try writeItem(item, order.id, index)
+            }
+            try touch(order.id)
+        }
+    }
+
+    private func removeItem(_ id: String, _ orderID: String) throws {
+        try run("""
+            DELETE FROM production_order_items WHERE id=? AND order_id=? AND produced_qty=0
+            AND NOT EXISTS(SELECT 1 FROM shipment_allocations WHERE order_item_id=?)
+            AND NOT EXISTS(SELECT 1 FROM production_logs WHERE order_item_id=?)
+            """, id, orderID, id, id)
+        guard sqlite3_changes(db) == 1 else { throw BoardError("无法移除已有流水的明细，请保留该行或另建新单。") }
+    }
+
+    func deleteOrder(_ order: ProductionOrder) throws {
+        try transaction {
+            try checkVersion(order)
+            try run("""
+                DELETE FROM shipment_batches WHERE id IN (
+                    SELECT batch_id FROM shipment_allocations a JOIN production_order_items i ON i.id=a.order_item_id
+                    WHERE i.order_id=?)
+                AND NOT EXISTS (SELECT 1 FROM shipment_allocations a JOIN production_order_items i ON i.id=a.order_item_id
+                    WHERE a.batch_id=shipment_batches.id AND i.order_id<>?)
+                """, order.id, order.id)
+            try run("DELETE FROM production_orders WHERE id=? AND archived=1", order.id)
+            try requireChange()
+        }
+    }
+
+    private func insertLog(_ l: ProductionLog, _ order: String, _ item: String) throws {
+        try run("INSERT INTO production_logs VALUES(?,?,?,?,?,?)", l.id, order, item, l.delta, l.loggedAt, l.notes)
+    }
+
+    func produce(_ orderID: String, quantities: [String: Double]) throws {
+        try transaction {
+            guard !quantities.isEmpty else { throw BoardError("请输入产量。") }
+            for (id, delta) in quantities {
+                guard delta.isFinite, delta > 0 else { throw BoardError("产量须为正数。") }
+                try run("""
+                    UPDATE production_order_items SET produced_qty=CASE
+                    WHEN abs(ordered_qty-(produced_qty+?)) < 1e-9 THEN ordered_qty ELSE produced_qty+? END
+                    WHERE id=? AND order_id=? AND produced_qty<ordered_qty AND produced_qty+?<=ordered_qty+1e-9
+                    AND EXISTS (SELECT 1 FROM production_orders WHERE id=? AND archived=0)
+                    """, delta, delta, id, orderID, delta, orderID)
+                guard sqlite3_changes(db) == 1 else { throw BoardError("新增产量超过待产数量或明细不存在。") }
+                try insertLog(ProductionLog(delta: delta), orderID, id)
+            }
+            try touch(orderID)
+        }
+    }
+
+    func undoProduction(_ logID: String) throws {
+        try transaction {
+            guard let (order, item, delta) = try query(
+                "SELECT order_id,order_item_id,delta FROM production_logs WHERE id=?", args: [logID],
+                { ($0.string(0), $0.string(1), $0.number(2)) }).first else { throw BoardError("记录已撤销。") }
+            try run("""
+                WITH stock AS (SELECT COALESCE(SUM(quantity),0) AS shipped FROM shipment_allocations WHERE order_item_id=?)
+                UPDATE production_order_items SET produced_qty=CASE
+                    WHEN abs(produced_qty-?-(SELECT shipped FROM stock)) < 1e-9 THEN (SELECT shipped FROM stock)
+                    ELSE produced_qty-? END
+                WHERE id=? AND order_id=? AND produced_qty-?+1e-9 >= (SELECT shipped FROM stock)
+                """, item, delta, delta, item, order, delta)
+            guard sqlite3_changes(db) == 1 else { throw BoardError("撤销后产量将低于已出货量。") }
+            try run("DELETE FROM production_logs WHERE id=?", logID)
+            try touch(order)
+        }
+    }
+
+    private func insertBatch(_ b: ShipmentBatch) throws {
+        try run("INSERT INTO shipment_batches VALUES(?,?,?,?,?,?,?,?)", b.id, b.number, b.client,
+                b.shippedAt, b.sourceName, b.sourceHash, b.notes, b.created)
+    }
+
+    private func allocate(_ a: ShipmentAllocation, _ item: String) throws {
+        try run("INSERT INTO shipment_allocations VALUES(?,?,?,?,?,?)", a.id, a.batchID, item, a.quantity, a.mode, a.notes)
+    }
+
+    func shipStock(_ order: ProductionOrder, itemID: String) throws {
+        try transaction {
+            try checkVersion(order)
+            let stock = try query("""
+                SELECT produced_qty-COALESCE(SUM(quantity),0) FROM production_order_items i
+                LEFT JOIN shipment_allocations a ON a.order_item_id=i.id WHERE i.id=? AND i.order_id=? GROUP BY i.id
+                """, args: [itemID, order.id]) { $0.number(0) }.first ?? 0
+            guard stock > 0, !order.archived else { throw BoardError("暂无可发现货。") }
+            let batch = ShipmentBatch(number: "SH-" + UUID().uuidString.prefix(8), client: order.client, shippedAt: .now)
+            try insertBatch(batch)
+            try allocate(ShipmentAllocation(batchID: batch.id, quantity: stock), itemID)
+            try touch(order.id)
+        }
+    }
+
+    private func insertLink(_ link: CardOrderLink, _ order: String) throws {
+        try run("INSERT INTO card_order_links VALUES(?,?,?)", link.cardID, order, link.created)
+    }
+
+    func linkCard(_ cardID: String, orderID: String, remove: Bool = false) throws {
+        try transaction {
+            if remove {
+                try run("DELETE FROM card_order_links WHERE card_id=? AND order_id=?", cardID, orderID)
+            } else {
+                try run("""
+                    INSERT INTO card_order_links SELECT c.id,?,? FROM cards c JOIN boards b ON b.id=c.board_id
+                    WHERE c.id=? AND b.kind='production'
+                    """, orderID, Date(), cardID)
+            }
+            try requireChange()
+            try touch(orderID)
+        }
+    }
+
+    func generateCard(_ order: ProductionOrder) throws {
+        try transaction {
+            guard let (board, stage) = try query("""
+                SELECT b.id,c.id FROM boards b JOIN columns c ON c.board_id=b.id
+                WHERE b.kind='production' ORDER BY b.sort_order,b.rowid,c.sort_order,c.rowid LIMIT 1
+                """, { ($0.string(0), $0.string(1)) }).first else { throw BoardError("请先创建量产看板。") }
+            let card = Card(boardID: board, stageID: stage, title: order.po.trimmed, client: order.client,
+                            brand: order.brand, due: order.due, notes: order.notes)
+            try save(card)
+            try linkCard(card.id, orderID: order.id)
+        }
+    }
+
+    func saveTemplate(_ t: ImportTemplate) throws {
+        try run("""
+            INSERT INTO client_import_templates VALUES(?,?,?,?,?) ON CONFLICT(client_name,kind)
+            DO UPDATE SET mapping_json=excluded.mapping_json,updated_at=excluded.updated_at
+            """, t.id, t.client, t.kind, t.mappingJSON, t.updated)
+    }
+}
+
+enum OrderImportMode: String, CaseIterable {
+    case replace = "覆盖更新", append = "追加明细", create = "另建新单"
+}
+
+extension Database {
+    func importOrder(_ draft: ProductionOrder, existing: ProductionOrder?, mode: OrderImportMode,
+                     template: ImportTemplate?, generate: Bool) throws -> String {
+        try transaction {
+            guard !draft.items.isEmpty else { throw BoardError("没有可导入的明细。") }
+            var target = draft
+            target.importBatchID = UUID().uuidString
+            if let existing, mode != .create {
+                try checkVersion(existing)
+                target.id = existing.id
+                target.created = existing.created
+                target.notes = existing.notes
+                target.restoredAt = existing.archived ? Date() : existing.restoredAt
+                if mode == .append {
+                    target = existing
+                    target.archived = false
+                    target.autoArchived = false
+                    target.importBatchID = UUID().uuidString
+                    if existing.archived { target.restoredAt = .now }
+                }
+                try writeOrder(target)
+                var remaining = mode == .replace ? existing.items : []
+                let offset = mode == .append ? existing.items.count : 0
+                for (index, incoming) in draft.items.enumerated() {
+                    var item = incoming
+                    // Preserve foreign keys and history when replacing the same line.
+                    if let match = remaining.firstIndex(where: {
+                        $0.code == item.code && $0.spec == item.spec && $0.unit == item.unit
+                    }) {
+                        let old = remaining.remove(at: match)
+                        item.id = old.id
+                        item.produced = old.produced
+                        item.allocations = old.allocations
+                    }
+                    try writeItem(item, target.id, offset + index)
+                }
+                for item in remaining { try removeItem(item.id, target.id) }
+                try touch(target.id)
+            } else {
+                try saveOrder(target, new: true)
+            }
+            if generate { try generateCard(target) }
+            if let template { try saveTemplate(template) }
+            return target.id
+        }
     }
 }

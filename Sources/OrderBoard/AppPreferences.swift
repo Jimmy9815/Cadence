@@ -51,6 +51,8 @@ final class AppPreferences {
     static let upcomingOptions = [3, 7, 14]
     private let defaults: UserDefaults
 
+    var productionExpanded: Bool { didSet { defaults.set(productionExpanded, forKey: "productionExpanded") } }
+    var shippingExpanded: Bool { didSet { defaults.set(shippingExpanded, forKey: "shippingExpanded") } }
     var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
     static let startupSections: [AppSection] = AppSection.allCases
     private var startup: AppSection
@@ -84,6 +86,8 @@ final class AppPreferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        productionExpanded = defaults.object(forKey: "productionExpanded") as? Bool ?? true
+        shippingExpanded = defaults.bool(forKey: "shippingExpanded")
         appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         let saved = defaults.string(forKey: "defaultSection")
         startup = Self.startupSections.first { $0.rawValue == saved } ?? .boards

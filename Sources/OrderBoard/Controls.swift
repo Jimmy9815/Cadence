@@ -20,15 +20,17 @@ extension Stage {
 struct BoardButton: ButtonStyle {
     var primary = false
     var height: CGFloat = 31
+    var inset: CGFloat = 12
+    var subtle = false
     @Environment(\.isEnabled) private var enabled
     @ViewState private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12.5, weight: .medium))
-            .padding(.horizontal, 12).frame(height: height)
+            .padding(.horizontal, inset).frame(height: height)
             .foregroundStyle(primary ? Color.white : Color.primary)
-            .background(primary ? Color.accentColor : Color.secondary.opacity(hovering ? 0.15 : 0.08),
+            .background(primary ? Color.accentColor : Color.secondary.opacity(hovering ? 0.15 : (subtle ? 0 : 0.08)),
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .brightness(primary && hovering ? 0.06 : 0)
             .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.42)
