@@ -838,6 +838,8 @@ private struct Face: View {
             }
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
             .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+            .saturation(stage.done ? 0.4 : 1)
+            .opacity(stage.done ? 0.65 : 1)
     }
 
     private var names: some View {
