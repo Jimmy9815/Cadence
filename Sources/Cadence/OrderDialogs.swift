@@ -45,7 +45,7 @@ struct OrderHeaderFields: View {
         })
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                FieldGroup(label: "PO 号", required: true) {
+                FieldGroup(label: "订单名称", required: true) {
                     TextField("例如 PO-2026-001", text: $order.po).dialogField()
                 }
                 FieldGroup(label: "客户") {
@@ -318,7 +318,7 @@ private struct OrderEditor: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(original == nil ? "新建空白订单" : "编辑订单信息")
                         .font(.system(size: 15, weight: .semibold))
-                    Text("填写订单号、客户、品牌与交期，方便在侧边栏与看板中联动追踪")
+                    Text("填写订单名称、客户、品牌与交期，方便在侧边栏与看板中联动追踪")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }

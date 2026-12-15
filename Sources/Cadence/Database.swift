@@ -622,7 +622,7 @@ extension Database {
     }
 
     private func writeOrder(_ o: ProductionOrder) throws {
-        guard !o.po.trimmed.isEmpty else { throw BoardError("请填写 PO 号。") }
+        guard !o.po.trimmed.isEmpty else { throw BoardError("请填写订单名称。") }
         try run("""
             INSERT INTO production_orders VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET po_number=excluded.po_number,client_name=excluded.client_name,
