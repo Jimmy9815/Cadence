@@ -872,19 +872,19 @@ private struct OrderSection<Header: View>: View {
             Group {
                 hairline.frame(height: 1)
 
-                HStack(spacing: 12) {
+                HStack(spacing: OrderTableLayout.columnSpacing) {
                     Text("型号 / 料号").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Text("规格").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Text(shipping ? "已出货 / 订购" : "已制作 / 订购")
                         .contentTransition(.opacity)
-                        .frame(width: 136, alignment: .trailing)
+                        .frame(width: OrderTableLayout.quantityWidth, alignment: .leading)
                     Text(shipping ? "欠货" : "待产")
                         .contentTransition(.opacity)
-                        .frame(width: 74, alignment: .trailing)
-                    Text("进度").frame(width: 148, alignment: .leading)
+                        .frame(width: OrderTableLayout.remainingWidth, alignment: .leading)
+                    Text("进度").frame(width: OrderTableLayout.progressWidth, alignment: .leading)
                     Text(shipping ? "在库 / 操作" : "操作")
                         .contentTransition(.opacity)
-                        .frame(width: 144, alignment: .trailing)
+                        .frame(width: OrderTableLayout.actionWidth, alignment: .trailing)
                 }
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -1106,6 +1106,15 @@ struct OrderSpecCell: View {
     }
 }
 
+private enum OrderTableLayout {
+    static let columnSpacing: CGFloat = 16
+    static let quantityWidth: CGFloat = 136
+    static let remainingWidth: CGFloat = 72
+    static let progressWidth: CGFloat = 152
+    static let percentWidth: CGFloat = 38
+    static let actionWidth: CGFloat = 124
+}
+
 private struct OrderItemRow: View {
     let item: OrderItem
     let shipping: Bool
@@ -1122,7 +1131,7 @@ private struct OrderItemRow: View {
     private var remaining: Double { max(0, item.ordered - quantity) }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: OrderTableLayout.columnSpacing) {
             Button(action: onEditItem) {
                 OrderModelCell(item: item)
                     .foregroundStyle(completed ? .secondary : .primary)
@@ -1142,14 +1151,14 @@ private struct OrderItemRow: View {
                     .foregroundStyle(.secondary)
             }
             .font(.system(size: 12.5).monospacedDigit())
-            .frame(width: 136, alignment: .trailing)
+            .frame(width: OrderTableLayout.quantityWidth, alignment: .leading)
             .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0.02), value: quantity)
 
             Text(remaining > 0 ? remaining.qty : "—")
                 .font(.system(size: 12.5, weight: remaining > 0 ? .medium : .regular).monospacedDigit())
                 .foregroundStyle(remaining > 0 ? .primary : .tertiary)
                 .contentTransition(.numericText())
-                .frame(width: 74, alignment: .trailing)
+                .frame(width: OrderTableLayout.remainingWidth, alignment: .leading)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0.02), value: remaining)
 
             HStack(spacing: 8) {
@@ -1158,10 +1167,10 @@ private struct OrderItemRow: View {
                     .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(completed ? .green : .secondary)
                     .contentTransition(.numericText())
-                    .frame(width: 36, alignment: .trailing)
+                    .frame(width: OrderTableLayout.percentWidth, alignment: .leading)
                     .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0.02), value: quantity)
             }
-            .frame(width: 148)
+            .frame(width: OrderTableLayout.progressWidth, alignment: .leading)
 
             Group {
                 if completed {
@@ -1184,7 +1193,7 @@ private struct OrderItemRow: View {
                         .transition(.opacity)
                 }
             }
-            .frame(width: 144, alignment: .trailing)
+            .frame(width: OrderTableLayout.actionWidth, alignment: .trailing)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: shipping)
         }
         .lineLimit(1)
