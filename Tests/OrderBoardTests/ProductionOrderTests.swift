@@ -30,7 +30,14 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
     let db = try Database(path)
     try db.saveOrder(ProductionOrder(id: "order", po: "PO1"), new: true)
     let reopened = try Database(path)
-    #expect(try reopened.snapshot().orders.first?.items.first?.produced == 0)
+    let order = try #require(reopened.snapshot().orders.first)
+    var item = try #require(order.items.first)
+    #expect(item.produced == 0 && item.model.isEmpty && item.size.isEmpty)
+    #expect(item.displayModel == "ABC" && item.displaySpecDetail == "M")
+    item.model = "FX1 后胸壳"
+    item.size = "XL"
+    try reopened.saveItem(item, in: order)
+    #expect(try Database(path).snapshot().orders.first?.items.first == item)
     try reopened.produce("order", quantities: ["item": 8])
     #expect(try db.snapshot().orders.first?.items.first?.logs.first?.delta == 8)
 }
@@ -44,7 +51,10 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
         order.brand = "B"
         try db.saveOrder(order)
         #expect(try current().notes == "急单")
-        var line = OrderItem(code: "X1", ordered: 20)
+        var line = OrderItem(model: "FX1", code: "X1", size: "L", ordered: 20)
+        try db.saveItem(line, in: current())
+        #expect(try current().items.first == line)
+        line.size = "XL"
         try db.saveItem(line, in: current())
         line.spec = "M"
         try db.saveItem(line, in: current())
@@ -222,7 +232,7 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
         let sheet = try #require(sheets.first)
         #expect(sheet.rows.last?.prefix(2) == ["总计","总计"])
         let draft = OrderImportParser.preview(sheet, .detect(sheet))
-        #expect(draft.items.map(\.code) == ["ABC","ABC"])
+        #expect(draft.items.map(\.model) == ["ABC","ABC"])
         #expect(draft.total == 30)
         #expect(draft.due == Calendar.current.date(from: DateComponents(year: 2024, month: 1, day: 1)))
     }
@@ -529,5 +539,57 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
         let undone = try db.snapshot()
         #expect(undone.batches.isEmpty)
         #expect(undone.orders.allSatisfy { $0.shipped == 0 })
+    }
+}
+
+@Test func orderItemLegacyDecodingAndDisplay() throws {
+    let json = #"{"id":"1","code":" A ","spec":" 黑色 ","ordered":2,"unit":"件","notes":"","produced":0,"logs":[],"allocations":[]}"#
+    var item = try JSONDecoder().decode(OrderItem.self, from: Data(json.utf8))
+    #expect(item.model == "" && item.size == "")
+    #expect(item.displayModel == "A" && item.displayCode.isEmpty && item.displaySpecDetail == "黑色")
+    item.model = " FX1 "
+    item.size = " L "
+    #expect(item.displayModel == "FX1" && item.displayCode == "A" && item.displaySize == "L")
+    #expect(item.title == "FX1 · A · L · 黑色")
+    #expect(try JSONDecoder().decode(OrderItem.self, from: JSONEncoder().encode(item)) == item)
+    item.model = " "
+    item.code = ""
+    #expect(item.displayModel == "黑色" && item.displaySpecDetail.isEmpty)
+    item.spec = ""
+    try item.validate()
+    item.size = " "
+    #expect(throws: BoardError.self) { try item.validate() }
+    item.model = "FX1"
+    try item.validate()
+}
+
+@Test func localImportSplitsOrderFields() throws {
+    let sheet = ImportSheet(name: "明细", rows: [
+        ["型号", "品名", "料号", "码数", "颜色", "数量"],
+        ["FX1", "后胸壳", "AB", "SM/MD", "黑色", "2"]
+    ])
+    let draft = OrderImportParser.preview(sheet, .detect(sheet))
+    #expect(draft.items.first?.title == "FX1 后胸壳 · AB · SM/MD · 黑色")
+    let old = OrderMapping(columns: ["型号 / 料号": 2, "品名 / 规格尺码": 4, "订购数": 5])
+    let mapping = OrderMapping.detect(sheet, template: try old.template(client: "甲", sheet: sheet))
+    #expect(OrderImportParser.preview(sheet, mapping).items.first?.title == "AB · 黑色")
+}
+
+@Test func replacementPreservesProductionByModelAndSize() throws {
+    try withOrders { db, _ in
+        var draft = ProductionOrder(po: "P-SIZE")
+        draft.items = [
+            OrderItem(model: "FX1", size: "S", ordered: 10),
+            OrderItem(model: "FX1", size: "L", ordered: 10),
+            OrderItem(model: "FX2", size: "S", ordered: 10)
+        ]
+        let id = try db.importOrder(draft, existing: nil, mode: .create, template: nil, generate: false)
+        try db.produce(id, quantities: [draft.items[0].id: 3])
+        let existing = try #require(db.snapshot().orders.first)
+        draft.items = draft.items.reversed().map { OrderItem(model: $0.model, size: $0.size, ordered: 12) }
+        _ = try db.importOrder(draft, existing: existing, mode: .replace, template: nil, generate: false)
+        let updated = try #require(db.snapshot().orders.first)
+        #expect(updated.items.map(\.produced) == [0, 0, 3])
+        #expect(updated.items.last?.id == existing.items.first?.id)
     }
 }

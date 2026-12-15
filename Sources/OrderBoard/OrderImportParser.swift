@@ -11,10 +11,13 @@ struct OrderMapping: Codable, Equatable {
     var header = 0
     var columns: [String: Int] = [:]
     var labels: [String: String] = [:]
-    static let fields = ["型号 / 料号", "品名 / 规格尺码", "订购数", "单位", "备注", "PO 号", "客户", "品牌", "交付日期"]
+    static let fields = ["型号", "品名", "料号", "尺码 / 码数", "规格", "订购数", "单位", "备注", "PO 号", "客户", "品牌", "交付日期"]
     static let aliases = [
-        ["型号", "料号", "货号", "款号", "产品编码", "物料编码", "sku", "code", "itemno", "model", "partnumber", "partno", "style", "itemnumber", "productid", "产品型号"],
-        ["品名", "规格", "尺码", "名称", "描述", "spec", "description", "size", "itemname", "productname", "name", "item", "product"],
+        ["型号", "产品型号", "型号品名", "model"],
+        ["品名", "名称", "itemname", "productname", "name", "item", "product"],
+        ["型号料号", "料号", "货号", "款号", "产品编码", "物料编码", "sku", "code", "itemno", "partnumber", "partno", "style", "itemnumber", "productid"],
+        ["尺码", "码数", "尺码码数", "适用段位", "size"],
+        ["品名规格尺码", "规格", "颜色", "材质", "描述", "spec", "description"],
         ["订购数", "订单数", "下单数", "订货数", "数量", "qty", "quantity", "ordered", "orderqty"],
         ["单位", "unit", "uom"], ["备注", "说明", "remark", "note"],
         ["po", "po号", "ponumber", "pono", "订单号", "采购单号", "订单编号"], ["客户", "客人", "client", "customer", "buyer"],
@@ -39,7 +42,7 @@ struct OrderMapping: Codable, Equatable {
                 if let key = field(text), candidate.columns[key] == nil { candidate.columns[key] = column }
             }
             let score = candidate.columns.count + (candidate.columns["订购数"] == nil ? 0 : 5)
-                + (candidate.columns["型号 / 料号"] == nil ? 0 : 2)
+                + (candidate.columns["型号"] == nil && candidate.columns["料号"] == nil ? 0 : 2)
             if score > bestScore { bestScore = score; best = candidate }
         }
         if let template, var saved = try? JSONDecoder().decode(Self.self, from: Data(template.mappingJSON.utf8)),
@@ -53,6 +56,15 @@ struct OrderMapping: Codable, Equatable {
             return saved
         }
         return best
+    }
+
+    var upgraded: Self {
+        var copy = self
+        for (old, new) in [("型号 / 料号", "料号"), ("品名 / 规格尺码", "规格")] {
+            if let index = copy.columns.removeValue(forKey: old) { copy.columns[new] = index }
+            if let label = copy.labels.removeValue(forKey: old) { copy.labels[new] = label }
+        }
+        return copy
     }
 
     func template(client: String, sheet: ImportSheet) throws -> ImportTemplate {
@@ -180,6 +192,7 @@ enum OrderImportParser {
 
     static func previewOrders(_ sheet: ImportSheet, _ mapping: OrderMapping)
         -> (orders: [ProductionOrder], warnings: [String]) {
+        let mapping = mapping.upgraded
         var info: [String: String] = [:]
         var detectedPOs = Set<String>()
         let header = sheet.rows.indices.contains(mapping.header) ? sheet.rows[mapping.header] : []
@@ -210,9 +223,12 @@ enum OrderImportParser {
                 po = rowPO
                 detectedPOs.insert(po)
             }
-            let code = value("型号 / 料号"), spec = value("品名 / 规格尺码")
-            guard !code.isEmpty || !spec.isEmpty,
-                  ![code, spec, row.first ?? ""].contains(where: { text in
+            let model = [value("型号"), value("品名")].filter { !$0.isEmpty }.joined(separator: " ")
+            let code = value("料号")
+            let size = value("尺码 / 码数")
+            let spec = value("规格")
+            guard !model.isEmpty || !code.isEmpty || !size.isEmpty || !spec.isEmpty,
+                  ![model, code, size, spec, row.first ?? ""].contains(where: { text in
                       let key = text.lowercased().filter { !$0.isWhitespace }
                       return ["合计","总计","小计","total","subtotal","grandtotal"].contains { key.hasPrefix($0) }
                   }), let (number, unit) = quantity(value("订购数")) else { continue }
@@ -224,7 +240,7 @@ enum OrderImportParser {
             if orders[i].client.isEmpty { orders[i].client = value("客户") }
             if orders[i].brand.isEmpty { orders[i].brand = value("品牌") }
             if orders[i].due == nil { orders[i].due = date(value("交付日期"), date1904: sheet.date1904) }
-            orders[i].items.append(OrderItem(code: code, spec: spec, ordered: number,
+            orders[i].items.append(OrderItem(model: model, code: code, size: size, spec: spec, ordered: number,
                 unit: value("单位").isEmpty ? unit : value("单位"), notes: value("备注")))
         }
         if orders.isEmpty { orders.append(ProductionOrder(po: po)) }

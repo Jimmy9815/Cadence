@@ -308,11 +308,23 @@ struct DeepSeekImportTests {
         #expect(recovered.orders.first?.items.map(\.ordered) == [2, 2])
     }
 
+    @Test func uncodedModelAndSizeRemainSeparate() async throws {
+        let api = service("""
+        {"orders":[{"po":"P1","items":[
+          {"model":"FX1","ordered":1},
+          {"model":"FX1","size":"L","ordered":2},
+          {"size":"42码","ordered":3}
+        ]}]}
+        """)
+        let result = try await api.parseOrders("raw")
+        #expect(result.orders.first?.items.map(\.title) == ["FX1", "FX1 · L", "42码"])
+    }
+
     @Test func sameCodeItemsMergeWithinSingleParse() async throws {
         let api = service("""
         {"orders":[{"po":"P1","items":[
-          {"code":"Ab-1","spec":"红","ordered":2,"unit":"PCS","due":"2026-12-20","notes":"加急"},
-          {"code":" ab-1 ","spec":"蓝","ordered":3,"unit":"pcs","due":"2026-12-18","notes":"加急"},
+          {"model":"FX1 后胸壳","code":"Ab-1","spec":"红","ordered":2,"unit":"PCS","due":"2026-12-20","notes":"加急"},
+          {"size":"SM/MD","code":" ab-1 ","spec":"蓝","ordered":3,"unit":"pcs","due":"2026-12-18","notes":"加急"},
           {"code":"AB-1","spec":"红","ordered":4,"unit":"PCS","due":"2026-12-25","notes":"补货"},
           {"code":"","spec":"X","ordered":1},
           {"code":"","spec":"X","ordered":2},
@@ -326,6 +338,7 @@ struct DeepSeekImportTests {
 
         let merged = try #require(order.items.first)
         #expect(merged.code == "Ab-1")
+        #expect(merged.model == "FX1 后胸壳" && merged.size == "SM/MD")
         #expect(merged.ordered == 9)
         #expect(merged.spec == "红 / 蓝")
         #expect(merged.unit == "PCS")

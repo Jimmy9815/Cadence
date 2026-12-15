@@ -43,6 +43,9 @@ final class Database {
         try transaction {
             for sql in Self.schema { try run(sql) }
             let itemColumns = try query("PRAGMA table_info(production_order_items)") { $0.string(1) }
+            for column in ["model_name", "size_spec"] where !itemColumns.contains(column) {
+                try run("ALTER TABLE production_order_items ADD COLUMN \(column) TEXT NOT NULL DEFAULT ''")
+            }
             if !itemColumns.contains("produced_qty") {
                 try run("ALTER TABLE production_order_items ADD COLUMN produced_qty REAL NOT NULL DEFAULT 0")
             }
@@ -136,6 +139,7 @@ final class Database {
         """
         CREATE TABLE IF NOT EXISTS production_order_items(
             id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES production_orders(id) ON DELETE CASCADE,
+            model_name TEXT NOT NULL DEFAULT '', size_spec TEXT NOT NULL DEFAULT '',
             sku TEXT, item_name TEXT, ordered_qty REAL NOT NULL, unit TEXT, due_date REAL, notes TEXT, sort_order INTEGER)
         """,
         """
@@ -592,11 +596,12 @@ extension Database {
         let history = Dictionary(grouping: logs, by: { $0.0 })
         let shipments = Dictionary(grouping: allocations, by: { $0.0 })
         let rows = try query("""
-            SELECT id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,produced_qty
+            SELECT id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,produced_qty,model_name,size_spec
             FROM production_order_items ORDER BY sort_order,rowid
             """) { r in
             let id = r.string(0)
-            return (r.string(1), OrderItem(id: id, code: r.text(2) ?? "", spec: r.text(3) ?? "",
+            return (r.string(1), OrderItem(id: id, model: r.string(9), code: r.text(2) ?? "",
+                size: r.string(10), spec: r.text(3) ?? "",
                 ordered: r.number(4), unit: r.text(5) ?? "", due: r.optionalDate(6), notes: r.text(7) ?? "",
                 produced: r.number(8), logs: history[id]?.map { $0.1 } ?? [],
                 allocations: shipments[id]?.map { $0.1 } ?? []))
@@ -631,11 +636,13 @@ extension Database {
     private func writeItem(_ i: OrderItem, _ orderID: String, _ position: Int) throws {
         try i.validate()
         try run("""
-            INSERT INTO production_order_items(id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,sort_order,produced_qty)
-            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET sku=excluded.sku,item_name=excluded.item_name,
+            INSERT INTO production_order_items(id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,sort_order,produced_qty,model_name,size_spec)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            model_name=excluded.model_name,size_spec=excluded.size_spec,sku=excluded.sku,item_name=excluded.item_name,
             ordered_qty=excluded.ordered_qty,unit=excluded.unit,due_date=excluded.due_date,notes=excluded.notes,
             sort_order=excluded.sort_order WHERE order_id=excluded.order_id AND produced_qty=excluded.produced_qty
-            """, i.id, orderID, i.code.trimmed, i.spec.trimmed, i.ordered, i.unit.trimmed, i.due, i.notes, position, i.produced)
+            """, i.id, orderID, i.code.trimmed, i.spec.trimmed, i.ordered, i.unit.trimmed, i.due, i.notes, position, i.produced,
+            i.model.trimmed, i.size.trimmed)
         try requireChange()
     }
 
@@ -922,9 +929,14 @@ extension Database {
                 for (index, incoming) in draft.items.enumerated() {
                     var item = incoming
                     // Preserve foreign keys and history when replacing the same line.
-                    if let match = remaining.firstIndex(where: {
-                        $0.code == item.code && $0.spec == item.spec && $0.unit == item.unit
-                    }) {
+                    let match = remaining.firstIndex(where: {
+                        $0.model == item.model.trimmed && $0.code == item.code.trimmed &&
+                        $0.size == item.size.trimmed && $0.spec == item.spec.trimmed && $0.unit == item.unit.trimmed
+                    }) ?? (!item.code.trimmed.isEmpty ? remaining.firstIndex(where: {
+                        $0.code.caseInsensitiveCompare(item.code.trimmed) == .orderedSame &&
+                        ($0.unit.trimmed.isEmpty || item.unit.trimmed.isEmpty || $0.unit.caseInsensitiveCompare(item.unit.trimmed) == .orderedSame)
+                    }) : nil)
+                    if let match {
                         let old = remaining.remove(at: match)
                         item.id = old.id
                         item.produced = old.produced

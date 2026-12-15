@@ -372,7 +372,7 @@ private struct ItemEditor: View {
 
     private var valid: Bool {
         guard let amount = Double.parseQty(quantity) else { return false }
-        return amount > 0 && amount >= item.produced && (!item.code.trimmed.isEmpty || !item.spec.trimmed.isEmpty)
+        return amount > 0 && amount >= item.produced && !item.title.isEmpty
     }
 
     private func save() {
@@ -390,11 +390,19 @@ private struct ItemEditor: View {
                 Text(original == nil ? "新增明细" : "编辑明细")
                     .font(.system(size: 15, weight: .semibold))
 
-                FieldGroup(label: "型号 / 料号") {
-                    TextField("例如 FX1-01", text: $item.code).dialogField()
+                FieldGroup(label: "型号 / 品名") {
+                    TextField("例如 FX1 后胸壳", text: $item.model).dialogField()
                 }
-                FieldGroup(label: "品名 / 规格尺码") {
-                    TextField("例如 护胸 / L 码", text: $item.spec).dialogField()
+                HStack(spacing: 12) {
+                    FieldGroup(label: "料号") {
+                        TextField("ERP / 客户料号（选填）", text: $item.code).dialogField()
+                    }
+                    FieldGroup(label: "尺码 / 码数") {
+                        TextField("例如 SM/MD/LG（选填）", text: $item.size).dialogField()
+                    }
+                }
+                FieldGroup(label: "颜色 / 材质说明") {
+                    TextField("颜色、厚度、工艺等，成品可留空", text: $item.spec).dialogField()
                 }
                 HStack(spacing: 12) {
                     FieldGroup(label: "订购数", required: true) {

@@ -104,7 +104,7 @@ struct OrderWorkspaceView: View {
                 VStack(spacing: 0) {
                     toolbar(order)
                         .padding(.horizontal, 20)
-                        .frame(height: WorkspaceLayout.toolbarHeight)
+                        .padding(.top, 32)
 
                     ScrollView {
                         VStack(spacing: 16) {
@@ -243,42 +243,54 @@ struct OrderWorkspaceView: View {
     }
 
     private func toolbar(_ order: ProductionOrder) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                store.orderDialog = .header(order)
-            } label: {
-                HStack(spacing: 6) {
+        HStack(spacing: 12) {
+            Image(systemName: "list.clipboard")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.blue)
+                .frame(width: 44, height: 44)
+                .background(Color.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
                     Text(order.po)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 16, weight: .bold).monospacedDigit())
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Image(systemName: "pencil")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .help(order.po)
+                    Button {
+                        store.orderDialog = .header(order)
+                    } label: {
+                        Label("编辑", systemImage: "pencil")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.blue)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Color.blue.opacity(poHovering ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .onHover { poHovering = $0 }
                 }
-                .padding(.horizontal, 8)
-                .frame(minHeight: 28)
-                .contentShape(Rectangle())
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(poHovering ? Color.primary.opacity(0.06) : .clear)
-                )
+                HStack(spacing: 6) {
+                    if !order.client.trimmed.isEmpty { metadata("客户", order.client) }
+                    if !order.brand.trimmed.isEmpty { metadata("品牌", order.brand) }
+                    metadata("明细", "\(order.items.count) 项").fixedSize()
+                }
             }
-            .buttonStyle(.plain)
-            .onHover { poHovering = $0 }
-            .help("编辑订单信息")
-
-            if !order.client.isEmpty { metadata("客户", order.client) }
-            if !order.brand.isEmpty { metadata("品牌", order.brand) }
-
-            Spacer(minLength: 8)
-            if let due = order.due {
-                metadata("交期", due.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()))
-                    .monospacedDigit().fixedSize()
-                DueBadge(date: due).fixedSize()
-            } else {
-                Text("未设交期").foregroundStyle(.secondary).fixedSize()
+            Spacer(minLength: 0)
+            HStack(spacing: 7) {
+                Image(systemName: "calendar").foregroundStyle(.secondary)
+                if let due = order.due {
+                    Text("交期").foregroundStyle(.secondary)
+                    Text(due.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()))
+                        .monospacedDigit()
+                    DueBadge(date: due)
+                } else {
+                    Text("未设交期").foregroundStyle(.secondary)
+                }
             }
+            .font(.system(size: 12, weight: .medium))
+            .fixedSize()
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.08), in: Capsule())
 
             BoardDropdown(width: 184, alignment: .trailing) {
                 Image(systemName: "ellipsis")
@@ -308,13 +320,20 @@ struct OrderWorkspaceView: View {
             }
             .help("更多订单操作")
         }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(hairline))
     }
 
     private func metadata(_ label: String, _ value: String) -> some View {
         HStack(spacing: 5) {
-            Text(label).font(.caption).foregroundStyle(.secondary).fixedSize()
-            Text(value).lineLimit(1).help(value)
+            Text("\(label) ·").foregroundStyle(.secondary)
+            Text(value).help(value)
         }
+        .font(.system(size: 12))
+        .lineLimit(1)
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func detailToolbar(_ order: ProductionOrder) -> some View {
@@ -343,7 +362,7 @@ struct OrderWorkspaceView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            TextField("搜索型号、规格…", text: $search)
+            TextField("搜索明细、备注…", text: $search)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .focused($searchFocused)
@@ -838,7 +857,8 @@ private struct OrderSection<Header: View>: View {
             current(item) >= item.ordered ? 2 : current(item) > 0 ? 0 : 1
         }
         return order.items
-            .filter { search.trimmed.isEmpty || $0.title.localizedCaseInsensitiveContains(search.trimmed) }
+            .filter { search.trimmed.isEmpty || $0.title.localizedCaseInsensitiveContains(search.trimmed) ||
+                $0.notes.localizedCaseInsensitiveContains(search.trimmed) }
             .sorted { rank($0) < rank($1) }
     }
 
@@ -852,7 +872,8 @@ private struct OrderSection<Header: View>: View {
                 hairline.frame(height: 1)
 
                 HStack(spacing: 12) {
-                    Text("型号 / 料号与规格").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("型号 / 料号").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    Text("规格").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Text(shipping ? "已出货 / 订购" : "已制作 / 订购")
                         .contentTransition(.opacity)
                         .frame(width: 136, alignment: .trailing)
@@ -1038,6 +1059,52 @@ private struct OrderSection<Header: View>: View {
     }
 }
 
+struct OrderModelCell: View {
+    let item: OrderItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(item.displayModel.isEmpty ? "—" : item.displayModel)
+                .font(.system(size: 13.5, weight: .semibold))
+            if !item.displayCode.isEmpty {
+                Text(item.displayCode)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct OrderSpecCell: View {
+    let item: OrderItem
+    let includeNotes: Bool
+
+    var body: some View {
+        let detail = [item.displaySpecDetail, includeNotes ? item.notes.trimmed : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        VStack(alignment: .leading, spacing: 3) {
+            if !item.displaySize.isEmpty {
+                Text(item.displaySize)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.blue)
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(Color.blue.opacity(0.1), in: Capsule())
+                    .help(item.displaySize)
+            }
+            if !detail.isEmpty || item.displaySize.isEmpty {
+                Text(detail.isEmpty ? "—" : detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .help(detail)
+            }
+        }
+        .lineLimit(1)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct OrderItemRow: View {
     let item: OrderItem
     let shipping: Bool
@@ -1053,40 +1120,17 @@ private struct OrderItemRow: View {
     private var completed: Bool { quantity >= item.ordered && item.ordered > 0 }
     private var remaining: Double { max(0, item.ordered - quantity) }
 
-    private var subtitle: String {
-        [item.code.isEmpty ? "" : item.spec, item.notes]
-            .map(\.trimmed)
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
-    }
-
     var body: some View {
         HStack(spacing: 12) {
             Button(action: onEditItem) {
-                HStack(spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
-                            Text(item.code.isEmpty ? item.spec : item.code)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(completed ? .secondary : .primary)
-                            if hovering {
-                                Image(systemName: "pencil")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        if !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .contentShape(Rectangle())
+                OrderModelCell(item: item)
+                    .foregroundStyle(completed ? .secondary : .primary)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .help("点击编辑明细 · " + item.title)
+            OrderSpecCell(item: item, includeNotes: true)
 
             HStack(spacing: 3) {
                 Text(quantity.qty)
@@ -1144,7 +1188,7 @@ private struct OrderItemRow: View {
         }
         .lineLimit(1)
         .padding(.horizontal, 16)
-        .frame(height: 48)
+        .frame(height: 54)
         .background(hovering ? Color.primary.opacity(0.025) : .clear)
         .onHover { hovering = $0 }
     }

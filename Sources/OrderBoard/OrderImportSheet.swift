@@ -350,8 +350,9 @@ struct OrderImportSheet: View {
                     }
 
                     VStack(spacing: 0) {
-                        HStack {
-                            Text("型号 / 料号与规格").frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 8) {
+                            Text("型号 / 料号").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                            Text("规格").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                             Text("订购数").frame(width: 110, alignment: .trailing)
                             Text("单位").frame(width: 64)
                             Text("备注").frame(width: 170, alignment: .leading)
@@ -373,8 +374,9 @@ struct OrderImportSheet: View {
                                     if idx > 0 {
                                         Divider().padding(.horizontal, 12)
                                     }
-                                    HStack {
-                                        Text(item.title).frame(maxWidth: .infinity, alignment: .leading)
+                                    HStack(spacing: 8) {
+                                        OrderModelCell(item: item).help(item.title)
+                                        OrderSpecCell(item: item, includeNotes: false)
                                         Text(item.ordered.qty).monospacedDigit().frame(width: 110, alignment: .trailing)
                                         Text(item.unit).frame(width: 64)
                                         Text(item.notes).foregroundStyle(.secondary).frame(width: 170, alignment: .leading)
@@ -675,7 +677,7 @@ struct OrderImportSheet: View {
         let hadTemplate = !appliedClient.isEmpty
         appliedClient = saved == nil ? "" : client
         guard saved != nil || hadTemplate else { return }
-        let next = OrderMapping.detect(sheets[index], template: saved)
+        let next = OrderMapping.detect(sheets[index], template: saved).upgraded
         guard next != mapping else { return }
         mapping = next
         refreshMapping()

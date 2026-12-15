@@ -448,7 +448,9 @@ extension Double {
 
 struct OrderItem: Identifiable, Codable, Equatable {
     var id = UUID().uuidString
+    var model = ""
     var code = ""
+    var size = ""
     var spec = ""
     var ordered = 0.0
     var unit = ""
@@ -472,16 +474,41 @@ struct OrderItem: Identifiable, Codable, Equatable {
 
     var shipped: Double { allocations.reduce(0) { $0 + $1.quantity } }
     var stock: Double { max(0, produced - shipped) }
-    var title: String { [code, spec].filter { !$0.isEmpty }.joined(separator: " · ") }
+    var displayModel: String {
+        if !model.trimmed.isEmpty { return model.trimmed }
+        return code.trimmed.isEmpty ? spec.trimmed : code.trimmed
+    }
+    var displayCode: String { model.trimmed.isEmpty ? "" : code.trimmed }
+    var displaySize: String { size.trimmed }
+    var displaySpecDetail: String { model.trimmed.isEmpty && code.trimmed.isEmpty ? "" : spec.trimmed }
+    var title: String { [model, code, size, spec].map(\.trimmed).filter { !$0.isEmpty }.joined(separator: " · ") }
 
     func validate() throws {
-        guard !code.trimmed.isEmpty || !spec.trimmed.isEmpty,
+        guard !title.isEmpty,
               ordered.isFinite, ordered > 0, produced.isFinite, produced >= 0,
               produced <= ordered, shipped <= produced + 1e-9,
               allocations.allSatisfy({ $0.quantity > 0 && $0.quantity.isFinite }),
               logs.allSatisfy({ $0.delta > 0 && $0.delta.isFinite }) else {
             throw BoardError("请填写型号或规格，订购数须大于零，且已出货 ≤ 已制作 ≤ 订购数。")
         }
+    }
+}
+
+extension OrderItem {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        model = try values.decodeIfPresent(String.self, forKey: .model) ?? ""
+        code = try values.decode(String.self, forKey: .code)
+        size = try values.decodeIfPresent(String.self, forKey: .size) ?? ""
+        spec = try values.decode(String.self, forKey: .spec)
+        ordered = try values.decode(Double.self, forKey: .ordered)
+        unit = try values.decode(String.self, forKey: .unit)
+        due = try values.decodeIfPresent(Date.self, forKey: .due)
+        notes = try values.decode(String.self, forKey: .notes)
+        produced = try values.decode(Double.self, forKey: .produced)
+        logs = try values.decode([ProductionLog].self, forKey: .logs)
+        allocations = try values.decode([ShipmentAllocation].self, forKey: .allocations)
     }
 }
 
