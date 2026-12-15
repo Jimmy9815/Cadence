@@ -593,3 +593,172 @@ private func withOrders(_ body: (Database, P1Path) throws -> Void) throws {
         #expect(updated.items.last?.id == existing.items.first?.id)
     }
 }
+
+private struct OrderResponse: Decodable {
+    let id, po, client, brand, notes: String
+    let created, updated: Date
+    let due: String?
+    let archived, overdue: Bool
+    let total, produced, shipped, stock: Double
+    let linkedCardIDs: [String]
+    let items: [Item]
+    let batches: [Batch]
+
+    struct Item: Decodable {
+        let id, model, code, size, spec, unit, notes: String
+        let ordered, produced, shipped, pending, stock: Double
+        let due: String?
+        let logs: [ProductionLog]
+        let allocations: [ShipmentAllocation]
+    }
+
+    struct Batch: Decodable {
+        let id, number, client, notes: String
+        let shippedAt: String?
+    }
+}
+
+private struct OrderCommands {
+    let db: Database
+
+    func data(_ args: [String]) throws -> Data {
+        let request = try OrderCLI.Request(["order"] + args)
+        #expect(request.writes == !["list", "get", "--help", "help"].contains(args.first ?? ""))
+        return try request.execute(db)
+    }
+
+    func callAsFunction(_ args: String...) throws -> OrderResponse {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(OrderResponse.self, from: data(args))
+    }
+
+    func list(_ args: String...) throws -> [String] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode([OrderResponse].self, from: data(["list"] + args)).map(\.id)
+    }
+}
+
+@Test func orderCLIHeadersItemsAndFilters() throws {
+    try withOrders { db, _ in
+        let cli = OrderCommands(db: db)
+        let order = try cli("create", "--po", "PO/123", "--client", "Alice", "--brand", "Sun",
+                            "--due", "2024-02-29", "--notes", "加急")
+        let id = order.id
+        #expect(order.due == "2024-02-29")
+        #expect(try String(decoding: cli.data(["get", id]), as: UTF8.self).contains("PO/123"))
+        let other = try cli("create", "--name", "Other", "--client", "Alice")
+        let added = try cli("add-item", id, "--ordered", "1,200.5", "--model", "FX", "--code", "SKU",
+                            "--size", "XL", "--spec", "铜", "--unit", "件", "--due", "2027-02-01", "--notes", "蓝色")
+        let item = try #require(added.items.first)
+        #expect(added.total == 1200.5 && added.overdue)
+        #expect(item.pending == 1200.5 && item.due == "2027-02-01" && item.unit == "件")
+        for query in ["123", "alice", "sun", "加急", "fx", "SKU", "XL", "铜", "蓝色"] {
+            #expect(try cli.list("--client", "Ali", "--brand", "sun", "--search", query) == [id])
+        }
+        #expect(try cli.list("--client", "Bob").isEmpty)
+        #expect(try cli.list("--search", "missing").isEmpty)
+        let edited = try cli("update-item", id, item.id, "--ordered", "8", "--due", "none", "--model", "M",
+                             "--code", "C", "--size", "L", "--spec", "铁", "--unit", "双", "--notes", "绿")
+        let line = try #require(edited.items.first)
+        #expect(line.due == nil && line.ordered == 8 && line.id == item.id)
+        #expect([line.model, line.code, line.size, line.spec, line.unit, line.notes] == ["M","C","L","铁","双","绿"])
+        let updated = try cli("update", id, "--name", "New", "--due", "none", "--brand", "Moon")
+        #expect(updated.po == "New" && updated.brand == "Moon" && updated.notes == "加急")
+        #expect(try !String(decoding: cli.data(["get", id]), as: UTF8.self).contains("\"due\""))
+        #expect(try cli("update", id, "--po", "Alias").po == "Alias")
+        #expect(try cli("remove-item", id, item.id).items.isEmpty)
+        #expect(try cli("archive", id).archived)
+        #expect(try cli.list() == [other.id])
+        #expect(try cli.list("--status", "archived") == [id])
+        #expect(try cli.list("--status", "all").count == 2)
+        #expect(try !cli("restore", id).archived)
+        #expect(try db.snapshot().orders.first { $0.id == id }?.restoredAt == nil)
+    }
+}
+
+@Test func orderCLIProductionAndShipments() throws {
+    try withOrders { db, _ in
+        let cli = OrderCommands(db: db)
+        let id = try cli("create", "--name", "A", "--client", "客户").id
+        let added = try cli("add-item", id, "--spec", "S", "--ordered", "10")
+        let item = try #require(added.items.first).id
+        let other = try cli("create", "--name", "B")
+        let made = try cli("produce", id, "--item", item, "--qty", "4.5")
+        let log = try #require(made.items.first?.logs.first)
+        #expect(made.produced == 4.5 && made.stock == 4.5 && log.delta == 4.5)
+        for args in [["remove-item", id, item], ["update-item", id, item, "--ordered", "4"],
+                     ["produce", id, "--item", item, "--qty", "6"], ["ship", id, "--item", item, "--qty", "5"],
+                     ["ship", id, "--item", item, "--qty", "11", "--auto-produce"],
+                     ["update-item", other.id, item, "--notes", "X"], ["ship-stock", other.id, "--item", item]] {
+            #expect(throws: BoardError.self) { _ = try cli.data(args) }
+        }
+        let stock = try cli("ship-stock", id, "--item", item)
+        let batch = try #require(stock.batches.first)
+        #expect(stock.stock == 0 && stock.shipped == 4.5 && stock.batches.count == 1)
+        #expect(throws: BoardError.self) { try cli("undo-produce", log.id) }
+        #expect(throws: BoardError.self) { try cli("undo-ship", other.id, batch.id) }
+        #expect(try cli("undo-ship", id, batch.id).batches.isEmpty)
+        let undone = try cli("undo-produce", log.id)
+        #expect(undone.id == id && undone.produced == 0 && undone.items.first?.logs.isEmpty == true)
+        #expect(throws: BoardError.self) { try cli("undo-produce", log.id) }
+        let shipped = try cli("ship", id, "--auto-produce", "--item", item, "--qty", "7",
+                              "--batch", "B1", "--date", "2026-01-02", "--notes", "快递")
+        let first = try #require(shipped.batches.first)
+        #expect(first.number == "B1" && first.client == "客户" && first.notes == "快递" && first.shippedAt == "2026-01-02")
+        #expect(shipped.produced == 7 && shipped.shipped == 7 && shipped.items.first?.allocations.first?.batchID == first.id)
+        let complete = try cli("ship", id, "--item", item, "--qty", "3", "--auto-produce")
+        let second = try #require(complete.batches.first { $0.id != first.id })
+        #expect(second.number.hasPrefix("SH-") && second.number.count == 11 && second.shippedAt != nil)
+        #expect(try cli("get", other.id).batches.isEmpty)
+        #expect(try cli("archive", id).archived)
+        _ = try cli("restore", id)
+        let restored = try #require(db.snapshot().orders.first { $0.id == id })
+        #expect(!restored.autoArchived && !restored.archived && restored.restoredAt != nil)
+    }
+}
+
+@Test func orderCLICardLinks() throws {
+    try withOrders { db, _ in
+        let cli = OrderCommands(db: db)
+        let created = try cli("create", "--generate-card", "--name", "联动")
+        let card = try #require(created.linkedCardIDs.first)
+        let original = try OrderCLI.Request(["get", card]).execute(db)
+        let json = try #require(JSONSerialization.jsonObject(with: original) as? [String: Any])
+        #expect(json["title"] as? String == "联动" && json["po"] == nil)
+        #expect(try cli("unlink", created.id, "--card", card).linkedCardIDs.isEmpty)
+        #expect(try cli("link", created.id, "--card", card).linkedCardIDs == [card])
+        #expect(try cli("generate-card", created.id).linkedCardIDs.count == 2)
+        #expect(throws: BoardError.self) { try cli("link", created.id, "--card", "missing") }
+    }
+}
+
+@Test func orderCLIRejectsInvalidArguments() throws {
+    try withOrders { db, _ in
+        let cli = OrderCommands(db: db)
+        let id = try cli("create", "--name", "A").id
+        for flag in ["help", "--help"] {
+            let help = try String(decoding: cli.data([flag]), as: UTF8.self)
+            #expect(help.contains("cadence order ship") && OrderCLI.help.contains(help))
+        }
+        let original = try cli.data(["get", id])
+        let invalid = [
+            [], ["delete", id], ["get"], ["get", "missing"], ["list", "--status", "bad"],
+            ["create"], ["create", "--po", " "], ["create", "--name", "A", "--po", "B"],
+            ["create", "--name", "A", "--generate-card", "true"], ["create", "--name", "A", "--due", "none"],
+            ["update", id], ["update", id, "--po", "A", "--name", "B"], ["update", id, "--due", "2025-02-29"],
+            ["update", id, "--notes"], ["update", id, "--brand", "a", "--brand", "b"],
+            ["add-item", id, "--ordered", "1"], ["add-item", id, "--model", "A"],
+            ["add-item", id, "--ordered", "0", "--model", "A"], ["add-item", id, "--ordered", "1,2", "--code", "x"],
+            ["update-item", id, "x"], ["remove-item", id], ["produce", id, "--qty", "1"],
+            ["ship", id, "--item", "x"], ["ship-stock", id], ["undo-ship", id], ["link", id],
+            ["ship", id, "--item", "x", "--qty", "1", "--auto-produce", "--auto-produce"]
+        ]
+        for args in invalid {
+            #expect(throws: BoardError.self) { _ = try cli.data(args) }
+        }
+        #expect(try cli.data(["get", id]) == original)
+        #expect(try cli.list() == [id])
+    }
+}

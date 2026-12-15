@@ -44,6 +44,27 @@ open dist/Cadence.app
 - 成功退出码 0，失败退出码 1，错误 JSON 写入 stderr。新建和追加清单前请先核对，重复执行会新增记录。
 - CLI 和应用共用本机数据库。CLI 写入成功后立即通知主窗口刷新，应用回到前台时也会检查变更，并保留每秒轮询。更新后请同步替换已安装的应用并重新启动。应用退出时通过 CLI 修改的提醒，在下次启动应用时重新安排。
 
+### 量产订单（ProductionOrder）
+
+使用 `./dist/cadence order --help` 查看完整参数。以下 ID 从上一步返回的 JSON 读取，订单和看板卡片各有独立 ID。
+
+```bash
+./dist/cadence order list --client 示例客户 --brand 示例品牌 --search FX --status all
+./dist/cadence order create --name PO-001 --client 示例客户 --brand 示例品牌 --generate-card
+./dist/cadence order update "$ORDER_ID" --due 2027-01-15
+./dist/cadence order add-item "$ORDER_ID" --model FX --ordered 100 --unit 件
+./dist/cadence order update-item "$ORDER_ID" "$ITEM_ID" --size L
+./dist/cadence order produce "$ORDER_ID" --item "$ITEM_ID" --qty 40
+./dist/cadence order ship "$ORDER_ID" --item "$ITEM_ID" --qty 30 --batch SH-001
+./dist/cadence order ship-stock "$ORDER_ID" --item "$ITEM_ID"
+./dist/cadence order get "$ORDER_ID"
+```
+
+- `list` 默认返回未归档订单，支持 `active|archived|all`。搜索覆盖订单名称、客户、品牌、备注及明细的型号、编码、尺码、规格和备注。其余命令返回最新的单个订单。
+- `--po` 与 `--name` 二选一。更新订单或明细可用 `--due none` 清除交期。`remove-item ORDER_ID ITEM_ID` 仅可移除无流水明细。
+- `ship` 默认生成批次号并使用当天日期，加 `--auto-produce` 可补足产量。`ship-stock` 发出该明细全部现货。用 `undo-ship ORDER_ID BATCH_ID` 撤销出货，用 `undo-produce LOG_ID` 撤销制作。ID 分别取自 `batches[].id` 和 `items[].logs[].id`，撤销出货会保留补产流水。
+- `link|unlink ORDER_ID --card CARD_ID` 关联或解绑量产卡片，`generate-card ORDER_ID` 新建并关联卡片。`archive|restore ORDER_ID` 归档或恢复订单，不支持永久删除订单。
+
 ## 下拉菜单与日期组件
 
 新页面优先复用 `Sources/Cadence/Components/`。在页面或对话框的最外层挂一次 `.dropdownHost()`，放在滚动区和裁剪边界之外。浮层会根据窗口空间调整位置，点击外部或按 Esc 关闭。

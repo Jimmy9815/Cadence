@@ -12,6 +12,8 @@ enum OrderCLI {
     字段支持 --client TEXT --brand TEXT --priority low|medium|high|urgent --due YYYY-MM-DD|none
              --links ID1,ID2|none --tags A,B --notes TEXT --add-item TEXT --done ITEM_ID --undo ITEM_ID
     boards 返回看板和阶段 ID。每类仅一个看板时新建使用默认看板，否则需指定看板或阶段。list 默认查询全部看板的未归档订单。
+
+    \(OrderModuleCLI.help)
     """
 
     static func run(_ args: [String]) {
@@ -21,8 +23,12 @@ enum OrderCLI {
         }
         do {
             let request = try Request(args)
+            if request.order?.isHelp == true {
+                print(OrderModuleCLI.help)
+                return
+            }
             let data = try request.execute(Database())
-            if request.command.writes {
+            if request.writes {
                 DistributedNotificationCenter.default().postNotificationName(
                     didCommit, object: nil, userInfo: nil, deliverImmediately: true)
             }
@@ -36,12 +42,13 @@ enum OrderCLI {
     }
 
     enum Command: String {
-        case boards, list, get, create, update, move, archive, restore
-        var writes: Bool { ![.boards, .list, .get].contains(self) }
+        case boards, list, get, create, update, move, archive, restore, order
     }
 
     struct Request {
         let command: Command
+        let order: OrderModuleCLI?
+        var writes: Bool { order?.writes ?? ![.boards, .list, .get].contains(command) }
         let id: String?
         let options: [String: String]
 
@@ -51,6 +58,13 @@ enum OrderCLI {
                 throw BoardError("未知命令，请查看 --help")
             }
             self.command = command
+            if command == .order {
+                order = try OrderModuleCLI(rest)
+                id = nil
+                options = [:]
+                return
+            }
+            order = nil
             let fields: Set<String> = ["title","client","brand","priority","tags","notes","due","add-item","samples","links"]
             let allowed: Set<String> = switch command {
             case .list: ["board","stage","search","status"]
@@ -91,8 +105,9 @@ enum OrderCLI {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            return try db.transaction(write: command.writes) {
+            return try db.transaction(write: writes) {
                 let data = try db.snapshot()
+                if let order { return try order.execute(db, data, dates, encoder) }
                 let board = options["board"]
                 if let board, !data.boards.contains(where: { $0.id == board }) {
                     throw BoardError("看板不存在")
