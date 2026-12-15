@@ -515,7 +515,7 @@ private struct ProgressSummary: View {
         )
         let animation = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.65)
 
-        ProgressMetrics(shipping: shipping, color: color, unit: order.unitLabel,
+        ProgressMetrics(shipping: shipping, color: color,
                         completion: "\(done)/\(order.items.count) 项" + (shipping ? "出齐" : "完成"),
                         digits: max(value.orderFractionDigits, total.orderFractionDigits, stock.orderFractionDigits),
                         animatableData: appeared || reduceMotion ? target : .zero)
@@ -553,7 +553,6 @@ private struct ProgressMetrics: View, Animatable {
     typealias Values = AnimatablePair<Pair, AnimatablePair<Pair, Double>>
     let shipping: Bool
     let color: Color
-    let unit: String
     let completion: String
     let digits: Int
     var animatableData: Values
@@ -573,7 +572,7 @@ private struct ProgressMetrics: View, Animatable {
                         .foregroundStyle(color)
                 }
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     Text(shipping ? "出货进度" : "制作进度")
                         .font(.system(size: 13.5, weight: .semibold))
@@ -583,17 +582,13 @@ private struct ProgressMetrics: View, Animatable {
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-                if !unit.isEmpty {
-                    Text("单位 · " + unit)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
                     metric(shipping ? "已出货" : "已制作", value, color)
                     metric(shipping ? "欠货" : "待产", max(0, total - value), .primary)
                     if shipping {
                         metric("在库", stock, stock > 0 ? .orange : .secondary)
                     } else {
-                        metric("订购", total, .secondary)
+                        metric("订单", total, .secondary)
                     }
                 }
             }
@@ -875,7 +870,7 @@ private struct OrderSection<Header: View>: View {
                 HStack(spacing: OrderTableLayout.columnSpacing) {
                     Text("型号 / 料号").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Text("规格").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    Text(shipping ? "已出货 / 订购" : "已制作 / 订购")
+                    Text(shipping ? "已出货 / 订单" : "已制作 / 订单")
                         .contentTransition(.opacity)
                         .frame(width: OrderTableLayout.quantityWidth, alignment: .leading)
                     Text(shipping ? "欠货" : "待产")
@@ -1108,7 +1103,7 @@ struct OrderSpecCell: View {
 
 private enum OrderTableLayout {
     static let columnSpacing: CGFloat = 16
-    static let quantityWidth: CGFloat = 136
+    static let quantityWidth: CGFloat = 120
     static let remainingWidth: CGFloat = 72
     static let progressWidth: CGFloat = 152
     static let percentWidth: CGFloat = 38
@@ -1147,7 +1142,7 @@ private struct OrderItemRow: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(completed ? .secondary : .primary)
                     .contentTransition(.numericText())
-                Text("/ \(item.ordered.qty) \(item.unit)")
+                Text("/ \(item.ordered.qty)")
                     .foregroundStyle(.secondary)
             }
             .font(.system(size: 12.5).monospacedDigit())
