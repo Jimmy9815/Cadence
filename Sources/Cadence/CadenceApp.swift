@@ -8,12 +8,12 @@ enum EntryPoint {
         if args.first == "cli" {
             OrderCLI.run(Array(args.dropFirst()))
         } else {
-            OrderBoardApp.main()
+            CadenceApp.main()
         }
     }
 }
 
-struct OrderBoardApp: App {
+struct CadenceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @ViewState private var store: Store
 
@@ -27,7 +27,7 @@ struct OrderBoardApp: App {
 
     var body: some Scene {
         @Bindable var preferences = store.preferences
-        Window("业务看板", id: "board") {
+        Window("Cadence", id: "board") {
             BoardView(store: store)
                 .background(BoardWindowGuard(store: store))
                 .preferredColorScheme(preferences.appearance.colorScheme)
@@ -51,7 +51,7 @@ struct OrderBoardApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1385, height: 760)
 
-        MenuBarExtra("业务看板", systemImage: "rectangle.split.3x1", isInserted: $preferences.showMenuBarExtra) {
+        MenuBarExtra("Cadence", systemImage: "rectangle.split.3x1", isInserted: $preferences.showMenuBarExtra) {
             MenuContent(store: store)
                 .preferredColorScheme(preferences.appearance.colorScheme)
         }
@@ -279,7 +279,7 @@ private struct MenuContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("业务看板").font(.headline)
+                Text("Cadence").font(.headline)
                 Spacer()
                 if store.preferences.globalHotkeyEnabled {
                     Text(store.hotkeyAvailable ? "⌥⇧⌘N" : "快捷键不可用").foregroundStyle(.secondary)

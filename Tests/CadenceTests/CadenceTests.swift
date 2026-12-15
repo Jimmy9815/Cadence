@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SQLite3
 import Testing
-@testable import OrderBoard
+@testable import Cadence
 
 private struct Path: DatabasePathProvider {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -20,7 +20,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
 @Test func seedAndReopen() throws {
     try fixture { path, db, card in
         let original = try db.snapshot()
-        #expect(original.boards.map(\.name) == ["主业务看板", "量产看板"])
+        #expect(original.boards.map(\.name) == ["主看板", "量产看板"])
         #expect(original.stages.filter { $0.boardID == card.boardID }.map(\.name) == ["询价/打样", "生产中", "待出货", "已完成"])
         #expect(original.stages.filter(\.done).map(\.order) == [3, 3])
         var edited = card
@@ -901,7 +901,7 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
 
 @MainActor
 private func withPreferences(_ test: (UserDefaults, AppPreferences) throws -> Void) throws {
-    let suite = "OrderBoard.Tests." + UUID().uuidString
+    let suite = "Cadence.Tests." + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     try test(defaults, AppPreferences(defaults: defaults))

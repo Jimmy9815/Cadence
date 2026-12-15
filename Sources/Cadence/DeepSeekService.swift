@@ -31,7 +31,7 @@ struct DeepSeekKey: Sendable {
 
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.jimmylau.OrderBoard",
+         kSecAttrService as String: "com.jimmylau.Cadence",
          kSecAttrAccount as String: "deepseek_api_key"]
     }
 
@@ -39,8 +39,12 @@ struct DeepSeekKey: Sendable {
         var request = query
         request[kSecReturnData as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
+        var status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound && !UserDefaults.standard.bool(forKey: "ignoreLegacyDeepSeekKey") {
+            request[kSecAttrService as String] = "com.jimmylau.OrderBoard"
+            status = SecItemCopyMatching(request as CFDictionary, &result)
+        }
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
@@ -59,6 +63,8 @@ struct DeepSeekKey: Sendable {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw BoardError("钥匙串删除失败（\(status)）")
         }
+        // Clearing the custom key must not reactivate the previous app's credential.
+        UserDefaults.standard.set(true, forKey: "ignoreLegacyDeepSeekKey")
     }
 }
 
@@ -315,7 +321,7 @@ struct DeepSeekService: Sendable {
 
     static var logURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/OrderBoard/deepseek.log")
+            .appendingPathComponent("Library/Logs/Cadence/deepseek.log")
     }
 
     private static func appendLog(_ message: String) {

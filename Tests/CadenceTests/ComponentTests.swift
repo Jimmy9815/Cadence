@@ -1,6 +1,6 @@
 import SwiftUI
 import Testing
-@testable import OrderBoard
+@testable import Cadence
 
 @Test func monthGridCoversLeapDayAndYearBoundary() throws {
     var calendar = Calendar(identifier: .gregorian)

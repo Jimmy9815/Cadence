@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 import Testing
-@testable import OrderBoard
+@testable import Cadence
 
 private struct P1Path: DatabasePathProvider {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

@@ -1,4 +1,0 @@
-#!/bin/bash
-set -eu
-dir=$(cd "$(dirname "$0")" && pwd)
-exec "$dir/OrderBoard.app/Contents/MacOS/OrderBoard" cli "$@"

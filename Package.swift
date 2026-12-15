@@ -10,10 +10,10 @@ let testPaths: [LinkerSetting] = FileManager.default.fileExists(atPath: develope
     : []
 
 let package = Package(
-    name: "OrderBoard",
+    name: "Cadence",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "OrderBoard"),
-        .testTarget(name: "OrderBoardTests", dependencies: ["OrderBoard"], linkerSettings: testPaths)
+        .executableTarget(name: "Cadence"),
+        .testTarget(name: "CadenceTests", dependencies: ["Cadence"], linkerSettings: testPaths)
     ]
 )

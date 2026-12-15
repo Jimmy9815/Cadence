@@ -234,7 +234,7 @@ final class Store {
         panel.allowedContentTypes = [.json]
         let format = DateFormatter()
         format.dateFormat = "yyyyMMdd-HHmmss"
-        panel.nameFieldStringValue = "业务看板-\(format.string(from: .now)).json"
+        panel.nameFieldStringValue = "Cadence-\(format.string(from: .now)).json"
         if panel.runModal() == .OK, let url = panel.url {
             do { try data.export(to: url) } catch { self.error = error.localizedDescription }
         }
@@ -249,7 +249,7 @@ final class Store {
             try snapshot.validateBackup()
             let alert = NSAlert()
             alert.messageText = "恢复备份并覆盖当前看板及订单数据？"
-            alert.informativeText = "恢复前会自动将当前数据库备份到同目录的 orderboard.sqlite.bak，替换上一次备份。"
+            alert.informativeText = "恢复前会自动将当前数据库备份到同目录的 cadence.sqlite.bak，替换上一次备份。"
             alert.addButton(withTitle: "取消")
             alert.addButton(withTitle: "覆盖并恢复").hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn,

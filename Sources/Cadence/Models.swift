@@ -4,14 +4,6 @@ protocol DatabasePathProvider: Sendable {
     func databaseURL() throws -> URL
 }
 
-struct ApplicationSupportPath: DatabasePathProvider {
-    func databaseURL() throws -> URL {
-        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                    appropriateFor: nil, create: true)
-            .appending(path: "OrderBoard/orderboard.sqlite")
-    }
-}
-
 enum BoardKind: String, CaseIterable, Codable, Sendable {
     case sample, production, custom
 

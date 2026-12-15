@@ -72,7 +72,7 @@ final class Database {
             try run("DELETE FROM card_sample_links")
             let fresh = try query("SELECT id FROM boards LIMIT 1") { $0.string(0) }.isEmpty
             if fresh {
-                try insert(Board(name: "主业务看板", order: 0))
+                try insert(Board(name: "主看板", order: 0))
             }
             if fresh || !boardColumns.contains("kind") {
                 let order = try query("SELECT COALESCE(MAX(sort_order),-1)+1 FROM boards") { $0.int(0) }[0]

@@ -90,7 +90,26 @@ final class AppPreferences {
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    convenience init() {
+        self.init(defaults: .standard, legacySuite: "com.jimmylau.OrderBoard")
+    }
+
+    init(defaults: UserDefaults, legacySuite: String? = nil) {
+        let marker = "didMigrateLegacyPreferences"
+        if let legacySuite, !defaults.bool(forKey: marker) {
+            let keys: Set<String> = [
+                "aiImportEnabled", "deepSeekBaseURL", "deepSeekModel", "appearance",
+                "defaultSection", "globalHotkeyEnabled", "showMenuBarExtra",
+                "notificationsEnabled", "reminderLeadDays", "menuBarUpcomingDays", "sidebarVisible"
+            ]
+            let legacy = defaults.persistentDomain(forName: legacySuite) ?? [:]
+            for (key, value) in legacy where defaults.object(forKey: key) == nil {
+                if keys.contains(key) || (key.hasPrefix("stage.") && key.hasSuffix(".sort")) {
+                    defaults.set(value, forKey: key)
+                }
+            }
+            defaults.set(true, forKey: marker)
+        }
         self.defaults = defaults
         aiImportEnabled = defaults.object(forKey: "aiImportEnabled") as? Bool ?? true
         deepSeekBaseURL = defaults.string(forKey: "deepSeekBaseURL") ?? DeepSeekService.defaultURL
@@ -130,12 +149,12 @@ enum LaunchAtLogin {
     static var enabled: Bool { isApp && SMAppService.mainApp.status == .enabled }
 
     static func setEnabled(_ value: Bool) -> String? {
-        guard isApp else { return "请从安装的 OrderBoard.app 中设置开机启动。" }
+        guard isApp else { return "请从安装的 Cadence.app 中设置开机启动。" }
         do {
             let service = SMAppService.mainApp
             if value {
                 if service.status != .requiresApproval { try service.register() }
-                guard enabled else { return "请在系统设置的“登录项”中允许 OrderBoard 自动启动。" }
+                guard enabled else { return "请在系统设置的“登录项”中允许 Cadence 自动启动。" }
             } else {
                 try service.unregister()
             }

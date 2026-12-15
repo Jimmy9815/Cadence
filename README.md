@@ -1,4 +1,4 @@
-# OrderBoard
+# Cadence
 
 macOS 14+ 本地订单看板。使用 Swift 6.4 Command Line Tools、SwiftUI、AppKit 和系统 SQLite，无需 Xcode 或第三方依赖。
 
@@ -9,7 +9,7 @@ source scripts/clt-env.sh
 swift test
 swift build
 bash scripts/build_app.sh
-open dist/OrderBoard.app
+open dist/Cadence.app
 ```
 
 第一行在 `.build` 内链接当前 SDK，避免旧版残留 SDK 导致 Swift Build 启动失败。打包脚本会生成本机临时签名的应用。
@@ -17,23 +17,25 @@ open dist/OrderBoard.app
 - 点击订单编辑，拖动或右键切换阶段。删除阶段前需要移走所有订单，包括归档订单。
 - 菜单栏或 ⌘⇧⌥N 快速录入当前看板的第一阶段。快捷键被占用时仍可使用菜单栏。
 - 应用版获通知权限后，在交付日当地时间 09:00 提醒，按先后安排最多 64 条。已完成和归档订单不提醒。
-- 数据库位于 `~/Library/Application Support/OrderBoard/orderboard.sqlite`。JSON 备份含全部看板、归档、清单及文件路径和书签，不含文件本体。请妥善保管备份。
+- 数据库位于 `~/Library/Application Support/Cadence/cadence.sqlite`。JSON 备份含全部看板、归档、清单及文件路径和书签，不含文件本体。请妥善保管备份。
+
+升级前请退出旧版。Cadence 首次打开数据库时会自动复制旧数据库和已有的 WAL、SHM 文件，保留原目录。已有新数据库不会被覆盖。应用会一次性导入旧偏好，读取 DeepSeek 密钥时优先使用新钥匙串条目。
 
 ## Agent 命令行
 
-打包后使用 `./dist/orderboard --help`。移动应用后也可直接运行
-`/路径/OrderBoard.app/Contents/MacOS/OrderBoard cli --help`。无需打开窗口或授予辅助功能权限。
+打包后使用 `./dist/cadence --help`。移动应用后也可直接运行
+`/路径/Cadence.app/Contents/MacOS/Cadence cli --help`。无需打开窗口或授予辅助功能权限。
 
 ```bash
-./dist/orderboard boards
-./dist/orderboard list --search 样品 --status all
-./dist/orderboard create --board "$BOARD_ID" --title 样品 --client 示例客户 --brand 示例品牌 --add-item 核对数量
-./dist/orderboard get "$ORDER_ID"
-./dist/orderboard update "$ORDER_ID" --priority urgent --due 2027-01-15 --tags 样品,加急
-./dist/orderboard update "$ORDER_ID" --done "$ITEM_ID"
-./dist/orderboard move "$ORDER_ID" --stage "$STAGE_ID"
-./dist/orderboard archive "$ORDER_ID"
-./dist/orderboard restore "$ORDER_ID"
+./dist/cadence boards
+./dist/cadence list --search 样品 --status all
+./dist/cadence create --board "$BOARD_ID" --title 样品 --client 示例客户 --brand 示例品牌 --add-item 核对数量
+./dist/cadence get "$ORDER_ID"
+./dist/cadence update "$ORDER_ID" --priority urgent --due 2027-01-15 --tags 样品,加急
+./dist/cadence update "$ORDER_ID" --done "$ITEM_ID"
+./dist/cadence move "$ORDER_ID" --stage "$STAGE_ID"
+./dist/cadence archive "$ORDER_ID"
+./dist/cadence restore "$ORDER_ID"
 ```
 
 - 先用 `boards` 读取 boards、stages 的 id。多看板新建时指定看板或阶段。省略阶段时使用该看板第一阶段。移动仅限同一看板。
@@ -44,7 +46,7 @@ open dist/OrderBoard.app
 
 ## 下拉菜单与日期组件
 
-新页面优先复用 `Sources/OrderBoard/Components/`。在页面或对话框的最外层挂一次 `.dropdownHost()`，放在滚动区和裁剪边界之外。浮层会根据窗口空间调整位置，点击外部或按 Esc 关闭。
+新页面优先复用 `Sources/Cadence/Components/`。在页面或对话框的最外层挂一次 `.dropdownHost()`，放在滚动区和裁剪边界之外。浮层会根据窗口空间调整位置，点击外部或按 Esc 关闭。
 
 ```swift
 BoardDropdown(width: 224) {

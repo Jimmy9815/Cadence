@@ -80,7 +80,7 @@ struct SettingsView: View {
                     }
                 }
                 Spacer()
-                Text("OrderBoard \(appVersion)")
+                Text("Cadence \(appVersion)")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary.opacity(0.8))
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -361,7 +361,7 @@ struct SettingsView: View {
             }
 
             card("启动与系统集成") {
-                settingRow("启动默认视图", subtitle: "打开业务看板时默认进入的工作区") {
+                settingRow("启动默认视图", subtitle: "打开 Cadence 时默认进入的工作区") {
                     BoardDropdown(width: 144, alignment: .trailing) {
                         dropdownButton(title: preferences.defaultSection.title)
                     } content: { close in
@@ -390,7 +390,7 @@ struct SettingsView: View {
 
                 rowDivider
 
-                settingRow("开机自动启动", subtitle: "登录 macOS 时自动打开业务看板") {
+                settingRow("开机自动启动", subtitle: "登录 macOS 时自动打开 Cadence") {
                     Toggle("开机自动启动", isOn: Binding(
                         get: { login },
                         set: { value in

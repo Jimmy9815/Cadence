@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import OrderBoard
+@testable import Cadence
 
 struct DeepSeekImportTests {
     private func service(_ content: String, status: Int = 200,

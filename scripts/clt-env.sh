@@ -1,6 +1,6 @@
 # Source from the package root. Swift Build scans even incomplete, retired SDKs.
 # Expose only the active SDK via local links without modifying the installation.
-orderboard_select_sdk() {
+cadence_select_sdk() {
     local clt=/Library/Developer/CommandLineTools
     local dev="$PWD/.build/CommandLineTools"
     local sdk
@@ -14,4 +14,4 @@ orderboard_select_sdk() {
     ln -sfn "$clt/Library/Developer/Frameworks" "$dev/Developer/Library/Frameworks" || return 1
     export DEVELOPER_DIR="$dev"
 }
-orderboard_select_sdk
+cadence_select_sdk

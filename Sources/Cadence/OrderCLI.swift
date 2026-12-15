@@ -1,14 +1,14 @@
 import Foundation
 
 enum OrderCLI {
-    static let didCommit = Notification.Name("com.jimmylau.OrderBoard.didCommit")
+    static let didCommit = Notification.Name("com.jimmylau.cadence.changed")
     static let help = """
-    orderboard boards
-    orderboard list [--board ID] [--stage ID] [--search TEXT] [--status active|archived|all]
-    orderboard get|archive|restore ID
-    orderboard create --title TEXT [--board ID] [--stage ID] [字段]
-    orderboard update ID [--title TEXT] [字段]
-    orderboard move ID --stage ID
+    cadence boards
+    cadence list [--board ID] [--stage ID] [--search TEXT] [--status active|archived|all]
+    cadence get|archive|restore ID
+    cadence create --title TEXT [--board ID] [--stage ID] [字段]
+    cadence update ID [--title TEXT] [字段]
+    cadence move ID --stage ID
     字段支持 --client TEXT --brand TEXT --priority low|medium|high|urgent --due YYYY-MM-DD|none
              --links ID1,ID2|none --tags A,B --notes TEXT --add-item TEXT --done ITEM_ID --undo ITEM_ID
     boards 返回看板和阶段 ID。每类仅一个看板时新建使用默认看板，否则需指定看板或阶段。list 默认查询全部看板的未归档订单。

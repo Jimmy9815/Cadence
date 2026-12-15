@@ -6,7 +6,9 @@ dist/
 # 本地订单数据和备份
 *.sqlite
 *.sqlite-*
-OrderBoard-*.json
+Cadence-*.json
+*Board-*.json
+*看板-*.json
 /backups/
 
 # 本地配置
