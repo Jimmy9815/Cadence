@@ -92,6 +92,7 @@ struct OrderWorkspaceView: View {
     @ViewState private var poHovering = false
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hairline: Color {
         colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)
@@ -332,13 +333,7 @@ struct OrderWorkspaceView: View {
 
     private var detailFilters: some View {
         HStack(spacing: 10) {
-            Picker("明细类型", selection: $shipping) {
-                Text("制作明细").tag(false)
-                Text("出货明细").tag(true)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .frame(width: 176)
+            DetailModeSwitch(shipping: $shipping)
             searchField
         }
     }
@@ -385,28 +380,98 @@ struct OrderWorkspaceView: View {
             .buttonStyle(BoardButton(primary: order.items.isEmpty, height: 28, inset: 10))
 
             if !order.items.isEmpty {
-                if shipping {
-                    Button("出货批次 (\(order.batchIDs.count))") {
-                        store.orderDialog = .batches(order.id)
+                Group {
+                    if shipping {
+                        HStack(spacing: 8) {
+                            Button("出货批次 (\(order.batchIDs.count))") {
+                                store.orderDialog = .batches(order.id)
+                            }
+                            Button("导入出货") { store.orderDialog = .shipmentImport(order) }
+                                .disabled(order.archived)
+                                .buttonStyle(BoardButton(primary: true, height: 28, inset: 10))
+                        }
+                        .transition(.opacity)
+                    } else {
+                        HStack(spacing: 8) {
+                            Button("产量记录 (\(order.items.reduce(0) { $0 + $1.logs.count }))") {
+                                store.orderDialog = .logs(order.id)
+                            }
+                            Button {
+                                store.orderDialog = .bulk(order)
+                            } label: {
+                                Label("批量录今日产量", systemImage: "plus")
+                            }
+                            .buttonStyle(BoardButton(primary: true, height: 28, inset: 10))
+                        }
+                        .transition(.opacity)
                     }
-                    Button("导入出货") { store.orderDialog = .shipmentImport(order) }
-                        .disabled(order.archived)
-                        .buttonStyle(BoardButton(primary: true, height: 28, inset: 10))
-                } else {
-                    Button("产量记录 (\(order.items.reduce(0) { $0 + $1.logs.count }))") {
-                        store.orderDialog = .logs(order.id)
-                    }
-                    Button {
-                        store.orderDialog = .bulk(order)
-                    } label: {
-                        Label("批量录今日产量", systemImage: "plus")
-                    }
-                    .buttonStyle(BoardButton(primary: true, height: 28, inset: 10))
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: shipping)
             }
         }
         .buttonStyle(BoardButton(height: 28, inset: 10))
         .fixedSize()
+    }
+}
+
+private struct DetailModeSwitch: View {
+    @Binding var shipping: Bool
+    @Namespace private var tabNamespace
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovered: Bool?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            tab("制作明细", value: false)
+            tab("出货明细", value: true)
+        }
+        .padding(2.5)
+        .frame(width: 176, height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.065) : Color.black.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.06), lineWidth: 0.75)
+        )
+    }
+
+    private func tab(_ title: String, value: Bool) -> some View {
+        let selected = shipping == value
+        let isHovered = hovered == value && !selected
+        return Button {
+            guard shipping != value else { return }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0.04)) {
+                shipping = value
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? Color.primary : (isHovered ? Color.primary.opacity(0.82) : Color.secondary))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
+                            .shadow(
+                                color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08),
+                                radius: 2, y: 1
+                            )
+                            .matchedGeometryEffect(id: "detailTab", in: tabNamespace)
+                    } else if isHovered {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(0.04))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hovered = hovering ? value : (hovered == value ? nil : hovered)
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -536,6 +601,11 @@ private struct OrderLinks: View {
     let openCard: (Card) -> Void
     @ViewState private var showAll = false
     @ViewState private var notesHovering = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var hairline: Color {
+        colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.06)
+    }
 
     var body: some View {
         let boards = Set(store.boards.filter { $0.kind == .production }.map(\.id))
@@ -543,21 +613,32 @@ private struct OrderLinks: View {
         let linkedCards = store.data.cards.filter { linked.contains($0.id) }
         let available = store.data.cards.filter { boards.contains($0.boardID) && !$0.archived && !linked.contains($0.id) }
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("量产联动与备注")
+                Text("量产关联")
                     .font(.system(size: 13.5, weight: .semibold))
                 Spacer(minLength: 4)
-                linkPicker(available, compact: !linkedCards.isEmpty)
+                if linkedCards.isEmpty {
+                    Text("未关联")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                } else {
+                    linkPicker(available, compact: true)
+                }
             }
 
             if linkedCards.isEmpty {
-                Button {
-                    store.change { try $0.generateCard(order) }
-                } label: {
-                    Label("生成量产卡", systemImage: "plus")
+                HStack(spacing: 8) {
+                    Button {
+                        store.change { try $0.generateCard(order) }
+                    } label: {
+                        Label("生成量产卡", systemImage: "plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(BoardButton(height: 28, inset: 8))
+
+                    linkPicker(available, compact: false)
                 }
-                .buttonStyle(BoardButton(height: 26, inset: 9))
             } else {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(linkedCards.prefix(showAll ? linkedCards.count : 2)) { card in
@@ -575,28 +656,40 @@ private struct OrderLinks: View {
                 }
             }
 
+            Spacer(minLength: 2)
+
+            hairline.frame(height: 1)
+
             Button {
                 store.orderDialog = .header(order)
             } label: {
-                HStack(spacing: 6) {
+                HStack(alignment: order.notes.trimmed.isEmpty ? .center : .top, spacing: 6) {
+                    Image(systemName: "note.text")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, order.notes.trimmed.isEmpty ? 0 : 2)
                     if order.notes.trimmed.isEmpty {
-                        Label("添加订单备注", systemImage: "plus")
-                            .foregroundStyle(Color.accentColor)
+                        Text("添加备注…")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         Text(order.notes)
+                            .foregroundStyle(.primary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "pencil")
-                            .foregroundStyle(.secondary)
-                            .opacity(notesHovering ? 1 : 0)
                     }
+                    Image(systemName: "pencil")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .opacity(notesHovering ? 1 : 0)
                 }
                 .font(.system(size: 12))
                 .padding(.horizontal, 6)
+                .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                 .contentShape(Rectangle())
-                .background(Color.primary.opacity(notesHovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .background(Color.primary.opacity(notesHovering ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
             .onHover { notesHovering = $0 }
@@ -612,15 +705,16 @@ private struct OrderLinks: View {
             HStack(spacing: 4) {
                 Image(systemName: "link")
                     .font(.system(size: 11))
-                Text(compact ? "关联更多" : "关联已有量产卡")
-                    .font(.system(size: 12, weight: .medium))
+                Text(compact ? "关联" : "关联已有")
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
             }
             .foregroundStyle(compact ? .secondary : .primary)
-            .padding(.horizontal, compact ? 6 : 9)
-            .frame(height: compact ? 22 : 26)
+            .padding(.horizontal, compact ? 7 : 8)
+            .frame(maxWidth: compact ? nil : .infinity)
+            .frame(height: compact ? 22 : 28)
             .background(
                 Color.secondary.opacity(compact ? 0.06 : 0.08),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                in: RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
             )
         } content: { close in
             LinkCandidates(cards: available, stages: store.data.stages) { card in
@@ -759,18 +853,26 @@ private struct OrderSection<Header: View>: View {
 
                 HStack(spacing: 12) {
                     Text("型号 / 料号与规格").frame(maxWidth: .infinity, alignment: .leading)
-                    Text(shipping ? "已出货 / 订购" : "已制作 / 订购").frame(width: 136, alignment: .trailing)
-                    Text(shipping ? "欠货" : "待产").frame(width: 74, alignment: .trailing)
+                    Text(shipping ? "已出货 / 订购" : "已制作 / 订购")
+                        .contentTransition(.opacity)
+                        .frame(width: 136, alignment: .trailing)
+                    Text(shipping ? "欠货" : "待产")
+                        .contentTransition(.opacity)
+                        .frame(width: 74, alignment: .trailing)
                     Text("进度").frame(width: 148, alignment: .leading)
-                    Text(shipping ? "在库 / 操作" : "操作").frame(width: 144, alignment: .trailing)
+                    Text(shipping ? "在库 / 操作" : "操作")
+                        .contentTransition(.opacity)
+                        .frame(width: 144, alignment: .trailing)
                 }
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
                 .frame(height: 32)
                 .background(colorScheme == .dark ? Color.white.opacity(0.025) : Color.black.opacity(0.022))
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: shipping)
 
                 let filtered = rows
+                let firstID = filtered.first?.id
                 if filtered.isEmpty {
                     VStack(spacing: 6) {
                         Text(order.items.isEmpty ? "暂无订单明细" : "未找到匹配明细")
@@ -784,30 +886,35 @@ private struct OrderSection<Header: View>: View {
                     .padding(.vertical, 28)
                 } else {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(filtered.enumerated()), id: \.element.id) { index, item in
-                            if index > 0 {
-                                hairline.frame(height: 1).padding(.horizontal, 16)
-                            }
-                            OrderItemRow(
-                                item: item,
-                                shipping: shipping,
-                                color: color,
-                                isEditing: editing == item.id,
-                                onEditItem: { store.orderDialog = .item(order, item) },
-                                onShipStock: { shipment = item },
-                                onToggleEntry: { [previous = editing] in
-                                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) {
-                                        editing = previous == item.id ? nil : item.id
-                                        submitted = nil
+                        ForEach(filtered) { item in
+                            VStack(spacing: 0) {
+                                OrderItemRow(
+                                    item: item,
+                                    shipping: shipping,
+                                    color: color,
+                                    isEditing: editing == item.id,
+                                    onEditItem: { store.orderDialog = .item(order, item) },
+                                    onShipStock: { shipment = item },
+                                    onToggleEntry: { [previous = editing] in
+                                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) {
+                                            editing = previous == item.id ? nil : item.id
+                                            submitted = nil
+                                        }
                                     }
+                                )
+                                if !shipping && editing == item.id {
+                                    quickEntry(item)
+                                        .transition(.opacity.combined(with: .move(edge: .top)))
                                 }
-                            )
-                            if !shipping && editing == item.id {
-                                quickEntry(item)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+                            .overlay(alignment: .top) {
+                                if item.id != firstID {
+                                    hairline.frame(height: 1).padding(.horizontal, 16)
+                                }
                             }
                         }
                     }
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.02), value: shipping)
                     .padding(.bottom, 4)
                 }
             }
@@ -940,6 +1047,7 @@ private struct OrderItemRow: View {
     let onShipStock: () -> Void
     let onToggleEntry: () -> Void
     @ViewState private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var quantity: Double { shipping ? item.shipped : item.produced }
     private var completed: Bool { quantity >= item.ordered && item.ordered > 0 }
@@ -984,44 +1092,55 @@ private struct OrderItemRow: View {
                 Text(quantity.qty)
                     .fontWeight(.semibold)
                     .foregroundStyle(completed ? .secondary : .primary)
+                    .contentTransition(.numericText())
                 Text("/ \(item.ordered.qty) \(item.unit)")
                     .foregroundStyle(.secondary)
             }
             .font(.system(size: 12.5).monospacedDigit())
             .frame(width: 136, alignment: .trailing)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0.02), value: quantity)
 
             Text(remaining > 0 ? remaining.qty : "—")
                 .font(.system(size: 12.5, weight: remaining > 0 ? .medium : .regular).monospacedDigit())
                 .foregroundStyle(remaining > 0 ? .primary : .tertiary)
+                .contentTransition(.numericText())
                 .frame(width: 74, alignment: .trailing)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0.02), value: remaining)
 
             HStack(spacing: 8) {
                 OrderProgressBar(value: quantity, total: item.ordered, color: completed ? .green : color)
                 Text(orderPercent(quantity, item.ordered))
                     .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(completed ? .green : .secondary)
+                    .contentTransition(.numericText())
                     .frame(width: 36, alignment: .trailing)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0.02), value: quantity)
             }
             .frame(width: 148)
 
             Group {
                 if completed {
                     Text(shipping ? "已出齐" : "已做完").badge(.green)
+                        .transition(.opacity)
                 } else if shipping {
                     if item.stock > 0 {
                         Button("发出现货 (\(item.stock.qty))", action: onShipStock)
                             .buttonStyle(BoardButton(height: 26, inset: 9))
+                            .transition(.opacity)
                     } else {
                         Text("暂无现货")
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
+                            .transition(.opacity)
                     }
                 } else {
                     Button(isEditing ? "收起" : "+ 今日新增", action: onToggleEntry)
                         .buttonStyle(BoardButton(height: 26, inset: 9))
+                        .transition(.opacity)
                 }
             }
             .frame(width: 144, alignment: .trailing)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: shipping)
         }
         .lineLimit(1)
         .padding(.horizontal, 16)
@@ -1035,6 +1154,7 @@ private struct OrderProgressBar: View {
     let value: Double
     let total: Double
     let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let ratio = total > 0 ? min(1, max(0, value / total)) : 0
@@ -1042,11 +1162,12 @@ private struct OrderProgressBar: View {
             Capsule()
                 .fill(Color.secondary.opacity(0.13))
                 .overlay(alignment: .leading) {
-                    if ratio > 0 {
-                        Capsule()
-                            .fill(color)
-                            .frame(width: min(g.size.width, max(3, g.size.width * ratio)))
-                    }
+                    Capsule()
+                        .fill(color)
+                        .frame(width: ratio > 0 ? min(g.size.width, max(3, g.size.width * ratio)) : 0)
+                        .opacity(ratio > 0 ? 1 : 0)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.30, extraBounce: 0.02), value: ratio)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: color)
                 }
         }
         .frame(height: 6)
