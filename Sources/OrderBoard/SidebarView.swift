@@ -495,9 +495,7 @@ private struct OrderTab: View {
     @Environment(\.colorScheme) private var scheme
 
     private var subtitle: String {
-        let made = "制作 " + orderPercent(order.produced, order.total)
-        let client = order.client.trimmed
-        return client.isEmpty ? made : "\(client) · \(made)"
+        order.client.trimmed
     }
 
     var body: some View {
@@ -510,21 +508,24 @@ private struct OrderTab: View {
         let stroke = selected
             ? (scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.07))
             : .clear
+        let progressColor: Color = order.overdue ? .red : .blue
 
         HStack(spacing: 4) {
             Button { store.selectOrder(order.id) } label: {
                 HStack(spacing: 7) {
-                    OrderRing(value: order.shipped, total: order.total, color: order.overdue ? .red : .green, width: 2.8)
+                    OrderRing(value: order.produced, total: order.total, color: progressColor, width: 2.8)
                         .frame(width: 20, height: 20)
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text(order.po)
                             .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                             .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
                             .lineLimit(1)
-                        Text(subtitle)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -535,9 +536,9 @@ private struct OrderTab: View {
             .help(order.po)
 
             ZStack {
-                Text(orderPercent(order.shipped, order.total))
+                Text(orderPercent(order.produced, order.total))
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(order.overdue ? Color.red : .green)
+                    .foregroundStyle(progressColor)
                     .opacity(active ? 0 : 1)
                 BoardDropdown(width: 168, alignment: .trailing, onOpenChange: { open = $0 }) {
                     Image(systemName: "ellipsis")
