@@ -104,7 +104,8 @@ struct OrderWorkspaceView: View {
                 VStack(spacing: 0) {
                     toolbar(order)
                         .padding(.horizontal, 20)
-                        .padding(.top, 32)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
 
                     ScrollView {
                         VStack(spacing: 16) {
