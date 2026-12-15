@@ -80,6 +80,35 @@ struct ShipmentReview {
     }
 }
 
+extension ShipmentBatch {
+    static func contentHash(data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func contentHash(text: String) -> String {
+        let normalized = text.trimmed
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        return contentHash(data: Data(normalized.utf8))
+    }
+
+    static func duplicateSummary(for hash: String, in batches: [ShipmentBatch]) -> String? {
+        guard !hash.isEmpty else { return nil }
+        let matches = batches.filter { $0.sourceHash == hash }
+            .sorted { ($0.shippedAt ?? $0.created) > ($1.shippedAt ?? $1.created) }
+        guard !matches.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        var seen = Set<String>()
+        let labels = matches.compactMap { batch -> String? in
+            let label = "\(batch.number) · \(formatter.string(from: batch.shippedAt ?? batch.created))"
+            return seen.insert(label).inserted ? label : nil
+        }
+        return "此内容已导入过（批次 \(labels.joined(separator: "、"))），请确认是否重复出货。"
+    }
+}
+
 struct ShipmentImportSheet: View {
     let store: Store
     let order: ProductionOrder
@@ -116,9 +145,9 @@ struct ShipmentImportSheet: View {
         return candidates
     }
 
-    private var duplicates: [String] {
-        guard !paste, !hash.isEmpty else { return [] }
-        return Set(store.data.batches.filter { $0.sourceHash == hash }.map(\.number)).sorted()
+    private var sourceHash: String {
+        guard paste else { return hash }
+        return pasted.trimmed.isEmpty ? "" : ShipmentBatch.contentHash(text: pasted)
     }
 
     private func canSave(_ review: ShipmentReview) -> Bool {
@@ -153,8 +182,8 @@ struct ShipmentImportSheet: View {
                         }.buttonStyle(.link)
                     }.font(.caption)
                 }
-                if !duplicates.isEmpty {
-                    Label("此文件已导入过（批次 \(duplicates.joined(separator: "、"))），请确认是否重复出货。", systemImage: "exclamationmark.triangle.fill")
+                if let warning = ShipmentBatch.duplicateSummary(for: sourceHash, in: store.data.batches) {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout.weight(.medium)).foregroundStyle(.orange)
                         .padding(9).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
@@ -382,8 +411,8 @@ struct ShipmentImportSheet: View {
             do {
                 let worker = Task.detached {
                     let sheets = try OrderImportParser.parse(url)
-                    let digest = SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))
-                    return (sheets, digest.map { String(format: "%02x", $0) }.joined())
+                    let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                    return (sheets, ShipmentBatch.contentHash(data: data))
                 }
                 let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
@@ -461,7 +490,7 @@ struct ShipmentImportSheet: View {
         let review = ShipmentReview(rows, orders: orders)
         guard canSave(review) else { return }
         let batch = ShipmentBatch(number: number.trimmed, client: order.client, shippedAt: date,
-                                  sourceName: paste ? nil : fileName, sourceHash: paste ? nil : hash, notes: notes.trimmed)
+                                  sourceName: paste ? nil : fileName, sourceHash: sourceHash, notes: notes.trimmed)
         let allocations = review.selected.map { row in
             let automatic = row.target?.orderID == row.source.matchedOrderID && row.target?.itemID == row.source.matchedItemID
             return (orderID: row.target?.orderID ?? "", itemID: row.target?.itemID ?? "", quantity: row.quantity,

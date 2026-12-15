@@ -846,9 +846,27 @@ private struct Face: View {
                     Text(card.priority.label).badge(card.priority.tint).fixedSize()
                 }
             }
-            ForEach(store.data.orders.filter { order in order.links.contains { $0.cardID == card.id } }) { order in
-                Text(order.total > 0 && order.shipped >= order.total ? "订单已出齐" : "订单 " + orderPercent(order.shipped, order.total))
-                    .badge(order.overdue ? .red : .green).help(order.po)
+            let orders = store.data.orders.filter { order in order.links.contains { $0.cardID == card.id } }
+            let firstShippedID = orders.first(where: \.isFullyShipped)?.id
+            ForEach(orders) { order in
+                HStack(spacing: 5) {
+                    Text(order.isFullyShipped ? "订单已出齐" : "订单 " + orderPercent(order.shipped, order.total))
+                        .badge(!order.isFullyShipped && order.overdue ? .red : .green).help(order.po)
+                    if !stage.done, !card.archived, order.id == firstShippedID,
+                       let doneStage = store.data.stages.first(where: { $0.boardID == card.boardID && $0.done }) {
+                        Spacer(minLength: 0)
+                        Button {
+                            store.update(card, stage: doneStage.id)
+                        } label: {
+                            Text("移入已完成")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(Color.green.opacity(0.11), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
             if let date = countdown {
                 ViewThatFits(in: .horizontal) {

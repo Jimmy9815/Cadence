@@ -256,6 +256,12 @@ struct Snapshot: Codable, Sendable {
     var batches: [ShipmentBatch] = []
     var templates: [ImportTemplate] = []
 
+    func pendingLinkedCards(for order: ProductionOrder) -> [Card] {
+        let linked = Set(order.links.map(\.cardID))
+        let activeStages = Set(stages.filter { !$0.done }.map(\.id))
+        return cards.filter { linked.contains($0.id) && !$0.archived && activeStages.contains($0.stageID) }
+    }
+
     func validateBackup() throws {
         func checkIDs<T: Identifiable>(_ rows: [T]) throws where T.ID == String {
             guard rows.allSatisfy({ !$0.id.trimmed.isEmpty && !$0.id.utf8.contains(0) }),
@@ -545,6 +551,9 @@ struct ProductionOrder: Identifiable, Codable, Equatable {
     var shipped: Double { items.reduce(0) { $0 + $1.shipped } }
     var stock: Double { items.reduce(0) { $0 + $1.stock } }
     var overdue: Bool { (due?.daysLeft() ?? 0) < 0 && shipped < total }
+    var isFullyShipped: Bool {
+        !items.isEmpty && items.allSatisfy { $0.ordered <= $0.shipped + 1e-9 }
+    }
     var batchIDs: Set<String> { Set(items.flatMap { $0.allocations.map(\.batchID) }) }
 }
 

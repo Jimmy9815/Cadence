@@ -878,6 +878,26 @@ extension Database {
         }
     }
 
+    func completeLinkedCards(for orderID: String, now: Date = .now) throws -> Int {
+        try transaction {
+            let data = try snapshot(now: now)
+            guard let order = data.orders.first(where: { $0.id == orderID }) else {
+                throw BoardError("订单不存在")
+            }
+            guard order.isFullyShipped else {
+                throw BoardError("订单尚未出齐，无法联动完成关联卡片。")
+            }
+            var moved = 0
+            for var card in data.pendingLinkedCards(for: order) {
+                guard let done = data.stages.first(where: { $0.boardID == card.boardID && $0.done }) else { continue }
+                card.stageID = done.id
+                try save(card, now: now)
+                moved += 1
+            }
+            return moved
+        }
+    }
+
     func generateCard(_ order: ProductionOrder) throws {
         try transaction {
             guard let (board, stage) = try query("""

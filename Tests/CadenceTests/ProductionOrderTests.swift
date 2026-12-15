@@ -762,3 +762,85 @@ private struct OrderCommands {
         #expect(try cli.list() == [id])
     }
 }
+
+@Test func fullyShippedRequiresEveryItemWithinTolerance() {
+    var order = ProductionOrder()
+    #expect(!order.isFullyShipped)
+    var item = OrderItem(code: "A", ordered: 1, produced: 1)
+    item.allocations = [ShipmentAllocation(batchID: "A", quantity: 1)]
+    order.items = [item, OrderItem(code: "B", ordered: 2, produced: 2)]
+    #expect(!order.isFullyShipped)
+    order.items[1].allocations = [ShipmentAllocation(batchID: "B", quantity: 2 - 2e-9)]
+    #expect(!order.isFullyShipped)
+    order.items[1].allocations[0].quantity = 2 - 5e-10
+    #expect(order.isFullyShipped)
+    order.items[1].allocations[0].quantity = 2
+    #expect(order.isFullyShipped)
+}
+
+@Test func shipmentContentHashAndDuplicateWarning() throws {
+    let hash = ShipmentBatch.contentHash(data: Data("甲\n乙\n丙".utf8))
+    #expect(hash == ShipmentBatch.contentHash(text: "  甲\r\n乙\r丙\t\n"))
+    #expect(hash == ShipmentBatch.contentHash(text: "甲\n乙\n丙"))
+    #expect(hash != ShipmentBatch.contentHash(text: "甲\n乙\n丁"))
+    #expect(ShipmentBatch.contentHash(data: Data("abc".utf8)) ==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    let calendar = Calendar(identifier: .gregorian)
+    let early = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 14)))
+    let late = try #require(calendar.date(byAdding: .day, value: 1, to: early))
+    let file = ShipmentBatch(number: "SH-001", client: "甲", shippedAt: early,
+                             sourceName: "甲.csv", sourceHash: hash, created: late)
+    let paste = ShipmentBatch(number: "SH-002", client: "甲", sourceHash: hash, created: late)
+    let other = ShipmentBatch(number: "SH-003", client: "甲", sourceHash: "other")
+    #expect(ShipmentBatch.duplicateSummary(for: hash, in: [other]) == nil)
+    #expect(ShipmentBatch.duplicateSummary(for: hash, in: [file, other, paste, file]) ==
+            "此内容已导入过（批次 SH-002 · 2026-12-15、SH-001 · 2026-12-14），请确认是否重复出货。")
+}
+
+@Test func completeLinkedCardsAcrossProductionBoards() throws {
+    try withOrders { db, _ in
+        let item = OrderItem(code: "A", ordered: 2)
+        let order = ProductionOrder(po: "PO-1", items: [item])
+        try db.saveOrder(order, new: true)
+        let second = Board(name: "量产二", order: 2, kind: .production)
+        try db.create(second)
+        let data = try db.snapshot()
+        let first = try #require(data.boards.first { $0.kind == .production && $0.id != second.id })
+        func stage(_ board: Board, done: Bool) throws -> Stage {
+            try #require(data.stages.first { $0.boardID == board.id && $0.done == done })
+        }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = try stage(first, done: false)
+        let done = try stage(first, done: true)
+        let secondStart = try stage(second, done: false)
+        let secondDone = try stage(second, done: true)
+        let a = Card(boardID: first.id, stageID: start.id, title: "一")
+        let b = Card(boardID: second.id, stageID: secondStart.id, title: "二")
+        let archived = Card(boardID: first.id, stageID: start.id, title: "归档", archived: true)
+        let finished = Card(boardID: first.id, stageID: done.id, title: "已完成")
+        let unrelated = Card(boardID: first.id, stageID: start.id, title: "未关联")
+        try db.save(unrelated)
+        for card in [a, b, archived, finished] {
+            try db.save(card, now: now.addingTimeInterval(-60))
+            try db.linkCard(card.id, orderID: order.id)
+        }
+        #expect(throws: BoardError.self) { try db.completeLinkedCards(for: "missing") }
+        #expect(throws: BoardError.self) { try db.completeLinkedCards(for: order.id) }
+        let before = try db.snapshot(now: now)
+        #expect(before.cards.first { $0.id == a.id }?.stageID == start.id)
+        try db.produce(order.id, quantities: [item.id: 2])
+        let current = try #require(db.snapshot().orders.first)
+        try db.shipStock(current, itemID: item.id)
+        #expect(try db.completeLinkedCards(for: order.id, now: now) == 2)
+        let after = try db.snapshot(now: now)
+        for (card, target) in [(a, done), (b, secondDone)] {
+            let moved = try #require(after.cards.first { $0.id == card.id })
+            #expect(moved.stageID == target.id)
+            #expect(moved.completedAt == now)
+        }
+        for card in [archived, finished, unrelated] {
+            #expect(after.cards.first { $0.id == card.id } == before.cards.first { $0.id == card.id })
+        }
+        #expect(try db.completeLinkedCards(for: order.id, now: now) == 0)
+    }
+}

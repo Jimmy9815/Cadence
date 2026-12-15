@@ -626,6 +626,7 @@ private struct OrderLinks: View {
         let boards = Set(store.boards.filter { $0.kind == .production }.map(\.id))
         let linked = Set(order.links.map(\.cardID))
         let linkedCards = store.data.cards.filter { linked.contains($0.id) }
+        let pendingCards = order.isFullyShipped ? store.data.pendingLinkedCards(for: order) : []
         let available = store.data.cards.filter { boards.contains($0.boardID) && !$0.archived && !linked.contains($0.id) }
 
         VStack(alignment: .leading, spacing: 8) {
@@ -661,12 +662,34 @@ private struct OrderLinks: View {
                             store.change { try $0.linkCard(card.id, orderID: order.id, remove: true) }
                         }
                     }
-                    if linkedCards.count > 2 {
-                        Button(showAll ? "收起关联卡片" : "另有 \(linkedCards.count - 2) 张关联卡片") {
-                            showAll.toggle()
+                    // Keep the action row stable when the last pending card moves.
+                    if linkedCards.count > 2 || order.isFullyShipped {
+                        HStack(spacing: 6) {
+                            if linkedCards.count > 2 {
+                                Button(showAll ? "收起关联卡片" : "另有 \(linkedCards.count - 2) 张关联卡片") {
+                                    showAll.toggle()
+                                }
+                                .buttonStyle(.link)
+                                .font(.system(size: 11))
+                            }
+                            if !pendingCards.isEmpty {
+                                Button {
+                                    store.change { _ = try $0.completeLinkedCards(for: order.id) }
+                                } label: {
+                                    Label(pendingCards.count == 1 ? "移入已完成" : "全部移入已完成 (\(pendingCards.count))",
+                                          systemImage: "checkmark.circle")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.green)
+                                        .padding(.horizontal, 7)
+                                        .frame(height: 22)
+                                        .background(Color.green.opacity(0.11), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .layoutPriority(1)
+                            }
                         }
-                        .buttonStyle(.link)
-                        .font(.system(size: 11))
+                        .lineLimit(1)
+                        .frame(height: 22)
                     }
                 }
             }
