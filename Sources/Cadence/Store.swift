@@ -4,7 +4,7 @@ import UserNotifications
 enum AppSection: String, Hashable, CaseIterable {
     case boards, orders
 
-    var title: String { self == .boards ? "看板" : "订单" }
+    var title: String { self == .boards ? "进度管理" : "订单管理" }
 }
 
 @MainActor @Observable

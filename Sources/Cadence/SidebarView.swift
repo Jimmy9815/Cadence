@@ -52,7 +52,7 @@ struct SidebarView: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(width: 16)
-                        Text("看板")
+                        Text("进度管理")
                             .font(.system(size: 12.5, weight: .semibold))
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
@@ -411,7 +411,7 @@ private struct OrderGroup: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(width: 16)
-                        Text("订单")
+                        Text("订单管理")
                             .font(.system(size: 12.5, weight: .semibold))
                     }
                     .frame(height: 22)
@@ -427,7 +427,7 @@ private struct OrderGroup: View {
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel(expanded ? "折叠订单" : "展开订单")
+                .accessibilityLabel(expanded ? "折叠订单管理" : "展开订单管理")
                 Spacer(minLength: 4)
                 if !store.activeOrders.isEmpty {
                     Text("\(store.activeOrders.count)")

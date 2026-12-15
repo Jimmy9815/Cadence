@@ -79,7 +79,7 @@ struct BoardView: View {
 
     private var workspaceTitle: String {
         if store.section == .boards {
-            return store.board?.name ?? "看板"
+            return store.board?.name ?? AppSection.boards.title
         }
         return store.selectedOrder?.po ?? store.section.title
     }
@@ -335,14 +335,8 @@ struct BoardView: View {
                 .onChange(of: client) { brand = directory.validFilter(brand, for: client) }
             filter("品牌", directory.brands(for: client), $brand)
             filter("标签", store.active.flatMap(\.tags), $tag)
-            if !client.isEmpty || !brand.isEmpty || !tag.isEmpty || !search.isEmpty {
-                if !search.trimmed.isEmpty && !archived.isEmpty {
-                    Button("归档匹配 \(archived.count) 单") { archive = filteredArchive() }
-                        .buttonStyle(.link)
-                        .font(.system(size: 12.5))
-                        .fixedSize()
-                }
-                Button("清除", action: reset)
+            if !search.trimmed.isEmpty && !archived.isEmpty {
+                Button("归档匹配 \(archived.count) 单") { archive = filteredArchive() }
                     .buttonStyle(.link)
                     .font(.system(size: 12.5))
                     .fixedSize()
