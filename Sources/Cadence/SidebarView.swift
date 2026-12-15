@@ -117,7 +117,7 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             brandHeader
 
-            ScrollView(.vertical) {
+            BoardScrollView(axes: .vertical) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("工作区")
                         .font(.system(size: 11, weight: .medium))

@@ -93,7 +93,7 @@ struct SettingsView: View {
 
             hairline.frame(width: 1)
 
-            ScrollView {
+            BoardScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(page.rawValue)

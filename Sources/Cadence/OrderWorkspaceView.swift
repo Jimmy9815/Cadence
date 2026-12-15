@@ -107,7 +107,7 @@ struct OrderWorkspaceView: View {
                         .padding(.top, 8)
                         .padding(.bottom, 4)
 
-                    ScrollView {
+                    BoardScrollView {
                         VStack(spacing: 16) {
                             let layout = narrow ? AnyLayout(VStackLayout(spacing: 12))
                                                 : AnyLayout(HStackLayout(alignment: .top, spacing: 12))

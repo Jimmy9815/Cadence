@@ -502,7 +502,7 @@ struct BoardView: View {
 
 // Disabling a macOS ScrollView removes the space occupied by legacy scroll bars.
 // Keep the scroll view enabled while blocking input and disabling its contents.
-private struct BoardScrollView<Content: View>: View {
+struct BoardScrollView<Content: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     var axes: Axis.Set = .vertical
     @ViewBuilder let content: () -> Content
