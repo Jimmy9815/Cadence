@@ -829,99 +829,277 @@ struct DueBadge: View {
     }
 }
 
+private struct CardDueLabel: View {
+    let date: Date
+    var body: some View {
+        let n = date.daysLeft()
+        let urgency = Urgency(days: n)
+        let label = n < 0 ? "逾期 \(-n) 天" : n == 0 ? "今天到期" : "剩 \(n) 天"
+        let content = HStack(spacing: 3) {
+            Image(systemName: "clock")
+                .font(.system(size: 10, weight: .medium))
+            Text(label)
+                .monospacedDigit()
+        }
+        .font(.caption.weight(urgency == .later ? .regular : .medium))
+        .fixedSize()
+
+        Group {
+            switch urgency {
+            case .critical:
+                content
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 6).padding(.vertical, 2.5)
+                    .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            case .soon:
+                content
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 6).padding(.vertical, 2.5)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            case .later:
+                content
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .help(date.formatted(date: .long, time: .omitted))
+    }
+}
+
 private struct Face: View {
     let card: Card
     let stage: Stage
     let store: Store
     private var countdown: Date? { card.countdownDate(in: stage) }
+
+    private var hasFooter: Bool {
+        !card.tags.isEmpty || !card.items.isEmpty || !card.files.isEmpty
+            || !card.linkedCardIDs.isEmpty || countdown != nil
+            || (stage.done && card.completedAt != nil)
+    }
+
     var body: some View {
+        let orders = store.data.orders.filter { order in order.links.contains { $0.cardID == card.id } }
+        let firstShippedID = orders.first(where: \.isFullyShipped)?.id
+
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 5) {
-                Text(card.title).font(.system(size: 15, weight: .semibold)).lineLimit(3)
-                    .foregroundStyle(Color.primary.opacity(stage.done ? 0.72 : 1))
-                    .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+            // Row 1: Title + Non-default Priority / Done Check
+            HStack(alignment: .top, spacing: 6) {
+                Text(card.title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .lineLimit(3)
+                    .foregroundStyle(Color.primary.opacity(stage.done ? 0.65 : 1))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
                 if stage.done {
-                    Image(systemName: "checkmark.circle").foregroundStyle(.green).fixedSize()
-                } else {
-                    Text(card.priority.label).badge(card.priority.tint).fixedSize()
+                    Image(systemName: "checkmark.circle")
+                        .foregroundStyle(.green)
+                        .fixedSize()
+                } else if card.priority == .urgent || card.priority == .high {
+                    priorityBadge(card.priority)
                 }
             }
-            let orders = store.data.orders.filter { order in order.links.contains { $0.cardID == card.id } }
-            let firstShippedID = orders.first(where: \.isFullyShipped)?.id
-            ForEach(orders) { order in
-                HStack(spacing: 5) {
-                    Text(order.isFullyShipped ? "订单已出齐" : "订单 " + orderPercent(order.shipped, order.total))
-                        .badge(!order.isFullyShipped && order.overdue ? .red : .green).help(order.po)
-                    if !stage.done, !card.archived, order.id == firstShippedID,
-                       let doneStage = store.data.stages.first(where: { $0.boardID == card.boardID && $0.done }) {
-                        Spacer(minLength: 0)
-                        Button {
-                            store.update(card, stage: doneStage.id)
-                        } label: {
-                            Text("移入已完成")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.green)
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(Color.green.opacity(0.11), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            if let date = countdown {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 5) {
-                        names
-                        Spacer(minLength: 0)
-                        DueBadge(date: date).fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 5) {
-                        names
-                        DueBadge(date: date)
-                    }
-                }
-            } else if !card.client.isEmpty || !card.brand.isEmpty {
+
+            // Row 2: Client & Brand (Calm Metadata)
+            if !card.client.isEmpty || !card.brand.isEmpty {
                 names
             }
-            if !card.tags.isEmpty {
-                Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+
+            // Row 3: Order Progress Bar
+            ForEach(orders) { order in
+                orderProgressRow(order, totalOrders: orders.count, showMoveAction: !stage.done && !card.archived && order.id == firstShippedID)
             }
-            if stage.done || !card.items.isEmpty || !card.files.isEmpty || !card.linkedCardIDs.isEmpty {
-                HStack(spacing: 14) {
-                    if !card.linkedCardIDs.isEmpty {
-                        Label("关联×\(card.linkedCardIDs.count)", systemImage: "link")
+
+            // Row 4: Unified Footer (Tags, Counts & Countdown / Completed)
+            if hasFooter {
+                VStack(spacing: 8) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(height: 1)
+                    HStack(spacing: 8) {
+                        HStack(spacing: 9) {
+                            if !card.tags.isEmpty {
+                                Text(card.tags.map { "#" + $0 }.joined(separator: " "))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            if !card.items.isEmpty {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "checklist")
+                                    Text("\(card.items.filter(\.done).count)/\(card.items.count)")
+                                        .monospacedDigit()
+                                }
+                                .fixedSize()
+                            }
+                            if !card.files.isEmpty {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "paperclip")
+                                    Text("\(card.files.count)")
+                                        .monospacedDigit()
+                                    if card.files.contains(where: \.project) {
+                                        Image(systemName: "folder.fill")
+                                            .font(.system(size: 10))
+                                    }
+                                }
+                                .fixedSize()
+                            }
+                            if !card.linkedCardIDs.isEmpty {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "link")
+                                    Text("\(card.linkedCardIDs.count)")
+                                        .monospacedDigit()
+                                }
+                                .fixedSize()
+                                .help("关联 \(card.linkedCardIDs.count) 张卡片")
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                        Spacer(minLength: 4)
+
+                        if stage.done, let completed = card.completedAt {
+                            let date = Calendar.current.isDateInToday(completed) ? "今天" :
+                                Calendar.current.isDateInYesterday(completed) ? "昨天" : completed.formatted(.dateTime.month().day())
+                            Text((card.restoredAt == nil ? "" : "已恢复 · ") + date + "完成")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.green)
+                                .fixedSize()
+                        } else if let date = countdown {
+                            CardDueLabel(date: date)
+                        }
+                    }
+                }
+                .padding(.top, 1)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if stage.done {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.green.opacity(0.035))
+                    .strokeBorder(Color.green.opacity(0.2))
+            } else {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.primary.opacity(0.06))
+            }
+        }
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(alignment: .leading) {
+            if !stage.done && card.priority == .urgent {
+                Rectangle()
+                    .fill(Color.red)
+                    .frame(width: 3)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.07), radius: 2.5, y: 1)
+    }
+
+    @ViewBuilder
+    private func priorityBadge(_ priority: Priority) -> some View {
+        let color: Color = priority == .urgent ? .red : .orange
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 5.5, height: 5.5)
+            Text(priority.label)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(color)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
+        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func orderProgressRow(_ order: ProductionOrder, totalOrders: Int, showMoveAction: Bool) -> some View {
+        let ratio: Double = order.isFullyShipped
+            ? 1
+            : (order.total > 0 && order.shipped.isFinite ? min(max(order.shipped / order.total, 0), 1) : 0)
+        let barColor: Color = order.isFullyShipped
+            ? .green
+            : order.overdue
+                ? .red
+                : ratio == 0 ? .clear : .accentColor
+        let pctColor: Color = order.isFullyShipped
+            ? .green
+            : order.overdue
+                ? .red
+                : ratio == 0 ? .secondary : .primary
+        let titleText: String = {
+            if totalOrders > 1, !order.po.isEmpty { return order.po }
+            return order.isFullyShipped ? "订单出货完成" : "出货进度"
+        }()
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(titleText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if showMoveAction,
+                   let doneStage = store.data.stages.first(where: { $0.boardID == card.boardID && $0.done }) {
+                    Button {
+                        store.update(card, stage: doneStage.id)
+                    } label: {
+                        Text("移入已完成")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 6).padding(.vertical, 3)
-                            .background(Color.accentColor.opacity(0.11), in: Capsule())
-                            .fixedSize()
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 7).padding(.vertical, 2.5)
+                            .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
                     }
-                    if !card.items.isEmpty { Label("\(card.items.filter(\.done).count)/\(card.items.count)", systemImage: "checklist") }
-                    if !card.files.isEmpty { Label("\(card.files.count)", systemImage: "paperclip") }
-                    Spacer()
-                    if let completed = card.completedAt, stage.done {
-                        let date = Calendar.current.isDateInToday(completed) ? "今天" :
-                            Calendar.current.isDateInYesterday(completed) ? "昨天" : completed.formatted(.dateTime.month().day())
-                        Text((card.restoredAt == nil ? "" : "已恢复 · ") + date + "完成").foregroundStyle(.green)
-                    }
-                    if card.files.contains(where: \.project) { Image(systemName: "folder.fill") }
-                }.font(.caption).foregroundStyle(.secondary)
-            }
-        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if stage.done {
-                    RoundedRectangle(cornerRadius: 11).fill(Color.green.opacity(0.035))
-                        .strokeBorder(Color.green.opacity(0.2))
+                    .buttonStyle(.plain)
+                } else {
+                    Text(order.isFullyShipped ? "已出齐" : orderPercent(order.shipped, order.total))
+                        .font(.caption.weight(ratio == 0 ? .regular : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(pctColor)
+                        .fixedSize()
                 }
             }
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
-            .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.08))
+                    if ratio > 0 {
+                        Capsule()
+                            .fill(barColor)
+                            .frame(width: max(4, geo.size.width * ratio))
+                    }
+                }
+            }
+            .frame(height: 5)
+        }
+        .help(order.po)
     }
 
     private var names: some View {
-        HStack(spacing: 5) {
-            if !card.client.isEmpty { Text(card.client).badge(.indigo).lineLimit(1).help(card.client) }
-            if !card.brand.isEmpty { Text(card.brand).badge(.teal).lineLimit(1).help(card.brand) }
+        HStack(spacing: 6) {
+            if !card.client.isEmpty {
+                Text(card.client)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                    .help(card.client)
+            }
+            if !card.client.isEmpty && !card.brand.isEmpty {
+                Text("·")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            if !card.brand.isEmpty {
+                Text(card.brand)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help(card.brand)
+            }
         }
     }
 }
