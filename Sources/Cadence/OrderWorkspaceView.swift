@@ -1101,8 +1101,7 @@ struct OrderSpecCell: View {
     let includeNotes: Bool
 
     var body: some View {
-        let detail = [item.displaySpecDetail, includeNotes ? item.notes.trimmed : ""]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
+        let note = includeNotes ? item.notes.trimmed : ""
         VStack(alignment: .leading, spacing: 3) {
             if !item.displaySize.isEmpty {
                 Text(item.displaySize)
@@ -1112,11 +1111,11 @@ struct OrderSpecCell: View {
                     .background(Color.blue.opacity(0.1), in: Capsule())
                     .help(item.displaySize)
             }
-            if !detail.isEmpty || item.displaySize.isEmpty {
-                Text(detail.isEmpty ? "—" : detail)
+            if !note.isEmpty || item.displaySize.isEmpty {
+                Text(note.isEmpty ? "—" : note)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
-                    .help(detail)
+                    .help(note)
             }
         }
         .lineLimit(1)
