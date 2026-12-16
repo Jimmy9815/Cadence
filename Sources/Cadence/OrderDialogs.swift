@@ -398,7 +398,17 @@ private struct ItemEditor: View {
                         TextField("ERP / 客户料号（选填）", text: $item.code).dialogField()
                     }
                     FieldGroup(label: "尺码 / 码数") {
-                        TextField("例如 SM/MD/LG（选填）", text: $item.size).dialogField()
+                        TextField("例如 SM/MD/LG 或全段共用", text: $item.size).dialogField()
+                        if item.size.trimmed.isEmpty {
+                            HStack(spacing: 6) {
+                                Text("未匹配到尺码，请人工确认：")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                Button("全段共用") { item.size = "全段共用" }
+                                    .buttonStyle(.link)
+                                    .font(.caption)
+                            }
+                        }
                     }
                 }
                 FieldGroup(label: "颜色 / 材质说明") {

@@ -1098,11 +1098,10 @@ struct OrderModelCell: View {
 
 struct OrderSpecCell: View {
     let item: OrderItem
-    let includeNotes: Bool
+    var onConfirmMissingSize: (() -> Void)? = nil
 
     var body: some View {
-        let note = includeNotes ? item.notes.trimmed : ""
-        VStack(alignment: .leading, spacing: 3) {
+        Group {
             if !item.displaySize.isEmpty {
                 Text(item.displaySize)
                     .font(.system(size: 11.5, weight: .medium))
@@ -1110,16 +1109,27 @@ struct OrderSpecCell: View {
                     .padding(.horizontal, 8).padding(.vertical, 2)
                     .background(Color.blue.opacity(0.1), in: Capsule())
                     .help(item.displaySize)
-            }
-            if !note.isEmpty || item.displaySize.isEmpty {
-                Text(note.isEmpty ? "—" : note)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .help(note)
+            } else if let onConfirmMissingSize {
+                Button(action: onConfirmMissingSize) {
+                    missingSizeBadge
+                }
+                .buttonStyle(.plain)
+                .help("未匹配到尺码/规格，点击手动填写或确认为全段共用")
+            } else {
+                missingSizeBadge
+                    .help("未匹配到尺码/规格，请人工填写或确认为全段共用")
             }
         }
         .lineLimit(1)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var missingSizeBadge: some View {
+        Label("待确认尺码", systemImage: "exclamationmark.circle")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.orange)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(Color.orange.opacity(0.12), in: Capsule())
     }
 }
 
@@ -1157,7 +1167,7 @@ private struct OrderItemRow: View {
             .buttonStyle(.plain)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .help("点击编辑明细 · " + item.title)
-            OrderSpecCell(item: item, includeNotes: true)
+            OrderSpecCell(item: item, onConfirmMissingSize: onEditItem)
 
             HStack(spacing: 3) {
                 Text(quantity.qty)

@@ -34,6 +34,7 @@ struct OrderImportSheet: View {
     @ViewState private var progressText = ""
     @ViewState private var failedBatch: DeepSeekService.Batch?
     @ViewState private var savedAIState: AIState?
+    @ViewState private var editingSizeIDs: Set<String> = []
     @Environment(\.colorScheme) private var colorScheme
 
     private struct AIState {
@@ -349,6 +350,24 @@ struct OrderImportSheet: View {
                         }
                     }
 
+                    let missingSizeCount = current.items.filter { $0.displaySize.isEmpty }.count
+                    if missingSizeCount > 0 {
+                        HStack(spacing: 8) {
+                            Label("有 \(missingSizeCount) 项未识别到尺码/规格，请人工填写或确认为全段共用", systemImage: "exclamationmark.circle.fill")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.orange)
+                            Spacer(minLength: 8)
+                            Button("空尺码全部设为全段共用") {
+                                fillMissingSizes(in: current.id, value: "全段共用")
+                            }
+                            .buttonStyle(BoardButton(height: 24, inset: 8))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+
                     VStack(spacing: 0) {
                         HStack(spacing: 8) {
                             Text("型号 / 料号").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -376,7 +395,7 @@ struct OrderImportSheet: View {
                                     }
                                     HStack(spacing: 8) {
                                         OrderModelCell(item: item).help(item.title)
-                                        OrderSpecCell(item: item, includeNotes: false)
+                                        importSpecCell(orderID: current.id, item: item)
                                         Text(item.ordered.qty).monospacedDigit().frame(width: 110, alignment: .trailing)
                                         Text(item.unit).frame(width: 64)
                                         Text(item.notes).foregroundStyle(.secondary).frame(width: 170, alignment: .leading)
@@ -725,6 +744,83 @@ struct OrderImportSheet: View {
         excluded.formIntersection(ids)
         drafts = updated
         active = drafts.firstIndex { $0.id == activeID } ?? 0
+    }
+
+    private func setItemSize(orderID: String, itemID: String, value: String) {
+        guard let orderIdx = drafts.firstIndex(where: { $0.id == orderID }),
+              let itemIdx = drafts[orderIdx].items.firstIndex(where: { $0.id == itemID }) else { return }
+        drafts[orderIdx].items[itemIdx].size = value
+    }
+
+    private func fillMissingSizes(in orderID: String, value: String) {
+        guard let orderIdx = drafts.firstIndex(where: { $0.id == orderID }) else { return }
+        for i in drafts[orderIdx].items.indices where drafts[orderIdx].items[i].displaySize.isEmpty {
+            let itemID = drafts[orderIdx].items[i].id
+            drafts[orderIdx].items[i].size = value
+            editingSizeIDs.remove(itemID)
+        }
+    }
+
+    @ViewBuilder
+    private func importSpecCell(orderID: String, item: OrderItem) -> some View {
+        let isEditing = editingSizeIDs.contains(item.id)
+        if !item.displaySize.isEmpty && !isEditing {
+            Button {
+                editingSizeIDs.insert(item.id)
+            } label: {
+                OrderSpecCell(item: item)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("点击修改尺码/规格")
+        } else {
+            HStack(spacing: 6) {
+                TextField("待填尺码", text: Binding(
+                    get: {
+                        guard let o = drafts.first(where: { $0.id == orderID }),
+                              let found = o.items.first(where: { $0.id == item.id }) else { return item.size }
+                        return found.size
+                    },
+                    set: { value in
+                        editingSizeIDs.insert(item.id)
+                        setItemSize(orderID: orderID, itemID: item.id, value: value)
+                    }
+                ))
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+                .padding(.horizontal, 7)
+                .frame(height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(colorScheme == .dark ? Color.black.opacity(0.25) : Color.white)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            item.displaySize.isEmpty ? Color.orange.opacity(0.6) : Color.accentColor.opacity(0.45),
+                            lineWidth: 0.75
+                        )
+                )
+                .onSubmit {
+                    if !item.displaySize.isEmpty { editingSizeIDs.remove(item.id) }
+                }
+
+                if item.displaySize.isEmpty {
+                    Button("全段共用") {
+                        setItemSize(orderID: orderID, itemID: item.id, value: "全段共用")
+                        editingSizeIDs.remove(item.id)
+                    }
+                    .buttonStyle(BoardButton(height: 22, inset: 7))
+                    .help("确认为全段共用")
+                } else {
+                    Button("完成") {
+                        editingSizeIDs.remove(item.id)
+                    }
+                    .buttonStyle(BoardButton(height: 22, inset: 7))
+                }
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func save() {
