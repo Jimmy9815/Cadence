@@ -1059,14 +1059,8 @@ private struct Face: View {
 
         let shipBarColor: Color = order.isFullyShipped ? .green : (order.overdue ? .red : .accentColor)
         let prodBarColor: Color = order.isFullyShipped
-            ? Color.green.opacity(0.25)
-            : (order.overdue ? Color.red.opacity(0.20) : Color.accentColor.opacity(0.25))
-
-        let titleText: String = {
-            if totalOrders > 1, !order.po.isEmpty { return order.po }
-            if order.isFullyShipped { return "订单出货完成" }
-            return isIdle ? "待排产" : "生产 / 出货"
-        }()
+            ? Color.green.opacity(0.28)
+            : (order.overdue ? Color.red.opacity(0.24) : Color.accentColor.opacity(0.28))
 
         let tooltip = [
             order.po.isEmpty ? nil : order.po,
@@ -1075,45 +1069,77 @@ private struct Face: View {
         ].compactMap { $0 }.joined(separator: " · ")
 
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(titleText)
-                    .font(.caption)
+            if totalOrders > 1, !order.po.isEmpty {
+                Text(order.po)
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Spacer(minLength: 4)
-                if showMoveAction,
-                   let doneStage = store.data.stages.first(where: { $0.boardID == card.boardID && $0.done }) {
-                    Button {
-                        store.update(card, stage: doneStage.id)
-                    } label: {
-                        Text("移入已完成")
-                            .font(.system(size: 11, weight: .medium))
+            }
+            HStack(spacing: 6) {
+                if order.isFullyShipped {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 6, height: 6)
+                        Text("已出齐")
+                            .fontWeight(.medium)
                             .foregroundStyle(.green)
-                            .padding(.horizontal, 7).padding(.vertical, 2.5)
-                            .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
                     }
-                    .buttonStyle(.plain)
-                } else if order.isFullyShipped {
-                    Text("已出齐")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.green)
-                        .fixedSize()
+                    .font(.caption)
+                    Spacer(minLength: 4)
+                    if showMoveAction,
+                       let doneStage = store.data.stages.first(where: { $0.boardID == card.boardID && $0.done }) {
+                        Button {
+                            store.update(card, stage: doneStage.id)
+                        } label: {
+                            Text("移入已完成")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 7).padding(.vertical, 2.5)
+                                .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text("100%")
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.green)
+                    }
                 } else if isIdle {
+                    Text("待排产")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
                     Text("0%")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .fixedSize()
                 } else {
-                    HStack(spacing: 0) {
-                        Text("产 \(orderPercent(order.produced, order.total)) · ")
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(shipBarColor)
+                            .frame(width: 6, height: 6)
+                        Text("出货")
                             .foregroundStyle(.secondary)
-                        Text("出 \(orderPercent(order.shipped, order.total))")
-                            .fontWeight(.medium)
+                        Text(orderPercent(order.shipped, order.total))
+                            .fontWeight(.semibold)
+                            .monospacedDigit()
                             .foregroundStyle(order.overdue ? .red : .primary)
                     }
                     .font(.caption)
-                    .monospacedDigit()
+                    .fixedSize()
+                    Spacer(minLength: 4)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(prodBarColor)
+                            .frame(width: 6, height: 6)
+                        Text("生产")
+                            .foregroundStyle(.secondary)
+                        Text(orderPercent(order.produced, order.total))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
                     .fixedSize()
                 }
             }
