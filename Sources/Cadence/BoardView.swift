@@ -870,19 +870,19 @@ private struct Face: View {
     let stage: Stage
     let store: Store
     private var countdown: Date? { card.countdownDate(in: stage) }
-
-    private var hasFooter: Bool {
-        !card.tags.isEmpty || !card.items.isEmpty || !card.files.isEmpty
-            || !card.linkedCardIDs.isEmpty || countdown != nil
-            || (stage.done && card.completedAt != nil)
+    private var boardKind: BoardKind {
+        store.data.boards.first(where: { $0.id == card.boardID })?.kind ?? .sample
     }
 
     var body: some View {
         let orders = store.data.orders.filter { order in order.links.contains { $0.cardID == card.id } }
         let firstShippedID = orders.first(where: \.isFullyShipped)?.id
+        let showChecklistInFooter = !orders.isEmpty && !card.items.isEmpty
+        let hasFooter = !card.linkedCardIDs.isEmpty || !card.files.isEmpty || showChecklistInFooter
+            || countdown != nil || (stage.done && card.completedAt != nil)
 
         VStack(alignment: .leading, spacing: 10) {
-            // Row 1: Title + Non-default Priority / Done Check
+            // Slot 1: Header (Title + Non-default Priority / Done Check)
             HStack(alignment: .top, spacing: 6) {
                 Text(card.title)
                     .font(.system(size: 14.5, weight: .semibold))
@@ -894,22 +894,40 @@ private struct Face: View {
                     Image(systemName: "checkmark.circle")
                         .foregroundStyle(.green)
                         .fixedSize()
-                } else if card.priority == .urgent || card.priority == .high {
+                } else if card.priority != .medium {
                     priorityBadge(card.priority)
                 }
             }
 
-            // Row 2: Client & Brand (Calm Metadata)
+            // Slot 2: Identity (Client & Brand)
             if !card.client.isEmpty || !card.brand.isEmpty {
                 names
             }
 
-            // Row 3: Order Progress Bar
-            ForEach(orders) { order in
-                orderProgressRow(order, totalOrders: orders.count, showMoveAction: !stage.done && !card.archived && order.id == firstShippedID)
+            // Slot 3: Progress (Production Dual-Layer Order Bar OR Sample/Custom Checklist Bar)
+            if !orders.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(orders) { order in
+                        orderProgressRow(
+                            order,
+                            totalOrders: orders.count,
+                            showMoveAction: !stage.done && !card.archived && order.id == firstShippedID
+                        )
+                    }
+                }
+            } else if !card.items.isEmpty {
+                checklistProgressRow(card.items)
             }
 
-            // Row 4: Unified Footer (Tags, Counts & Countdown / Completed)
+            // Slot 4: Tags (Dedicated flow so multiple tags never get clipped)
+            if !card.tags.isEmpty {
+                Text(card.tags.map { "#" + $0 }.joined(separator: "  "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            // Slot 5: Unified Footer (Links, Files, Project Folder & Countdown / Completed)
             if hasFooter {
                 VStack(spacing: 8) {
                     Rectangle()
@@ -917,12 +935,22 @@ private struct Face: View {
                         .frame(height: 1)
                     HStack(spacing: 8) {
                         HStack(spacing: 9) {
-                            if !card.tags.isEmpty {
-                                Text(card.tags.map { "#" + $0 }.joined(separator: " "))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
+                            if !card.linkedCardIDs.isEmpty {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "link")
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text("关联 \(card.linkedCardIDs.count)")
+                                        .monospacedDigit()
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                                .fixedSize()
+                                .help("已关联 \(card.linkedCardIDs.count) 张跨看板卡片")
                             }
-                            if !card.items.isEmpty {
+                            if showChecklistInFooter {
                                 HStack(spacing: 3) {
                                     Image(systemName: "checklist")
                                     Text("\(card.items.filter(\.done).count)/\(card.items.count)")
@@ -935,21 +963,13 @@ private struct Face: View {
                                     Image(systemName: "paperclip")
                                     Text("\(card.files.count)")
                                         .monospacedDigit()
-                                    if card.files.contains(where: \.project) {
-                                        Image(systemName: "folder.fill")
-                                            .font(.system(size: 10))
-                                    }
                                 }
                                 .fixedSize()
                             }
-                            if !card.linkedCardIDs.isEmpty {
-                                HStack(spacing: 2) {
-                                    Image(systemName: "link")
-                                    Text("\(card.linkedCardIDs.count)")
-                                        .monospacedDigit()
-                                }
-                                .fixedSize()
-                                .help("关联 \(card.linkedCardIDs.count) 张卡片")
+                            if card.files.contains(where: \.project) {
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 11))
+                                    .help("已绑定项目文件夹")
                             }
                         }
                         .font(.caption)
@@ -998,40 +1018,61 @@ private struct Face: View {
 
     @ViewBuilder
     private func priorityBadge(_ priority: Priority) -> some View {
-        let color: Color = priority == .urgent ? .red : .orange
-        HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 5.5, height: 5.5)
+        switch priority {
+        case .urgent, .high:
+            let color: Color = priority == .urgent ? .red : .orange
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 5.5, height: 5.5)
+                Text(priority.label)
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            .fixedSize()
+        case .low:
             Text(priority.label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                .fixedSize()
+        case .medium:
+            EmptyView()
         }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(color)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
-        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-        .fixedSize()
     }
 
     @ViewBuilder
     private func orderProgressRow(_ order: ProductionOrder, totalOrders: Int, showMoveAction: Bool) -> some View {
-        let ratio: Double = order.isFullyShipped
+        let producedRatio: Double = order.isFullyShipped
+            ? 1
+            : (order.total > 0 && order.produced.isFinite ? min(max(order.produced / order.total, 0), 1) : 0)
+        let shippedRatio: Double = order.isFullyShipped
             ? 1
             : (order.total > 0 && order.shipped.isFinite ? min(max(order.shipped / order.total, 0), 1) : 0)
-        let barColor: Color = order.isFullyShipped
-            ? .green
-            : order.overdue
-                ? .red
-                : ratio == 0 ? .clear : .accentColor
-        let pctColor: Color = order.isFullyShipped
-            ? .green
-            : order.overdue
-                ? .red
-                : ratio == 0 ? .secondary : .primary
+        let outerRatio = max(producedRatio, shippedRatio)
+        let isIdle = outerRatio == 0
+
+        let shipBarColor: Color = order.isFullyShipped ? .green : (order.overdue ? .red : .accentColor)
+        let prodBarColor: Color = order.isFullyShipped
+            ? Color.green.opacity(0.25)
+            : (order.overdue ? Color.red.opacity(0.20) : Color.accentColor.opacity(0.25))
+
         let titleText: String = {
             if totalOrders > 1, !order.po.isEmpty { return order.po }
-            return order.isFullyShipped ? "订单出货完成" : "出货进度"
+            if order.isFullyShipped { return "订单出货完成" }
+            return isIdle ? "待排产" : "生产 / 出货"
         }()
+
+        let tooltip = [
+            order.po.isEmpty ? nil : order.po,
+            "已生产 \(orderPercent(order.produced, order.total))",
+            "已出货 \(orderPercent(order.shipped, order.total))"
+        ].compactMap { $0 }.joined(separator: " · ")
 
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
@@ -1052,13 +1093,74 @@ private struct Face: View {
                             .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
-                } else {
-                    Text(order.isFullyShipped ? "已出齐" : orderPercent(order.shipped, order.total))
-                        .font(.caption.weight(ratio == 0 ? .regular : .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(pctColor)
+                } else if order.isFullyShipped {
+                    Text("已出齐")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.green)
                         .fixedSize()
+                } else if isIdle {
+                    Text("0%")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                } else {
+                    HStack(spacing: 0) {
+                        Text("产 \(orderPercent(order.produced, order.total)) · ")
+                            .foregroundStyle(.secondary)
+                        Text("出 \(orderPercent(order.shipped, order.total))")
+                            .fontWeight(.medium)
+                            .foregroundStyle(order.overdue ? .red : .primary)
+                    }
+                    .font(.caption)
+                    .monospacedDigit()
+                    .fixedSize()
                 }
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.08))
+                    if outerRatio > 0 {
+                        Capsule()
+                            .fill(prodBarColor)
+                            .frame(width: max(4, geo.size.width * outerRatio))
+                    }
+                    if shippedRatio > 0 {
+                        Capsule()
+                            .fill(shipBarColor)
+                            .frame(width: max(4, geo.size.width * shippedRatio))
+                    }
+                }
+            }
+            .frame(height: 5)
+        }
+        .help(tooltip)
+    }
+
+    @ViewBuilder
+    private func checklistProgressRow(_ items: [CheckItem]) -> some View {
+        let doneCount = items.filter(\.done).count
+        let totalCount = items.count
+        let ratio = totalCount > 0 ? Double(doneCount) / Double(totalCount) : 0
+        let allDone = totalCount > 0 && doneCount == totalCount
+        let label = boardKind == .sample ? "打样清单" : "子任务"
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 10.5))
+                    Text(label)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Text("\(doneCount)/\(totalCount)")
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(allDone ? .green : .primary)
+                    .fixedSize()
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -1066,14 +1168,13 @@ private struct Face: View {
                         .fill(Color.primary.opacity(0.08))
                     if ratio > 0 {
                         Capsule()
-                            .fill(barColor)
+                            .fill(allDone ? Color.green : Color.indigo)
                             .frame(width: max(4, geo.size.width * ratio))
                     }
                 }
             }
             .frame(height: 5)
         }
-        .help(order.po)
     }
 
     private var names: some View {
