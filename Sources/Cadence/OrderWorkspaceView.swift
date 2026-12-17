@@ -90,6 +90,8 @@ struct OrderWorkspaceView: View {
     @ViewState private var entryFrame = CGRect.zero
     @ViewState private var dropTargeted = false
     @ViewState private var poHovering = false
+    @ViewState private var scrolled = false
+    @ViewState private var headerPinned = false
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -103,36 +105,35 @@ struct OrderWorkspaceView: View {
             if let order = store.selectedOrder {
                 VStack(spacing: 0) {
                     toolbar(order)
-                        .padding(.horizontal, 20)
-                        .padding(.top, 8)
-                        .padding(.bottom, 4)
+                        .zIndex(2)
 
-                    BoardScrollView {
-                        VStack(spacing: 16) {
-                            let layout = narrow ? AnyLayout(VStackLayout(spacing: 12))
-                                                : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-                            layout {
-                                HStack(spacing: 12) {
-                                    ProgressSummary(order: order, shipping: false)
-                                    ProgressSummary(order: order, shipping: true)
-                                }
-                                .id(order.id)
-                                OrderLinks(store: store, order: order, openCard: openCard)
-                                    .id(order.id)
-                                    .frame(maxWidth: narrow ? .infinity : 290)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-
-                            OrderSection(store: store, order: order, shipping: shipping, search: $search,
-                                         editing: $editing, entryFrame: $entryFrame) {
-                                detailToolbar(order)
+                    OrderSection(
+                        store: store,
+                        order: order,
+                        shipping: shipping,
+                        search: $search,
+                        editing: $editing,
+                        entryFrame: $entryFrame,
+                        scrolled: $scrolled,
+                        headerPinned: $headerPinned
+                    ) {
+                        let layout = narrow ? AnyLayout(VStackLayout(spacing: 12))
+                                            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+                        layout {
+                            HStack(spacing: 12) {
+                                ProgressSummary(order: order, shipping: false)
+                                ProgressSummary(order: order, shipping: true)
                             }
                             .id(order.id)
+                            OrderLinks(store: store, order: order, openCard: openCard)
+                                .id(order.id)
+                                .frame(maxWidth: narrow ? .infinity : 290)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 10)
-                        .padding(.bottom, 24)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } header: {
+                        detailToolbar(order)
                     }
+                    .id(order.id)
                 }
                 .onGeometryChange(for: Bool.self) { $0.size.width < 960 } action: { narrow = $0 }
                 .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { [previous = editing] tap in
@@ -154,6 +155,8 @@ struct OrderWorkspaceView: View {
             editing = nil
             shipping = false
             search = ""
+            scrolled = false
+            headerPinned = false
         }
     }
 
@@ -277,6 +280,10 @@ struct OrderWorkspaceView: View {
                 }
             }
             Spacer(minLength: 0)
+            if headerPinned && !narrow {
+                compactProgress(order)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
+            }
             HStack(spacing: 7) {
                 Image(systemName: "calendar").foregroundStyle(.secondary)
                 if let due = order.due {
@@ -321,9 +328,53 @@ struct OrderWorkspaceView: View {
             }
             .help("更多订单操作")
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(hairline))
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .bottom) {
+            hairline.frame(height: 1)
+                .opacity(scrolled || headerPinned ? 1 : 0.7)
+        }
+        .shadow(
+            color: (scrolled && !headerPinned) ? Color.black.opacity(colorScheme == .dark ? 0.24 : 0.06) : .clear,
+            radius: (scrolled && !headerPinned) ? 5 : 0,
+            y: (scrolled && !headerPinned) ? 2 : 0
+        )
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: headerPinned)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: scrolled)
+    }
+
+    private func compactProgress(_ order: ProductionOrder) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color.blue)
+                    .frame(width: 6, height: 6)
+                Text("制作")
+                    .foregroundStyle(.secondary)
+                Text(orderPercent(order.produced, order.total))
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+            }
+            Text("·")
+                .foregroundStyle(.tertiary)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(order.overdue ? Color.red : Color.green)
+                    .frame(width: 6, height: 6)
+                Text("出货")
+                    .foregroundStyle(.secondary)
+                Text(orderPercent(order.shipped, order.total))
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.secondary.opacity(0.08), in: Capsule())
     }
 
     private func metadata(_ label: String, _ value: String) -> some View {
@@ -849,13 +900,72 @@ private struct LinkedCardChip: View {
     }
 }
 
-private struct OrderSection<Header: View>: View {
+private struct CardTopBorder: Shape {
+    var radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(radius, rect.width / 2, rect.height)
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        p.addArc(
+            center: CGPoint(x: rect.minX + r, y: rect.minY + r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        p.addArc(
+            center: CGPoint(x: rect.maxX - r, y: rect.minY + r),
+            radius: r,
+            startAngle: .degrees(270),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        return p
+    }
+}
+
+private struct CardBottomBorder: Shape {
+    var radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(radius, rect.width / 2, rect.height)
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
+        p.addArc(
+            center: CGPoint(x: rect.minX + r, y: rect.maxY - r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(90),
+            clockwise: true
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.maxY))
+        p.addArc(
+            center: CGPoint(x: rect.maxX - r, y: rect.maxY - r),
+            radius: r,
+            startAngle: .degrees(90),
+            endAngle: .degrees(0),
+            clockwise: true
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        return p
+    }
+}
+
+private struct OrderSection<Summary: View, Header: View>: View {
     let store: Store
     let order: ProductionOrder
     let shipping: Bool
     @Binding var search: String
     @Binding var editing: String?
     @Binding var entryFrame: CGRect
+    @Binding var scrolled: Bool
+    @Binding var headerPinned: Bool
+    @ViewBuilder let summary: () -> Summary
     @ViewBuilder let header: () -> Header
     @ViewState private var drafts: [String: String] = [:]
     @ViewState private var shipment: OrderItem?
@@ -871,6 +981,18 @@ private struct OrderSection<Header: View>: View {
         colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06)
     }
 
+    private var panelFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.045) : Color.white
+    }
+
+    private var panelStroke: Color {
+        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
+    }
+
+    private var windowBg: Color {
+        Color(nsColor: .windowBackgroundColor)
+    }
+
     private var rows: [OrderItem] {
         func rank(_ item: OrderItem) -> Int {
             current(item) >= item.ordered ? 2 : current(item) > 0 ? 0 : 1
@@ -881,51 +1003,124 @@ private struct OrderSection<Header: View>: View {
             .sorted { rank($0) < rank($1) }
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
+    private var stickyHeader: some View {
+        let pinned = headerPinned
+        return VStack(spacing: 0) {
             header()
-                .padding(.horizontal, 14)
+                .padding(.horizontal, pinned ? 34 : 14)
                 .padding(.vertical, 11)
 
-            Group {
-                hairline.frame(height: 1)
+            hairline.frame(height: 1)
 
-                HStack(spacing: OrderTableLayout.columnSpacing) {
-                    Text("型号 / 料号").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    Text("规格").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    Text(shipping ? "已出货 / 订单" : "已制作 / 订单")
-                        .contentTransition(.opacity)
-                        .frame(width: OrderTableLayout.quantityWidth, alignment: .leading)
-                    Text(shipping ? "欠货" : "待产")
-                        .contentTransition(.opacity)
-                        .frame(width: OrderTableLayout.remainingWidth, alignment: .leading)
-                    Text("进度").frame(width: OrderTableLayout.progressWidth, alignment: .leading)
-                    Text(shipping ? "在库 / 操作" : "操作")
-                        .contentTransition(.opacity)
-                        .frame(width: OrderTableLayout.actionWidth, alignment: .trailing)
-                }
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .frame(height: 32)
-                .background(colorScheme == .dark ? Color.white.opacity(0.025) : Color.black.opacity(0.022))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: shipping)
+            HStack(spacing: OrderTableLayout.columnSpacing) {
+                Text("型号 / 料号").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Text("规格").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Text(shipping ? "已出货 / 订单" : "已制作 / 订单")
+                    .contentTransition(.opacity)
+                    .frame(width: OrderTableLayout.quantityWidth, alignment: .leading)
+                Text(shipping ? "欠货" : "待产")
+                    .contentTransition(.opacity)
+                    .frame(width: OrderTableLayout.remainingWidth, alignment: .leading)
+                Text("进度").frame(width: OrderTableLayout.progressWidth, alignment: .leading)
+                Text(shipping ? "在库 / 操作" : "操作")
+                    .contentTransition(.opacity)
+                    .frame(width: OrderTableLayout.actionWidth, alignment: .trailing)
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, pinned ? 36 : 16)
+            .frame(height: 32)
+            .background(colorScheme == .dark ? Color.white.opacity(0.025) : Color.black.opacity(0.022))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: shipping)
 
-                let filtered = rows
-                let firstID = filtered.first?.id
-                if filtered.isEmpty {
-                    VStack(spacing: 6) {
-                        Text(order.items.isEmpty ? "暂无订单明细" : "未找到匹配明细")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        if !order.items.isEmpty {
-                            Button("清除搜索") { search = "" }.buttonStyle(.link)
+            hairline.frame(height: 1)
+        }
+        .background {
+            ZStack {
+                windowBg
+                UnevenRoundedRectangle(
+                    topLeadingRadius: pinned ? 0 : 12,
+                    bottomLeadingRadius: 0,
+                    bottomTrailingRadius: 0,
+                    topTrailingRadius: pinned ? 0 : 12,
+                    style: .continuous
+                )
+                .fill(panelFill)
+            }
+        }
+        .overlay {
+            if !pinned {
+                CardTopBorder(radius: 12)
+                    .stroke(panelStroke, lineWidth: 0.75)
+            }
+        }
+        .padding(.horizontal, pinned ? 0 : 20)
+        .background(windowBg)
+        .shadow(
+            color: pinned ? Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08) : .clear,
+            radius: pinned ? 6 : 0,
+            y: pinned ? 3 : 0
+        )
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: pinned)
+        .zIndex(1)
+    }
+
+    private var cardBottomCap: some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: 12,
+            bottomTrailingRadius: 12,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+        .fill(panelFill)
+        .frame(height: 12)
+        .overlay {
+            CardBottomBorder(radius: 12)
+                .stroke(panelStroke, lineWidth: 0.75)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    var body: some View {
+        let filtered = rows
+        let firstID = filtered.first?.id
+        BoardScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                Color.clear
+                    .frame(height: 0)
+                    .onGeometryChange(for: Bool.self) {
+                        $0.frame(in: .named("orderScroll")).minY < -4
+                    } action: { scrolled = $0 }
+
+                summary()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+                    .padding(.bottom, 16)
+
+                Color.clear
+                    .frame(height: 0)
+                    .onGeometryChange(for: Bool.self) {
+                        $0.frame(in: .named("orderScroll")).minY <= 1
+                    } action: { headerPinned = $0 }
+
+                Section {
+                    if filtered.isEmpty {
+                        VStack(spacing: 6) {
+                            Text(order.items.isEmpty ? "暂无订单明细" : "未找到匹配明细")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            if !order.items.isEmpty {
+                                Button("清除搜索") { search = "" }.buttonStyle(.link)
+                            }
                         }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
-                } else {
-                    LazyVStack(spacing: 0) {
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 28)
+                        .background(panelFill)
+                        .overlay(alignment: .leading) { panelStroke.frame(width: 0.75) }
+                        .overlay(alignment: .trailing) { panelStroke.frame(width: 0.75) }
+                        .padding(.horizontal, 20)
+                    } else {
                         ForEach(filtered) { item in
                             VStack(spacing: 0) {
                                 OrderItemRow(
@@ -952,14 +1147,23 @@ private struct OrderSection<Header: View>: View {
                                     hairline.frame(height: 1).padding(.horizontal, 16)
                                 }
                             }
+                            .background(panelFill)
+                            .overlay(alignment: .leading) { panelStroke.frame(width: 0.75) }
+                            .overlay(alignment: .trailing) { panelStroke.frame(width: 0.75) }
+                            .padding(.horizontal, 20)
                         }
                     }
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.02), value: shipping)
-                    .padding(.bottom, 4)
+
+                    cardBottomCap
+                } header: {
+                    stickyHeader
                 }
+
+                Color.clear.frame(height: 24)
             }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.02), value: shipping)
         }
-        .orderPanel()
+        .coordinateSpace(name: "orderScroll")
         .onChange(of: shipping) { editing = nil }
         .onChange(of: search) { editing = nil }
         .alert("确认发出现货？", isPresented: Binding(
