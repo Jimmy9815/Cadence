@@ -105,11 +105,11 @@ export function CardEditor({
   const doSave = async (closeAfter = true): Promise<boolean> => {
     if (saving) return false;
     if (!card.title.trim()) {
-      setProblem("请先填写订单名称。");
+      setProblem("请填写卡片名称");
       return false;
     }
     if (!canSave) {
-      setProblem("请检查订单名称和跟进事项的字数限制。");
+      setProblem("卡片名称或跟进事项超出字数上限");
       return false;
     }
     setSaving(true);
@@ -165,7 +165,7 @@ export function CardEditor({
   const deleteClientFromLib = async (name: string) => {
     const ans = await store.confirm({
       title: `删除客户「${name}」？`,
-      message: "所有看板中使用该客户的卡片（含归档）都会清空客户和品牌。其他客户的同名品牌不受影响。此操作无法撤销。",
+      message: "所有关联该客户的卡片（含归档）将清空客户与品牌，其他客户的同名品牌不受影响。操作不可撤销。",
       confirmLabel: "删除",
       destructive: true,
     });
@@ -179,8 +179,8 @@ export function CardEditor({
 
   const deleteBrandFromLib = async (name: string) => {
     const ans = await store.confirm({
-      title: `从品牌库删除「${name}」？`,
-      message: "将从所有订单（含归档）中移除该品牌，无法撤销。",
+      title: `删除品牌「${name}」？`,
+      message: "将从所有卡片（含归档）中移除该品牌，操作不可撤销。",
       confirmLabel: "删除",
       destructive: true,
     });
@@ -194,8 +194,8 @@ export function CardEditor({
 
   const deleteTagFromLib = async (name: string) => {
     const ans = await store.confirm({
-      title: `从标签库删除「${name}」？`,
-      message: "将从所有订单（含归档）中移除该标签，无法撤销。",
+      title: `删除标签「${name}」？`,
+      message: "将从所有卡片（含归档）中移除该标签，操作不可撤销。",
       confirmLabel: "删除",
       destructive: true,
     });
@@ -232,10 +232,10 @@ export function CardEditor({
   const handleOpenLinkedCard = async (target: Card) => {
     if (changed) {
       const ans = await store.confirm({
-        title: "要保存当前订单的更改吗？",
-        message: "放弃后，未保存的内容将丢失。",
+        title: "保存卡片更改？",
+        message: "不保存将丢失本次修改。",
         confirmLabel: "保存",
-        secondaryLabel: "放弃",
+        secondaryLabel: "不保存",
         cancelLabel: "取消",
       });
       if (ans === "cancel") return;
@@ -267,7 +267,7 @@ export function CardEditor({
             autoFocus={isNew}
             value={card.title}
             onChange={(e) => setCard((c) => ({ ...c, title: e.target.value }))}
-            placeholder="订单名称"
+            placeholder="卡片名称"
             className="flex-1 min-w-0 bg-transparent text-[20px] font-semibold outline-none placeholder:text-[var(--text-tertiary)]"
           />
           <LimitWarning limit={TEXT_LIMITS.order} text={card.title} />
@@ -498,7 +498,7 @@ export function CardEditor({
             <div className="flex items-center gap-2">
               <Paperclip className="h-4 w-4 text-[var(--text-secondary)]" />
               <span className="text-[13.5px] font-semibold">本地文件</span>
-              <span className="text-[11.5px] text-[var(--text-secondary)]">仅保存链接</span>
+              <span className="text-[11.5px] text-[var(--text-secondary)]">仅存本地链接</span>
             </div>
 
             <div className="flex items-center justify-between rounded-[9px] border border-dashed border-[var(--hairline-strong)] px-3 h-[42px] text-[12.5px]">
@@ -506,7 +506,7 @@ export function CardEditor({
                 <Folder className="h-4 w-4" />
                 <span>
                   {store.desktopInfo.isDesktop
-                    ? "选择本地文件或项目文件夹建立链接"
+                    ? "选择文件或项目文件夹以建立本地链接"
                     : "本地文件链接仅支持桌面端添加与打开"}
                 </span>
               </div>
@@ -567,7 +567,7 @@ export function CardEditor({
                 <button
                   type="button"
                   onClick={() => desktopAPI.previewPath(file.path).catch((e) => setProblem(e.message))}
-                  title="快速查看"
+                  title="预览"
                   className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <Eye className="h-3.5 w-3.5" />
@@ -610,7 +610,7 @@ export function CardEditor({
             <textarea
               value={card.notes}
               onChange={(e) => setCard((c) => ({ ...c, notes: e.target.value }))}
-              placeholder="补充订单细节…"
+              placeholder="补充说明…"
               rows={4}
               className="w-full rounded-[12px] bg-[var(--bg-surface-subtle)] p-3 text-[13.5px] leading-relaxed outline-none border border-[var(--hairline)] focus:border-[var(--accent)]/55 focus:bg-transparent transition-colors resize-none"
             />
@@ -784,7 +784,7 @@ function CardLinksSection({
                   </button>
                 ))}
                 <span className="ml-auto text-[11px] text-[var(--text-tertiary)]">
-                  {filteredCandidates.length} 项
+                  {filteredCandidates.length} 张
                 </span>
               </div>
 
@@ -856,7 +856,7 @@ function CardLinksSection({
               <div className="flex items-center justify-between px-1">
                 {ids.length > 0 ? (
                   <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
-                    <span>已选 {ids.length} 项</span>
+                    <span>已选 {ids.length} 张</span>
                     <button
                       type="button"
                       onClick={() => onChange([])}
@@ -1005,9 +1005,9 @@ function CardPreviewModal({
           )}
         </div>
         <div>
-          <div className="font-semibold mb-1">附件与项目文件夹</div>
+          <div className="font-semibold mb-1">本地文件与项目文件夹</div>
           {card.files.length === 0 ? (
-            <div className="text-[var(--text-secondary)]">暂无附件</div>
+            <div className="text-[var(--text-secondary)]">暂无本地文件</div>
           ) : (
             <div className="flex flex-col gap-1">
               {card.files.map((f) => (

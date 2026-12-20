@@ -125,7 +125,7 @@ export function AppShell() {
           {transport !== "mygo-local" && (
             <span className="titlebar-no-drag inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
               <Cloud className="h-3 w-3" />
-              <span>{transport === "http-remote" ? "线上同步" : "Web 模式"}</span>
+              <span>{transport === "http-remote" ? "线上同步" : "网页模式"}</span>
             </span>
           )}
         </div>
@@ -188,7 +188,7 @@ export function AppShell() {
         <ConfirmModal
           title="操作失败"
           message={store.error}
-          confirmLabel="好"
+          confirmLabel="确定"
           cancelLabel="关闭"
           onResolve={() => store.setError(null)}
         />
@@ -229,7 +229,7 @@ function NamingDialog({
         : "新建看板"
       : naming.stage
       ? "重命名阶段"
-      : "添加阶段";
+      : "新建阶段";
 
   const [name, setName] = useState(originalName);
   const canSave = name.trim() !== "" && !exceedsLimit(limit, name);
@@ -325,7 +325,7 @@ function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
                 void add();
               }
             }}
-            placeholder="快速新建订单"
+            placeholder="新建卡片名称"
           />
           <BoardButton primary disabled={!canSave} onClick={() => void add()}>
             <Plus className="h-4 w-4" />

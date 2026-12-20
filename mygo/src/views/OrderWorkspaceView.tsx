@@ -94,23 +94,23 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
           </div>
           <div className="flex flex-col gap-1.5">
             <h2 className="text-[16px] font-semibold">
-              {dropTargeted ? "松开以导入订单表格" : "暂无进行中的订单"}
+              {dropTargeted ? "松开导入采购单" : "暂无在制订单"}
             </h2>
             <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-              导入 Excel / CSV 采购单即可自动识别明细，集中跟踪生产进度与出货情况
+              导入 Excel / CSV 采购单，自动解析明细并追踪制作与出货进度
             </p>
           </div>
           <div className="flex items-center gap-2.5 pt-1">
             <BoardButton primary onClick={() => store.setOrderDialog({ kind: "upload" })}>
               <Download className="h-3.5 w-3.5" />
-              <span>导入新订单</span>
+              <span>导入订单</span>
             </BoardButton>
             <BoardButton onClick={() => store.setOrderDialog({ kind: "header", order: null })}>
-              新建空白订单
+              手动新建订单
             </BoardButton>
           </div>
           <p className="text-[11.5px] text-[var(--text-tertiary)]">
-            支持直接将 .xlsx / .csv / .xls 文件拖入此区域
+            可将 .xlsx / .csv / .xls 文件拖入此处
           </p>
         </div>
 
@@ -412,7 +412,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                           onClick={() => store.setOrderDialog({ kind: "bulk", order })}
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          <span>批量录今日产量</span>
+                          <span>批量录入产量</span>
                         </BoardButton>
                       </>
                     ))}
@@ -531,14 +531,14 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                         {/* Action */}
                         <div className="flex justify-end">
                           {completed ? (
-                            <Badge tone="green">{shipping ? "已出齐" : "已做完"}</Badge>
+                            <Badge tone="green">{shipping ? "已出齐" : "已完成"}</Badge>
                           ) : shipping ? (
                             stock > 0 ? (
                               <BoardButton size="xs" onClick={() => void handleShipStock(item)}>
                                 发出现货 ({formatQty(stock)})
                               </BoardButton>
                             ) : (
-                              <span className="text-[12px] text-[var(--text-tertiary)]">暂无现货</span>
+                              <span className="text-[12px] text-[var(--text-tertiary)]">无现货</span>
                             )
                           ) : (
                             <BoardButton
@@ -548,7 +548,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                                 setSubmittedID(null);
                               }}
                             >
-                              {isEditing ? "收起" : "+ 今日新增"}
+                              {isEditing ? "收起" : "+ 录产量"}
                             </BoardButton>
                           )}
                         </div>
@@ -725,7 +725,7 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
           <div className="max-h-[210px] overflow-y-auto flex flex-col gap-1">
             {filteredAvailable.length === 0 ? (
               <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">
-                {available.length === 0 ? "暂无可关联的量产卡" : "没有匹配的卡片"}
+                {available.length === 0 ? "暂无可关联卡片" : "未找到匹配卡片"}
               </div>
             ) : (
               filteredAvailable.map((c) => {
@@ -743,7 +743,7 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
                   >
                     <div className="text-[12.5px] font-medium truncate">{c.title}</div>
                     <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                      {[c.client || "未设客户", c.brand || "未设品牌", stName].join(" · ")}
+                      {[c.client || "未指定客户", c.brand || "未指定品牌", stName].join(" · ")}
                     </div>
                   </button>
                 );
@@ -777,7 +777,7 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
             onClick={() => void store.generateCardForOrder(order)}
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>生成量产卡</span>
+            <span>生成关联卡片</span>
           </BoardButton>
           {renderLinkPicker(false)}
         </div>
@@ -799,7 +799,7 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
               <button
                 type="button"
                 onClick={() => void store.linkCardToOrder(c.id, order.id, true)}
-                title="解除关联"
+                title="移除关联"
                 className="opacity-0 group-hover:opacity-100 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer transition-opacity"
               >
                 <X className="h-3 w-3" />
@@ -827,8 +827,8 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
                   <CheckCircle2 className="h-3 w-3" />
                   <span>
                     {pendingCards.length === 1
-                      ? "移入已完成"
-                      : `全部移入已完成 (${pendingCards.length})`}
+                      ? "移入「已完成」"
+                      : `全部移入「已完成」（${pendingCards.length}）`}
                   </span>
                 </button>
               )}
@@ -881,7 +881,7 @@ function QuickProductionBar({
   return (
     <div className="px-3 pb-2.5 flex flex-col items-end gap-1">
       <div className="w-full flex flex-wrap items-center gap-2 rounded-[9px] bg-[var(--accent-soft)]/60 border border-[var(--accent)]/20 px-3 py-2">
-        <span className="text-[12px] font-semibold text-[var(--accent)]">录今日产量</span>
+        <span className="text-[12px] font-semibold text-[var(--accent)]">录入产量</span>
 
         <div className="flex items-center gap-1.5">
           {[50, 100, 200].map((n) =>
@@ -986,7 +986,7 @@ export function OrderSpecCell({
       <button
         type="button"
         onClick={onConfirmMissingSize}
-        title="未匹配到尺码/规格，点击手动填写或确认为全段共用"
+        title="未识别尺码或规格，点击补充或设为全段共用"
         className="cursor-pointer hover:brightness-95"
       >
         {badge}

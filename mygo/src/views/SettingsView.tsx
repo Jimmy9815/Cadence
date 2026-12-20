@@ -34,25 +34,25 @@ const PAGES: { id: SettingsPage; title: string; detail: string; icon: React.Reac
   {
     id: "general",
     title: "通用",
-    detail: "管理外观模式、默认启动视图、线上连接与系统集成。",
+    detail: "外观模式、启动视图、数据同步与系统集成",
     icon: <Settings className="h-3.5 w-3.5" />,
   },
   {
     id: "ai",
     title: "AI 解析",
-    detail: "配置 DeepSeek API 与订单智能结构化解析。",
+    detail: "DeepSeek API 配置与订单智能解析",
     icon: <Sparkles className="h-3.5 w-3.5" />,
   },
   {
     id: "boards",
     title: "看板与归档",
-    detail: "统一配置各看板自动归档规则、归档库与阶段。",
+    detail: "各看板阶段、自动归档周期与归档库管理",
     icon: <LayoutGrid className="h-3.5 w-3.5" />,
   },
   {
     id: "notifications",
     title: "通知与提醒",
-    detail: "配置交期系统通知时间与菜单栏临期范围。",
+    detail: "交期提醒时机与菜单栏临期窗口",
     icon: <Bell className="h-3.5 w-3.5" />,
   },
 ];
@@ -275,7 +275,7 @@ export function SettingsView() {
                       : !store.desktopInfo.isDesktop
                       ? "仅桌面客户端支持全局快捷键"
                       : store.desktopInfo.hotkeyAvailable
-                      ? "已启用，任意界面按下即可快速新建订单"
+                      ? "已启用，任意界面按下可新建卡片"
                       : "快捷键已被其他应用占用"
                   }
                   dot={
@@ -297,7 +297,7 @@ export function SettingsView() {
 
                 <SettingRow
                   title="顶部菜单栏图标"
-                  subtitle="在系统托盘/菜单栏快速查看临期订单与新建"
+                  subtitle="在菜单栏查看临期提醒并快捷新建"
                 >
                   <BoardSwitch
                     checked={store.preferences.showMenuBarExtra}
@@ -330,7 +330,7 @@ export function SettingsView() {
 
               <SectionCard
                 title="数据存储与线上同步"
-                subtitle="支持本机直连 cadence.sqlite，或随时切换至远端 Go 服务端多端同步。"
+                subtitle="默认读写本机 cadence.sqlite，也可接入远端服务实现多端同步"
               >
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2 text-[12.5px]">
@@ -339,10 +339,10 @@ export function SettingsView() {
                       <span className="font-medium">当前模式</span>
                       <Badge tone={transport === "mygo-local" ? "blue" : "green"}>
                         {transport === "mygo-local"
-                          ? "本机 SQLite (MyGo IPC)"
+                          ? "本机数据库"
                           : transport === "http-remote"
-                          ? "线上服务端 (HTTP + SSE)"
-                          : "网页端 (HTTP + SSE)"}
+                          ? "线上同步"
+                          : "网页模式"}
                       </Badge>
                     </div>
                   </div>
@@ -355,7 +355,7 @@ export function SettingsView() {
                     <DialogInput
                       value={serverInput}
                       onChange={(e) => setServerInput(e.target.value)}
-                      placeholder="留空使用本机数据库；填线上地址如 https://cadence.example.com"
+                      placeholder="留空使用本机数据库，或填写服务端地址如 https://cadence.example.com"
                     />
                     <BoardButton
                       primary
@@ -386,7 +386,7 @@ export function SettingsView() {
               <SectionCard title="智能导入">
                 <SettingRow
                   title="导入订单时默认使用 AI 解析"
-                  subtitle="关闭或无 Key 时使用本地列映射。"
+                  subtitle="关闭或未配置 Key 时回退至本地列映射"
                 >
                   <BoardSwitch
                     checked={store.preferences.aiImportEnabled}
@@ -397,7 +397,7 @@ export function SettingsView() {
 
               <SectionCard
                 title="DeepSeek API"
-                subtitle="AI 解析会将订单内容、整理指令及客户和品牌名录发送至下方服务。"
+                subtitle="AI 解析会将订单内容、指令及客户与品牌名录发送至以下服务"
               >
                 <div className={testing ? "opacity-55 pointer-events-none" : ""}>
                   <SettingRow
@@ -512,7 +512,7 @@ export function SettingsView() {
             <>
               <SectionCard
                 title="阶段管理"
-                subtitle="按看板添加、重命名或清理无订单的空闲阶段"
+                subtitle="管理各看板阶段，支持新增、重命名与删除空阶段"
               >
                 <div className="flex items-center justify-between gap-2">
                   <BoardDropdown
@@ -565,9 +565,9 @@ export function SettingsView() {
                           <div className="flex-1" />
                           <span
                             className="text-[12px] tabular-nums text-[var(--text-secondary)]"
-                            title="包含归档订单"
+                            title="含归档卡片"
                           >
-                            {count} 单
+                            {count} 张
                           </span>
                           <BoardButton
                             size="xs"
@@ -587,8 +587,8 @@ export function SettingsView() {
                             disabled={protectedDone || count > 0 || arr.length <= 1}
                             title={
                               protectedDone
-                                ? "请至少保留一个完成阶段。"
-                                : "只能删除无订单阶段，至少保留一个阶段"
+                                ? "至少保留一个完成阶段"
+                                : "仅可删除无卡片阶段，且至少保留一个阶段"
                             }
                             onClick={() => void store.deleteStage(stage)}
                           >
@@ -602,7 +602,7 @@ export function SettingsView() {
 
               <SectionCard
                 title="自动归档与归档库"
-                subtitle="订单进入完成阶段超过指定天数后自动归档"
+                subtitle="卡片进入完成阶段满指定天数后自动归档"
               >
                 {store.boards.map((b, idx) => {
                   const active = store.data.cards.filter((c) => c.boardID === b.id && !c.archived).length;
@@ -614,7 +614,7 @@ export function SettingsView() {
                         <div className="min-w-0 flex-1">
                           <div className="text-[13px] font-medium truncate">{b.name}</div>
                           <div className="text-[12px] text-[var(--text-secondary)]">
-                            进行中 {active} 单 · 已归档 {archived} 单
+                            活跃 {active} 张 · 已归档 {archived} 张
                           </div>
                         </div>
                         <BoardDropdown
@@ -660,7 +660,7 @@ export function SettingsView() {
               <SectionCard title="交期系统通知">
                 <SettingRow
                   title="启用交期到期通知"
-                  subtitle="在设定日期上午 09:00 推送系统通知"
+                  subtitle="于设定日期 09:00 推送桌面通知"
                 >
                   <BoardSwitch
                     checked={store.preferences.notificationsEnabled}
@@ -672,7 +672,7 @@ export function SettingsView() {
 
                 <SettingRow
                   title="提前提醒时间"
-                  subtitle="提前提醒已过时将自动回退至到期当天 09:00"
+                  subtitle="若已过提前提醒时间，将回退至到期当日 09:00"
                 >
                   <BoardDropdown
                     width={144}
@@ -710,7 +710,7 @@ export function SettingsView() {
               <SectionCard title="菜单栏临期提醒">
                 <SettingRow
                   title="临期显示范围"
-                  subtitle="菜单栏列表将同时展示已逾期的未完成订单"
+                  subtitle="同步作用于首页与菜单栏，并始终包含已逾期事项"
                 >
                   <BoardDropdown
                     width={144}

@@ -54,8 +54,8 @@ export function BoardDialog({
       </div>
       {confirming && (
         <ConfirmModal
-          title="要保存更改吗？"
-          message="选择“不保存”将丢失本次更改。"
+          title="保存更改？"
+          message="不保存将丢失本次修改。"
           confirmLabel={canSave && onSave ? "保存" : "不保存"}
           destructive={!(canSave && onSave)}
           secondaryLabel={canSave && onSave ? "不保存" : undefined}

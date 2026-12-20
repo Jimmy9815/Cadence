@@ -24,14 +24,14 @@ export function NamePicker({
     return (
       <div className="flex h-[30px] w-full items-center justify-between px-2 text-[12.5px] rounded-[7px] bg-[var(--bg-surface-subtle)]/60">
         <span className={`truncate ${value ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>
-          {value || "请先选择客户"}
+          {value || "先选择客户"}
         </span>
         {value && !disabled && (
           <button
             type="button"
             onClick={() => onChange("")}
             className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="清除品牌"
+            title="清除选择"
           >
             <XCircle className="h-3.5 w-3.5" />
           </button>
@@ -141,7 +141,7 @@ function NameMenu({
         !creation &&
         !overLimit && (
           <div className="px-2 py-2 text-[12px] text-[var(--text-secondary)]">
-            输入名称即可新建{label}
+            输入名称以新建{label}
           </div>
         )
       )}

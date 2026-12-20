@@ -462,7 +462,7 @@ export function computeHomeData(
           timestamp: ts,
           isoTime: log.loggedAt,
           title: `${order.po} · ${label}`,
-          subtitle: log.notes.trim() || [order.client, order.brand].filter(Boolean).join(" · ") || "制作入账",
+          subtitle: log.notes.trim() || [order.client, order.brand].filter(Boolean).join(" · ") || "录入产量",
           badge: `+${formatQty(log.delta)}${item.unit ? ` ${item.unit}` : ""}`,
           orderID: order.id,
         });
@@ -500,7 +500,7 @@ export function computeHomeData(
     const ts = new Date(iso).getTime();
     if (!Number.isFinite(ts)) continue;
     const poList = Array.from(info.pos).slice(0, 2).join("、");
-    const extra = info.pos.size > 2 ? ` 等 ${info.pos.size} 单` : "";
+    const extra = info.pos.size > 2 ? ` 等 ${info.pos.size} 笔` : "";
     activities.push({
       id: `batch:${batch.id}`,
       kind: "ship",
@@ -508,7 +508,7 @@ export function computeHomeData(
       isoTime: iso,
       title: `出货批次 ${batch.number}`,
       subtitle: `${poList}${extra}${batch.client ? ` · ${batch.client}` : ""}`,
-      badge: `发出 ${formatQty(info.totalQty)}${info.unit ? ` ${info.unit}` : ""}`,
+      badge: `出货 ${formatQty(info.totalQty)}${info.unit ? ` ${info.unit}` : ""}`,
       orderID: info.primaryOrderID,
     });
   }

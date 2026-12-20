@@ -300,7 +300,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   <span className="font-medium text-[var(--text-primary)]">
                     {home.kpis.activeIncompleteCards}
                   </span>{" "}
-                  项在途
+                  张在途
                   <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
                   <span className="font-medium text-[var(--text-primary)]">
                     {home.kpis.activeOrdersCount}
@@ -308,7 +308,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   笔在制订单
                 </>
               ) : home.kpis.activeIncompleteCards === 0 && home.kpis.activeOrdersCount === 0 ? (
-                "暂无在途事项 · 新建卡片或导入采购单"
+                "暂无在途卡片 · 新建卡片或导入采购单"
               ) : (
                 <>
                   <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
@@ -317,7 +317,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   </span>
                   <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
                   <span>
-                    {home.kpis.activeIncompleteCards} 项在途 · {home.kpis.activeOrdersCount} 笔在制订单
+                    {home.kpis.activeIncompleteCards} 张在途 · {home.kpis.activeOrdersCount} 笔在制订单
                   </span>
                 </>
               )}
@@ -492,7 +492,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               }}
             >
               <Truck className="h-3.5 w-3.5" />
-              <span>录入出货</span>
+              <span>导入出货</span>
             </BoardButton>
 
             {/* Quick Action: Import Production Order */}
@@ -610,7 +610,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 今日 {home.kpis.dueTodayCount}
               </span>
               <span className="text-[var(--text-secondary)] pl-0.5">
-                {upcomingDays}日临期 {home.kpis.upcomingCount}
+                {upcomingDays} 天内 {home.kpis.upcomingCount}
               </span>
             </div>
           </KpiCard>
@@ -620,7 +620,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
             onClick={() =>
               boardsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
             }
-            label="在途任务"
+            label="在途卡片"
             icon={<Layers className="h-4 w-4" />}
             iconTone="blue"
             hint={`${store.boards.length} 个看板`}
@@ -629,7 +629,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               <span className="text-[26px] font-bold tabular-nums leading-none tracking-tight">
                 {home.kpis.activeIncompleteCards}
               </span>
-              <span className="text-[12px] text-[var(--text-secondary)]">项</span>
+              <span className="text-[12px] text-[var(--text-secondary)]">张</span>
             </div>
             <div className="flex items-center gap-2 text-[11.5px] tabular-nums text-[var(--text-secondary)]">
               <span
@@ -639,11 +639,11 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                     : ""
                 }
               >
-                高优 {home.kpis.urgentOrHighCards}
+                高优先级 {home.kpis.urgentOrHighCards}
               </span>
               <span className="text-[var(--text-tertiary)]">·</span>
               <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                近7日完成 {home.kpis.completedLast7Days}
+                近 7 天完成 {home.kpis.completedLast7Days}
               </span>
             </div>
           </KpiCard>
@@ -808,7 +808,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   },
                   {
                     id: "upcoming",
-                    label: `${upcomingDays}日临期`,
+                    label: `${upcomingDays} 天内`,
                     count: home.attentionCounts.upcoming,
                     tone: "orange",
                   },
@@ -1129,7 +1129,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   <Sparkles className="h-5 w-5 text-[var(--text-tertiary)]" />
                   <span className="text-[12.5px] font-medium">暂无动态</span>
                   <span className="text-[11.5px] text-[var(--text-tertiary)]">
-                    制作入账、出货批次与完成记录将汇总于此
+                    产量录入、出货批次与完成记录将汇总于此
                   </span>
                 </div>
               ) : (
@@ -1169,7 +1169,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 <h2 className="text-[14px] font-semibold">跟进清单</h2>
               </div>
               <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)]">
-                {home.checklists.reduce((sum, g) => sum + g.unchecked.length, 0)} 项未完
+                {home.checklists.reduce((sum, g) => sum + g.unchecked.length, 0)} 项未完成
               </span>
             </div>
 
@@ -1639,7 +1639,7 @@ function AttentionOrderTile({
         )}
         <div className="flex-1" />
         <BoardButton size="xs" onClick={onProduce}>
-          录产
+          录产量
         </BoardButton>
         <BoardButton size="xs" onClick={onShip}>
           出货
@@ -1691,7 +1691,7 @@ function BoardSummaryCard({
             <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] mt-0.5">
               <span>{meta.label}</span>
               <span>·</span>
-              <span className="tabular-nums">{activeIncomplete} 项在途</span>
+              <span className="tabular-nums">{activeIncomplete} 张在途</span>
             </div>
           </div>
         </div>
@@ -1700,7 +1700,7 @@ function BoardSummaryCard({
           <button
             type="button"
             onClick={onQuickAdd}
-            title={`在「${board.name}」快速新建卡片`}
+            title={`在「${board.name}」新建卡片`}
             className="h-7 w-7 rounded-[7px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] opacity-70 group-hover:opacity-100 cursor-pointer transition-all"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -1758,12 +1758,12 @@ function BoardSummaryCard({
           {overdueCount > 0 ? (
             <span className="text-red-500 font-semibold">逾期 {overdueCount}</span>
           ) : urgentCount > 0 ? (
-            <span className="text-orange-500 font-medium">高优 {urgentCount}</span>
+            <span className="text-orange-500 font-medium">高优先级 {urgentCount}</span>
           ) : (
             <span className="text-[var(--text-secondary)]">无逾期</span>
           )}
           <span className="text-[var(--text-tertiary)]">·</span>
-          <span className="text-[var(--text-secondary)]">近7日完成 {completedLast7Days}</span>
+          <span className="text-[var(--text-secondary)]">近 7 天完成 {completedLast7Days}</span>
         </div>
 
         <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] group-hover:text-[var(--accent)] font-medium transition-colors">
@@ -1891,7 +1891,7 @@ function OrderSummaryCard({
         {order.links.length > 0 && (
           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-surface-subtle)] px-2 py-[3px] text-[11px] text-[var(--text-secondary)]">
             <Link2 className="h-3 w-3" />
-            <span>关联 {order.links.length} 卡</span>
+            <span>关联 {order.links.length} 张</span>
           </span>
         )}
       </div>
@@ -1901,12 +1901,12 @@ function OrderSummaryCard({
         {metrics.isFullyShipped && pendingLinkedCount > 0 ? (
           <BoardButton size="xs" primary onClick={onCompleteLinked}>
             <Check className="h-3 w-3" />
-            <span>完成关联卡 ({pendingLinkedCount})</span>
+            <span>完成关联（{pendingLinkedCount}）</span>
           </BoardButton>
         ) : (
           <>
             <BoardButton size="xs" onClick={onProduce}>
-              录产
+              录产量
             </BoardButton>
             <BoardButton size="xs" onClick={onShip}>
               出货

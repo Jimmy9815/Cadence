@@ -278,7 +278,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
             onClick={() => openFilteredArchive()}
             className="text-[12.5px] text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
           >
-            归档匹配 {archivedFiltered.length} 单
+            归档匹配 {archivedFiltered.length} 张
           </button>
         )}
 
@@ -291,7 +291,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
             ref={searchRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索订单、客户、品牌…"
+            placeholder="搜索卡片、客户或品牌…"
             className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
           />
           {search && (
@@ -329,7 +329,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
           }}
         >
           <Plus className="h-3.5 w-3.5" />
-          <span>新建订单</span>
+          <span>新建卡片</span>
         </BoardButton>
       </div>
 
@@ -584,7 +584,7 @@ function StageLane({
           <button
             type="button"
             onClick={() => store.setEditorCard(newEmptyCard(stage.boardID, stage.id))}
-            title="在此阶段新建订单"
+            title="在此阶段新建卡片"
             className="h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
             <Plus className="h-4 w-4" />
@@ -596,7 +596,7 @@ function StageLane({
       {stage.done && (
         <div className="flex items-center justify-between px-1 text-[12.5px] font-medium text-[var(--text-secondary)] shrink-0">
           <span>
-            {searching ? "搜索结果" : hasRestored ? "近 7 天及已恢复" : "最近 7 天"}
+            {searching ? "搜索结果" : hasRestored ? "近 7 天及已恢复" : "近 7 天"}
           </span>
           <BoardDropdown
             width={176}
@@ -641,7 +641,7 @@ function StageLane({
             className="flex h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] border border-dashed text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>新建订单</span>
+            <span>新建卡片</span>
           </button>
         )}
 
@@ -669,7 +669,7 @@ function StageLane({
                     <span>更早完成</span>
                     <span className="flex-1" />
                     <span className="text-[var(--text-secondary)] tabular-nums">
-                      {earlier.length} 单
+                      {earlier.length} 张
                     </span>
                     {earlierExpanded ? (
                       <ChevronUp className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
@@ -689,7 +689,7 @@ function StageLane({
                 <span>历史归档</span>
                 <span className="flex-1" />
                 <span className="text-[var(--text-secondary)] tabular-nums">
-                  {historyCount} 单
+                  {historyCount} 张
                 </span>
                 <ChevronRight className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
               </button>
@@ -758,7 +758,7 @@ function DraggableCard({
         {(close) => (
           <>
             <PanelRow
-              title="编辑订单"
+              title="编辑卡片"
               icon={<Pencil className="h-3.5 w-3.5" />}
               onClick={() => {
                 close();
@@ -1023,7 +1023,7 @@ function CardOrderProgressRow({
 
   return (
     <div
-      title={[order.po, `已生产 ${orderPercent(m.produced, m.total)}`, `已出货 ${orderPercent(m.shipped, m.total)}`]
+      title={[order.po, `已制作 ${orderPercent(m.produced, m.total)}`, `已出货 ${orderPercent(m.shipped, m.total)}`]
         .filter(Boolean)
         .join(" · ")}
       className="flex flex-col gap-1.5"
@@ -1049,7 +1049,7 @@ function CardOrderProgressRow({
                 }}
                 className="rounded-[6px] bg-emerald-500/14 px-2 py-[2px] text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/22 cursor-pointer"
               >
-                移入已完成
+                移入「已完成」
               </button>
             ) : (
               <span className="font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
@@ -1075,7 +1075,7 @@ function CardOrderProgressRow({
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full" style={{ background: prodBarColor }} />
-              <span className="text-[var(--text-secondary)]">生产</span>
+              <span className="text-[var(--text-secondary)]">制作</span>
               <span className="tabular-nums text-[var(--text-secondary)]">
                 {orderPercent(m.produced, m.total)}
               </span>
@@ -1208,7 +1208,7 @@ function ArchiveDialog({
         {rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full gap-2 text-[var(--text-secondary)]">
             <Archive className="h-8 w-8 opacity-40" />
-            <span className="text-[13px]">暂无匹配订单</span>
+            <span className="text-[13px]">暂无匹配卡片</span>
           </div>
         ) : (
           rows.map((card) => (

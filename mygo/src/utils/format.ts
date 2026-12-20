@@ -9,7 +9,7 @@ export const TEXT_LIMITS = {
   board: { label: "看板名称", maximum: 15 },
   stage: { label: "阶段名称", maximum: 8 },
   tag: { label: "单个标签", maximum: 10 },
-  order: { label: "订单名称", maximum: 50 },
+  order: { label: "卡片名称", maximum: 50 },
   item: { label: "跟进事项", maximum: 50 },
 } as const;
 
@@ -139,8 +139,8 @@ export function priorityInfo(p: Priority) {
 export type CardSortKey = "created" | "due" | "priority";
 
 export const CARD_SORTS: { value: CardSortKey; label: string; doneLabel?: string }[] = [
-  { value: "created", label: "添加时间 · 最新在前", doneLabel: "完成或恢复时间 · 最新在前" },
-  { value: "due", label: "交付时间 · 从近到远" },
+  { value: "created", label: "添加时间 · 最新在前", doneLabel: "完成 / 恢复时间 · 最新在前" },
+  { value: "due", label: "交付日期 · 从近到远" },
   { value: "priority", label: "紧急程度 · 从高到低" },
 ];
 
@@ -305,10 +305,10 @@ export function itemProductionError(item: OrderItem, text: string, bulk = false)
   const amount = parseQty(text);
   if (amount === null) return "请输入有效数字";
   if (amount < 0) return "不能为负数";
-  if (!bulk && amount === 0) return "须大于零";
+  if (!bulk && amount === 0) return "须大于 0";
   const pending = itemPending(item);
   if (amount > pending && (pending === 0 || amount - pending > 1e-9)) {
-    return "超过待产量";
+    return "超过待产数";
   }
   return null;
 }

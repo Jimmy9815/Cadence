@@ -213,7 +213,7 @@ export function SidebarView({ visible }: { visible: boolean }) {
                   store.setSection("orders");
                   store.setOrderDialog({ kind: "upload" });
                 }}
-                title="导入新订单"
+                title="导入订单"
                 className="h-[22px] w-[22px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -245,7 +245,7 @@ export function SidebarView({ visible }: { visible: boolean }) {
                   className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
                 >
                   <Plus className="h-3 w-3" />
-                  <span>导入新订单</span>
+                  <span>导入订单</span>
                 </button>
               </div>
             )}

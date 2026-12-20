@@ -68,7 +68,7 @@ export function OrderHeaderFields({
   return (
     <div className={`flex flex-col gap-3 ${disabled ? "opacity-55 pointer-events-none" : ""}`}>
       <div className="grid grid-cols-2 gap-3">
-        <FieldGroup label="订单名称" required>
+        <FieldGroup label="PO / 订单名称" required>
           <DialogInput
             value={order.po}
             onChange={(e) => onChange({ ...order, po: e.target.value })}
@@ -164,10 +164,10 @@ function OrderHeaderEditor({
       <div className="p-5 flex flex-col gap-4">
         <div>
           <h3 className="text-[15px] font-semibold">
-            {original === null ? "新建空白订单" : "编辑订单信息"}
+            {original === null ? "手动新建订单" : "编辑订单信息"}
           </h3>
           <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-            填写订单名称、客户、品牌与交期，方便在侧边栏与看板中联动追踪
+            填写 PO、客户、品牌与交期，支持与看板联动追踪
           </p>
         </div>
 
@@ -178,7 +178,7 @@ function OrderHeaderEditor({
             value={draft.notes}
             onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
             rows={4}
-            placeholder="补充交货要求、包装说明或其他注意事项…"
+            placeholder="交货要求、包装说明或备注…"
             className="w-full rounded-[7px] bg-[var(--bg-surface-subtle)] p-2.5 text-[12.5px] outline-none border border-transparent focus:border-[var(--accent)]/60 resize-none"
           />
         </FieldGroup>
@@ -260,7 +260,7 @@ function OrderItemEditor({
             <DialogInput
               value={item.code}
               onChange={(e) => setItem({ ...item, code: e.target.value })}
-              placeholder="ERP / 客户料号（选填）"
+              placeholder="ERP 或客户料号（选填）"
             />
           </FieldGroup>
           <FieldGroup label="尺码 / 码数">
@@ -288,7 +288,7 @@ function OrderItemEditor({
           <DialogInput
             value={item.spec}
             onChange={(e) => setItem({ ...item, spec: e.target.value })}
-            placeholder="颜色、厚度、工艺等，成品可留空"
+            placeholder="颜色、厚度或工艺说明（成品可留空）"
           />
         </FieldGroup>
 
@@ -301,7 +301,7 @@ function OrderItemEditor({
             />
             {quantity !== "" && (parsedQty === null || parsedQty <= 0 || parsedQty < item.produced) && (
               <span className="text-[11.5px] text-red-500">
-                {parsedQty === null || parsedQty <= 0 ? "请输入有效正数" : "不能低于已制作数量"}
+                {parsedQty === null || parsedQty <= 0 ? "须大于 0" : "不可低于已制作数"}
               </span>
             )}
           </FieldGroup>
@@ -339,7 +339,7 @@ function OrderItemEditor({
             <BoardButton
               danger
               disabled={item.produced > 0}
-              title={item.produced > 0 ? "已有生产记录的明细不可删除" : "删除该明细"}
+              title={item.produced > 0 ? "已有制作记录的明细不可删除" : "删除该明细"}
               onClick={() => void remove()}
             >
               删除明细
@@ -395,16 +395,16 @@ function BulkProductionDialog({
     >
       <div className="p-5 flex flex-col gap-3.5">
         <div>
-          <h3 className="text-[15px] font-semibold">批量录今日产量</h3>
+          <h3 className="text-[15px] font-semibold">批量录入产量</h3>
           <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-            至少填写一项正数，留空或填 0 的条目会跳过
+            至少填写一项正数，留空或填 0 的条目自动跳过
           </p>
         </div>
 
         <div className="max-h-[340px] overflow-y-auto flex flex-col gap-2">
           {pending.length === 0 ? (
             <div className="py-10 text-center text-[13px] text-[var(--text-secondary)]">
-              本单所有明细均已生产完成
+              本单明细已全部制作完成
             </div>
           ) : (
             pending.map((item) => {
@@ -426,12 +426,12 @@ function BulkProductionDialog({
                     size="xs"
                     onClick={() => setValues((v) => ({ ...v, [item.id]: inputQty(left) }))}
                   >
-                    填满
+                    全部填入
                   </BoardButton>
                   <DialogInput
                     value={values[item.id] ?? ""}
                     onChange={(e) => setValues((v) => ({ ...v, [item.id]: e.target.value }))}
-                    placeholder="新增数量"
+                    placeholder="本次产量"
                     className="!w-[104px] tabular-nums"
                   />
                 </div>
@@ -502,9 +502,9 @@ function OrderLogsDialog({ orderID, onClose }: { orderID: string; onClose: () =>
   return (
     <ListDialogShell
       title="产量记录"
-      subtitle="按录入时间倒序显示，可单条撤销"
+      subtitle="按录入时间倒序排列，支持单条撤销"
       empty={logs.length === 0}
-      emptyText="暂无产量录入记录"
+      emptyText="暂无产量记录"
       onClose={onClose}
     >
       {logs.map(({ item, log }) => (
@@ -540,7 +540,7 @@ function OrderBatchesDialog({ orderID, onClose }: { orderID: string; onClose: ()
   return (
     <ListDialogShell
       title="出货批次"
-      subtitle="记录每次发出的现货明细"
+      subtitle="按批次记录历次出货明细"
       empty={batches.length === 0}
       emptyText="暂无出货批次记录"
       onClose={onClose}
@@ -595,7 +595,7 @@ function ArchivedOrdersDialog({ onClose }: { onClose: () => void }) {
   const handlePermanentDelete = async (order: ProductionOrder) => {
     const ans = await store.confirm({
       title: `永久删除「${order.po}」？`,
-      message: "订单明细、产量及出货记录将一起删除，无法撤销。",
+      message: "明细、产量及出货记录将一并删除，操作不可撤销。",
       confirmLabel: "永久删除",
       destructive: true,
     });
@@ -606,9 +606,9 @@ function ArchivedOrdersDialog({ onClose }: { onClose: () => void }) {
   return (
     <ListDialogShell
       title="订单归档库"
-      subtitle="已归档的订单可随时恢复到侧边栏"
+      subtitle="归档订单可随时恢复至工作区"
       empty={store.archivedOrders.length === 0}
-      emptyText="暂无已归档的订单"
+      emptyText="暂无归档订单"
       onClose={onClose}
     >
       {store.archivedOrders.map((order) => {
@@ -629,7 +629,7 @@ function ArchivedOrdersDialog({ onClose }: { onClose: () => void }) {
               </div>
             </div>
             <BoardButton size="xs" onClick={() => void store.archiveOrder(order, true)}>
-              恢复到侧边栏
+              恢复订单
             </BoardButton>
             <BoardButton size="xs" danger onClick={() => void handlePermanentDelete(order)}>
               永久删除

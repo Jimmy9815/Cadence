@@ -44,7 +44,7 @@ const MAPPING_FIELDS = [
 const IMPORT_MODES: { value: OrderImportMode; label: string }[] = [
   { value: "replace", label: "覆盖更新" },
   { value: "append", label: "追加明细" },
-  { value: "create", label: "另建新单" },
+  { value: "create", label: "新建订单" },
 ];
 
 interface SavedAIState {
@@ -133,7 +133,7 @@ export function OrderImportSheet({
       if (m === "append") return "追加明细";
       return "新建订单";
     }
-    return `导入 ${selectedDrafts.length} 张订单`;
+    return `导入 ${selectedDrafts.length} 笔订单`;
   }, [selectedDrafts, modes]);
 
   const resetDrafts = (nextOrders: ProductionOrder[], ai: boolean) => {
@@ -186,7 +186,7 @@ export function OrderImportSheet({
     setMissingKey(store.preferences.aiImportEnabled && noKey);
 
     if (store.preferences.aiImportEnabled && !noKey && parsedSheets.length === 1) {
-      setProgressText("正在使用 AI 识别订单…");
+      setProgressText("正在通过 AI 解析订单…");
       try {
         const res = await cadenceAPI.aiParseOrderSheets({
           sheets: parsedSheets,
@@ -201,7 +201,7 @@ export function OrderImportSheet({
         }
       } catch (e) {
         setMessage(
-          `AI 解析失败 · ${e instanceof Error ? e.message : String(e)} 已切换至本地规则。`
+          `AI 解析失败（${e instanceof Error ? e.message : String(e)}），已切至本地规则`
         );
       }
     }
@@ -256,7 +256,7 @@ export function OrderImportSheet({
     }
     setBusy(true);
     setMessage("");
-    setProgressText(retry ? "正在重试失败分片…" : "正在使用 AI 解析…");
+    setProgressText(retry ? "正在重试失败分片…" : "正在通过 AI 解析…");
     try {
       if (paste) {
         const res = await cadenceAPI.aiParseOrderText({
@@ -275,7 +275,7 @@ export function OrderImportSheet({
               instruction,
             });
         if (res.orders.length === 0) {
-          setMessage("本次没有可用订单，保留原预览。");
+          setMessage("未解析出有效订单，已保留原预览");
         } else {
           resetDrafts(res.orders, true);
           setSavedAI(null);
@@ -422,7 +422,7 @@ export function OrderImportSheet({
         {/* Header */}
         <div className="flex items-center gap-2.5">
           <h3 className="text-[15px] font-semibold">
-            {drafts.length === 0 ? "导入新订单" : "自动整理预览"}
+            {drafts.length === 0 ? "导入订单" : "自动整理预览"}
           </h3>
           {busy && (
             <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
@@ -456,8 +456,8 @@ export function OrderImportSheet({
           <div className="flex items-center gap-2 text-[12px]">
             <span className="text-orange-500">
               {paste
-                ? "未配置 API Key，粘贴文本需要 AI 解析。"
-                : "未配置 API Key，当前使用本地列映射。"}
+                ? "未配置 API Key，粘贴文本需启用 AI 解析"
+                : "未配置 API Key，当前采用本地列映射"}
             </span>
             <button
               type="button"
@@ -574,13 +574,13 @@ export function OrderImportSheet({
                 </button>
 
                 <div className="flex items-center justify-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
-                  <span>还没有现成表格？</span>
+                  <span>暂无表格？</span>
                   <button
                     type="button"
                     onClick={() => store.setOrderDialog({ kind: "header", order: null })}
                     className="text-[var(--accent)] font-medium hover:underline cursor-pointer"
                   >
-                    手动新建空白订单 →
+                    手动新建订单 →
                   </button>
                 </div>
               </>
@@ -588,7 +588,7 @@ export function OrderImportSheet({
 
             <p className="text-[11.5px] text-[var(--text-secondary)] text-center">
               {paste || store.preferences.aiImportEnabled
-                ? "AI 解析会将原文、指令及客户和品牌名录发送至配置的 API。"
+                ? "AI 解析会将原文、指令及客户与品牌名录发送至已配置的 API。"
                 : "当前使用本地列映射，整理指令仅在 AI 解析时生效。"}
             </p>
           </div>
@@ -599,7 +599,7 @@ export function OrderImportSheet({
               <div className="flex items-center gap-2 flex-wrap">
                 <Badge tone={usedAI ? "green" : "blue"}>
                   {usedAI
-                    ? `AI 识别 · ${drafts.length} 张订单 · 共 ${drafts.reduce(
+                    ? `AI 解析 · ${drafts.length} 笔订单 · 共 ${drafts.reduce(
                         (s, d) => s + d.items.length,
                         0
                       )} 项`
@@ -764,7 +764,7 @@ export function OrderImportSheet({
                         trigger={
                           <span className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface-subtle)] px-2 py-1 text-[12px]">
                             <span>
-                              {currentExisting.client || "未设客户"}
+                              {currentExisting.client || "未指定客户"}
                               {currentExisting.archived ? " · 归档" : " · 进行中"}
                             </span>
                             <DisclosureMark />
@@ -776,7 +776,7 @@ export function OrderImportSheet({
                             {currentMatches.map((m) => (
                               <PanelRow
                                 key={m.id}
-                                title={`${m.client || "未设客户"} · ${formatDateTime(m.created)} · ${m.items.length} 项`}
+                                title={`${m.client || "未指定客户"} · ${formatDateTime(m.created)} · ${m.items.length} 项`}
                                 selected={m.id === currentExisting.id}
                                 onClick={() => {
                                   setTargets((t) => ({ ...t, [currentDraft.id]: m.id }));
@@ -793,7 +793,7 @@ export function OrderImportSheet({
                         trigger={
                           <span className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface-subtle)] px-2 py-1 text-[12px]">
                             <span>
-                              {IMPORT_MODES.find((x) => x.value === currentMode)?.label ?? "另建新单"}
+                              {IMPORT_MODES.find((x) => x.value === currentMode)?.label ?? "新建订单"}
                             </span>
                             <DisclosureMark />
                           </span>
@@ -818,7 +818,7 @@ export function OrderImportSheet({
 
                       {currentExisting.archived && currentMode !== "create" && (
                         <span className="text-[11.5px] text-[var(--text-secondary)]">
-                          将恢复到侧边栏
+                          将恢复至工作区
                         </span>
                       )}
                     </div>
@@ -829,7 +829,7 @@ export function OrderImportSheet({
                     )}
                     {currentMode === "replace" && (
                       <span className="text-[11.5px] text-[var(--text-secondary)]">
-                        覆盖订单头与匹配明细，保留原订单备注，清理未匹配且无流水的明细。
+                        覆盖订单信息与匹配明细，保留原备注，清理未匹配且无流水的明细。
                       </span>
                     )}
                   </div>
@@ -840,13 +840,13 @@ export function OrderImportSheet({
                   <div className="flex items-center gap-2 rounded-[8px] bg-orange-500/10 px-3 py-2 text-[12px]">
                     <AlertCircle className="h-3.5 w-3.5 text-orange-500 shrink-0" />
                     <span className="text-orange-500 font-medium flex-1">
-                      有 {missingSizeCount} 项未识别到尺码/规格，请人工填写或确认为全段共用
+                      {missingSizeCount} 项未识别到尺码或规格，请手动补充或设为全段共用
                     </span>
                     <BoardButton
                       size="xs"
                       onClick={() => fillMissingSizes(currentDraft.id, "全段共用")}
                     >
-                      空尺码全部设为全段共用
+                      全部设为全段共用
                     </BoardButton>
                   </div>
                 )}
@@ -862,7 +862,7 @@ export function OrderImportSheet({
                   </div>
                   {currentDraft.items.length === 0 ? (
                     <div className="py-6 text-center text-[12.5px] text-orange-500">
-                      未识别到有效明细，请点击右上角「调整列映射」核对表头与列。
+                      未识别到有效明细，请通过「调整列映射」核对表头与列
                     </div>
                   ) : (
                     currentDraft.items.map((item, idx) => {
@@ -961,7 +961,7 @@ export function OrderImportSheet({
                   onClick={() => setGenerate((g) => !g)}
                   className="text-[12.5px] text-[var(--text-secondary)] cursor-pointer"
                 >
-                  同时在「量产看板」自动生成关联量产卡片
+                  同时在量产看板生成关联卡片
                 </button>
                 <div className="flex-1" />
                 <BoardButton primary disabled={!valid} onClick={() => void save()}>
@@ -1063,7 +1063,7 @@ function LocalMappingPanel({
       </div>
 
       <div className="text-[11px] text-[var(--text-tertiary)]">
-        生成订单时会自动为该客户记住此次列映射
+        导入后自动记住该客户的列映射规则
       </div>
     </div>
   );

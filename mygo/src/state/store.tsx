@@ -361,7 +361,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const reconnectTransport = useCallback(async (serverURL: string) => {
     setRemoteServerURL(serverURL);
     setTransportTick((t) => t + 1);
-    showNotice(serverURL ? `已切换至线上服务端：${serverURL}` : "已切换回本机模式");
+    showNotice(serverURL ? `已连接线上服务：${serverURL}` : "已切回本机模式");
   }, [showNotice]);
 
   const toggleSidebar = useCallback(() => {
@@ -435,7 +435,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const current = data.cards.find((c) => c.id === target.id);
       const b = current ? data.boards.find((x) => x.id === current.boardID) : undefined;
       if (!current || !b) {
-        setError("该卡片已不存在。");
+        setError("卡片已不存在");
         return;
       }
       if (section === "orders") setReturnOrderID(selectedOrder?.id ?? null);
@@ -489,13 +489,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const deleteBoard = useCallback(
     async (b: Board) => {
       if (isLastProductionBoard(b)) {
-        setError("请至少保留一个量产看板。");
+        setError("至少保留一个量产看板");
         return false;
       }
       const count = data.cards.filter((c) => c.boardID === b.id).length;
       const ans = await confirm({
         title: `永久删除看板「${b.name}」？`,
-        message: `将删除全部阶段和 ${count} 个订单（含归档），无法撤销。关联的本地文件将保留。`,
+        message: `将删除全部阶段及 ${count} 张卡片（含归档），操作不可撤销，关联本地文件将保留。`,
         confirmLabel: "永久删除",
         destructive: true,
       });
@@ -519,7 +519,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     async (st: Stage) => {
       const ans = await confirm({
         title: `删除阶段「${st.name}」？`,
-        message: "此操作无法撤销。",
+        message: "删除后不可撤销。",
         confirmLabel: "删除",
         destructive: true,
       });
@@ -550,8 +550,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const deleteCard = useCallback(
     async (card: Card) => {
       const ans = await confirm({
-        title: `永久删除「${card.title}」？`,
-        message: "此操作无法撤销。关联的本地文件将保留。",
+        title: `永久删除卡片「${card.title}」？`,
+        message: "删除后不可撤销，关联本地文件将保留。",
         confirmLabel: "永久删除",
         destructive: true,
       });
@@ -616,7 +616,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!text.trim()) continue;
         const amount = parseQty(text);
         if (amount === null) {
-          setError("请填写有效的产量。");
+          setError("请输入有效产量");
           return false;
         }
         if (amount !== 0) quantities[id] = amount;
@@ -659,7 +659,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await cadenceAPI.completeLinkedCards(orderID);
         applySnapshot(res.snapshot);
-        if (res.moved > 0) showNotice(`已将 ${res.moved} 张关联量产卡移入已完成`);
+        if (res.moved > 0) showNotice(`已将 ${res.moved} 张关联卡片移入「已完成」`);
         return true;
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -683,15 +683,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const rawJSON = await desktopAPI.pickBackupJSON();
       if (!rawJSON) return;
       const ans = await confirm({
-        title: "恢复备份并覆盖当前看板及订单数据？",
-        message: "恢复前会自动将当前数据库备份到同目录的 cadence.sqlite.bak，替换上一次备份。",
+        title: "恢复备份并覆盖当前数据？",
+        message: "恢复前将自动备份当前数据库至同目录 cadence.sqlite.bak（覆盖旧备份）。",
         confirmLabel: "覆盖并恢复",
         destructive: true,
       });
       if (ans !== "confirm") return;
       const snap = await cadenceAPI.restoreBackupJSON({ rawJSON, keepingBackup: true });
       applySnapshot(snap);
-      showNotice("备份恢复成功");
+      showNotice("备份已恢复");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

@@ -250,7 +250,7 @@ export function ShipmentImportSheet({
     }
     setBusy(true);
     setMessage("");
-    setProgress(retry ? "正在重试失败分片…" : "正在 AI 解析出货…");
+    setProgress(retry ? "正在重试失败分片…" : "正在通过 AI 解析出货…");
     try {
       if (paste) {
         const res = await cadenceAPI.aiParseShipmentText({
@@ -384,7 +384,7 @@ export function ShipmentImportSheet({
 
         {missingKey && (
           <div className="flex items-center gap-2 text-[12px]">
-            <span className="text-orange-500">未配置 API Key，出货明细需要 AI 解析。</span>
+            <span className="text-orange-500">未配置 API Key，出货解析需配置 AI 服务</span>
             <button
               type="button"
               onClick={() => {
@@ -431,7 +431,7 @@ export function ShipmentImportSheet({
         {rows.length === 0 ? (
           <div className={`flex flex-col gap-3 ${busy ? "opacity-55 pointer-events-none" : ""}`}>
             <p className="text-[12.5px] text-[var(--text-secondary)]">
-              支持单 PO 或多 PO 合并出货，自动匹配全部进行中订单。未标注 PO 时优先匹配当前订单。
+              支持单笔或多笔 PO 合并导入，自动匹配全部在制订单；未标注 PO 时优先归属当前订单
             </p>
             <BoardSegments
               first="上传表格"
@@ -525,7 +525,7 @@ export function ShipmentImportSheet({
               </BoardButton>
             </div>
             <p className="text-[11.5px] text-[var(--text-secondary)] text-center">
-              AI 解析会将原文、文件名、指令和全部候选进行中订单的明细、PO、客户及品牌发送至配置的 API。
+              AI 解析会将原文、文件名、指令及在制订单上下文发送至已配置的 API。
             </p>
           </div>
         ) : (
@@ -576,7 +576,7 @@ export function ShipmentImportSheet({
                 else if (item) {
                   if (review.excessive.has(item.id)) statusBadge = <Badge tone="red">超欠货</Badge>;
                   else if (review.insufficient.has(item.id))
-                    statusBadge = <Badge tone="orange">缺现货</Badge>;
+                    statusBadge = <Badge tone="orange">库存不足</Badge>;
                   else statusBadge = <Badge tone="green">正常</Badge>;
                 } else {
                   statusBadge = <Badge tone="orange">未匹配</Badge>;
@@ -612,7 +612,7 @@ export function ShipmentImportSheet({
                       }
                       className="h-[30px] min-w-0 rounded-[6px] bg-[var(--bg-surface)] px-2 text-[12px] outline-none border border-[var(--hairline)]"
                     >
-                      <option value="">选择订单明细（清除匹配）</option>
+                      <option value="">未匹配（点击选择目标明细）</option>
                       {options.map((opt) => {
                         const rem = Math.max(0, opt.item.ordered - itemShipped(opt.item));
                         return (
@@ -657,7 +657,7 @@ export function ShipmentImportSheet({
                 </label>
               )}
               <BoardButton primary disabled={!canSave} onClick={() => void save()}>
-                确认导入出货
+                确认入账
               </BoardButton>
             </div>
           </div>

@@ -137,7 +137,7 @@ function TagMenu({
               doAdd();
             }
           }}
-          placeholder="搜索或新建标签（逗号批量）"
+          placeholder="搜索或新建标签（逗号分隔可批量添加）"
           className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
         />
       </div>
@@ -182,7 +182,7 @@ function TagMenu({
       ) : (
         additions.length === 0 && (
           <div className="px-2 py-2 text-[12px] text-[var(--text-secondary)]">
-            {query.trim() ? "没有可添加的标签" : "输入名称即可新建标签"}
+            {query.trim() ? "无可添加的标签" : "输入名称以新建标签"}
           </div>
         )
       )}

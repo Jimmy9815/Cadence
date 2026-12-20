@@ -85,7 +85,7 @@ function MonthPanel({
           <button
             type="button"
             onClick={() => shift(-1)}
-            aria-label="上个月"
+            aria-label="上一月"
             className="h-7 w-7 flex items-center justify-center rounded-[7px] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -93,7 +93,7 @@ function MonthPanel({
           <button
             type="button"
             onClick={() => shift(1)}
-            aria-label="下个月"
+            aria-label="下一月"
             className="h-7 w-7 flex items-center justify-center rounded-[7px] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
             <ChevronRight className="h-3.5 w-3.5" />
@@ -154,7 +154,7 @@ function MonthPanel({
           onClick={() => pickOffset(7)}
           className="h-[27px] px-2 rounded-[7px] text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
         >
-          一周后
+          7 天后
         </button>
         <div className="flex-1" />
         {selected && (

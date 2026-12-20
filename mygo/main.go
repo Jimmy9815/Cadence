@@ -179,7 +179,7 @@ func (d *Desktop) PickBackupJSON(ctx context.Context) (string, error) {
 
 func (d *Desktop) OpenPath(path string) error {
 	if _, err := os.Stat(path); err != nil {
-		return domain.Err("原文件或文件夹已移动或不存在")
+		return domain.Err("原路径已移动或不存在")
 	}
 	if err := mygo.Shell.OpenPath(path); err != nil {
 		return domain.Errf("无法打开路径：%v", err)
@@ -189,7 +189,7 @@ func (d *Desktop) OpenPath(path string) error {
 
 func (d *Desktop) RevealPath(path string) error {
 	if _, err := os.Stat(path); err != nil {
-		return domain.Err("原文件或文件夹已移动或不存在")
+		return domain.Err("原路径已移动或不存在")
 	}
 	if err := mygo.Shell.RevealItem(path); err != nil {
 		mygo.Shell.ShowItemInFolder(path)
@@ -199,7 +199,7 @@ func (d *Desktop) RevealPath(path string) error {
 
 func (d *Desktop) PreviewPath(path string) error {
 	if _, err := os.Stat(path); err != nil {
-		return domain.Err("原文件已移动或不存在")
+		return domain.Err("原文件不存在或已移动")
 	}
 	if err := mygo.Shell.PreviewItem(path); err != nil {
 		return mygo.Shell.OpenPath(path)
@@ -302,14 +302,14 @@ func (d *Desktop) refreshTrayMenu() {
 
 	items := []*mygo.MenuItem{
 		{
-			Label:       "快速新建订单",
+			Label:       "快速新建卡片",
 			Accelerator: "CmdOrCtrl+Shift+Alt+N",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				d.focusAndQuickCapture()
 			},
 		},
 		mygo.Separator(),
-		{Label: fmt.Sprintf("临期提醒 · %d 日内（%d）", p.MenuBarUpcomingDays, len(upcoming)), Disabled: true},
+		{Label: fmt.Sprintf("临期提醒 · %d 天内（%d）", p.MenuBarUpcomingDays, len(upcoming)), Disabled: true},
 	}
 	if len(upcoming) == 0 {
 		items = append(items, &mygo.MenuItem{Label: "暂无临期事项", Disabled: true})
@@ -403,9 +403,9 @@ func (d *Desktop) checkDueReminders() {
 		if already {
 			continue
 		}
-		title := "订单今日到期"
+		title := "卡片今日到期"
 		if days > 0 {
-			title = fmt.Sprintf("订单还有 %d 天到期", days)
+			title = fmt.Sprintf("卡片还有 %d 天到期", days)
 		}
 		n := mygo.NewNotification(mygo.NotificationOptions{
 			ID:    "due-" + c.ID,
@@ -496,7 +496,7 @@ func main() {
 		menu := mygo.NewMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu},
 			{Label: "文件", Submenu: []*mygo.MenuItem{
-				{Label: "快速新建订单", Accelerator: "CmdOrCtrl+Shift+Alt+N", Click: func(*mygo.MenuItem, *mygo.Window) {
+				{Label: "快速新建卡片", Accelerator: "CmdOrCtrl+Shift+Alt+N", Click: func(*mygo.MenuItem, *mygo.Window) {
 					desktop.focusAndQuickCapture()
 				}},
 				mygo.Separator(),

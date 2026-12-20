@@ -423,17 +423,17 @@ export const desktopAPI = {
   },
 
   openPath: async (path: string): Promise<void> => {
-    if (!isMyGoRuntime()) throw new Error("网页端暂不支持直接打开本机文件路径，请在桌面端使用。");
+    if (!isMyGoRuntime()) throw new Error("网页端暂不支持打开本机文件，请在桌面端操作");
     return MyGoDesktop.openPath(path);
   },
 
   revealPath: async (path: string): Promise<void> => {
-    if (!isMyGoRuntime()) throw new Error("网页端暂不支持在访达中显示。");
+    if (!isMyGoRuntime()) throw new Error("网页端暂不支持在访达中显示");
     return MyGoDesktop.revealPath(path);
   },
 
   previewPath: async (path: string): Promise<void> => {
-    if (!isMyGoRuntime()) throw new Error("网页端暂不支持本机快速预览。");
+    if (!isMyGoRuntime()) throw new Error("网页端暂不支持本机预览");
     return MyGoDesktop.previewPath(path);
   },
 
