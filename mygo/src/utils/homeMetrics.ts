@@ -12,7 +12,6 @@ import {
   daysLeft,
   formatQty,
   itemDisplayModel,
-  itemShipped,
   itemTitle,
   orderMetrics,
   pendingLinkedCards,
@@ -25,8 +24,6 @@ export type AttentionBucket = "overdue" | "upcoming" | "urgent";
 export interface EffectiveOrderDue {
   due: string;
   days: number;
-  isItemDue: boolean;
-  itemLabel?: string;
 }
 
 export interface AttentionCardItem {
@@ -158,32 +155,11 @@ export function effectiveOrderDue(
   order: ProductionOrder,
   now: Date = new Date()
 ): EffectiveOrderDue | null {
-  const candidates: EffectiveOrderDue[] = [];
   const metrics = orderMetrics(order);
 
-  if (order.due && metrics.total > 0 && !metrics.isFullyShipped) {
-    candidates.push({
-      due: order.due,
-      days: daysLeft(order.due, now),
-      isItemDue: false,
-    });
-  }
+  if (!order.due || metrics.total <= 0 || metrics.isFullyShipped) return null;
 
-  for (const it of order.items) {
-    if (!it.due) continue;
-    const shipped = itemShipped(it);
-    if (shipped >= it.ordered - 1e-9) continue;
-    candidates.push({
-      due: it.due,
-      days: daysLeft(it.due, now),
-      isItemDue: true,
-      itemLabel: itemDisplayModel(it) || itemTitle(it),
-    });
-  }
-
-  if (candidates.length === 0) return null;
-  candidates.sort((a, b) => a.days - b.days);
-  return candidates[0]!;
+  return { due: order.due, days: daysLeft(order.due, now) };
 }
 
 function isWithinLastDays(iso: string | undefined, days: number, now: Date): boolean {

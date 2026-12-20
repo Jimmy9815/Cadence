@@ -1565,14 +1565,6 @@ function AttentionOrderTile({
           <ClipboardList className="h-3 w-3" />
           <span>量产订单</span>
         </span>
-        {effectiveDue?.isItemDue && effectiveDue.itemLabel && (
-          <span
-            title={`明细交期：${effectiveDue.itemLabel}`}
-            className="text-[11px] text-[var(--text-secondary)] truncate"
-          >
-            明细 · {effectiveDue.itemLabel}
-          </span>
-        )}
         <div className="flex-1" />
         {effectiveDue && <DueBadge date={effectiveDue.due} />}
       </div>

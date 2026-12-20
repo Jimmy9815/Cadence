@@ -112,4 +112,153 @@ describe("homeMetrics", () => {
     expect(formatISODay("2026-12-20")).toBe("2026-12-20");
     expect(formatShortDate("2026-12-20")).toBe("2026/12/20");
   });
+
+  test("order due ignores past item due when main order due is in the future", () => {
+    const now = new Date(2026, 11, 20, 12, 0, 0);
+    const order = makeOrder({
+      due: "2027-01-07",
+      items: [
+        {
+          id: "I-1",
+          model: "FX1",
+          code: "C1",
+          size: "L",
+          spec: "",
+          ordered: 100,
+          unit: "PCS",
+          due: "2026-10-26",
+          notes: "",
+          produced: 50,
+          logs: [],
+          allocations: [],
+        },
+      ],
+    });
+
+    const eff = effectiveOrderDue(order, now);
+    expect(eff).toEqual({ due: "2027-01-07", days: 18 });
+
+    const snap: Snapshot = {
+      boards: [],
+      stages: [],
+      cards: [],
+      templates: [],
+      batches: [],
+      orders: [order],
+    };
+    const data = computeHomeData(snap, 7, now);
+    expect(data.kpis.overdueCount).toBe(0);
+    expect(data.attentionCounts.overdue).toBe(0);
+    expect(
+      data.attention.some((a) => a.id === "order:ORD-1" && a.buckets.includes("overdue"))
+    ).toBe(false);
+  });
+
+  test("order due is null when main order has no due even if item due has passed", () => {
+    const now = new Date(2026, 11, 20, 12, 0, 0);
+    const order = makeOrder({
+      due: undefined,
+      items: [
+        {
+          id: "I-1",
+          model: "FX1",
+          code: "C1",
+          size: "L",
+          spec: "",
+          ordered: 100,
+          unit: "PCS",
+          due: "2026-10-26",
+          notes: "",
+          produced: 50,
+          logs: [],
+          allocations: [],
+        },
+      ],
+    });
+
+    expect(effectiveOrderDue(order, now)).toBeNull();
+
+    const snap: Snapshot = {
+      boards: [],
+      stages: [],
+      cards: [],
+      templates: [],
+      batches: [],
+      orders: [order],
+    };
+    const data = computeHomeData(snap, 7, now);
+    expect(data.kpis.overdueCount).toBe(0);
+    expect(data.kpis.upcomingCount).toBe(0);
+    expect(data.attention).toEqual([]);
+  });
+
+  test("order with past main due is overdue until fully shipped", () => {
+    const now = new Date(2026, 11, 20, 12, 0, 0);
+    const pendingOrder = makeOrder({
+      due: "2026-12-15",
+      items: [
+        {
+          id: "I-1",
+          model: "FX1",
+          code: "C1",
+          size: "L",
+          spec: "",
+          ordered: 100,
+          unit: "PCS",
+          due: "2026-10-26",
+          notes: "",
+          produced: 50,
+          logs: [],
+          allocations: [],
+        },
+      ],
+    });
+
+    const pendingSnap: Snapshot = {
+      boards: [],
+      stages: [],
+      cards: [],
+      templates: [],
+      batches: [],
+      orders: [pendingOrder],
+    };
+    const pendingData = computeHomeData(pendingSnap, 7, now);
+    expect(pendingData.kpis.overdueCount).toBe(1);
+    const att = pendingData.attention.find((a) => a.id === "order:ORD-1");
+    expect(att?.kind).toBe("order");
+    expect(att?.days).toBe(-5);
+    expect(att?.buckets).toEqual(["overdue"]);
+
+    const shippedOrder = makeOrder({
+      due: "2026-12-15",
+      items: [
+        {
+          id: "I-1",
+          model: "FX1",
+          code: "C1",
+          size: "L",
+          spec: "",
+          ordered: 100,
+          unit: "PCS",
+          due: "2026-10-26",
+          notes: "",
+          produced: 100,
+          logs: [],
+          allocations: [{ id: "A-1", batchID: "B-1", quantity: 100, mode: "manual", notes: "" }],
+        },
+      ],
+    });
+
+    expect(effectiveOrderDue(shippedOrder, now)).toBeNull();
+
+    const shippedSnap: Snapshot = {
+      boards: [],
+      stages: [],
+      cards: [],
+      templates: [],
+      batches: [],
+      orders: [shippedOrder],
+    };
+    expect(computeHomeData(shippedSnap, 7, now).kpis.overdueCount).toBe(0);
+  });
 });
