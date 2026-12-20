@@ -496,4 +496,5 @@ export const events = {
   dataChanged: event<number>("dataChanged"),
   openQuickCapture: event<boolean>("openQuickCapture"),
   openSettings: event<string>("openSettings"),
+  openCard: event<string>("openCard"),
 } as const;

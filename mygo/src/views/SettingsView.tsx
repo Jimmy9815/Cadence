@@ -26,6 +26,7 @@ import { BoardDropdown, DisclosureMark, PanelRow } from "../components/BoardDrop
 import { Badge, BoardButton, BoardSwitch, DialogInput } from "../components/Controls";
 import {
   ARCHIVE_PERIODS,
+  isMacPlatform,
   LEAD_OPTIONS,
   stageColor,
   UPCOMING_OPTIONS,
@@ -299,7 +300,11 @@ export function SettingsView() {
                 <RowDivider />
 
                 <SettingRow
-                  title="全局快捷新建  ⌥⇧⌘N"
+                  title={
+                    isMacPlatform(store.desktopInfo.os)
+                      ? "全局快捷新建  ⌥⇧⌘N"
+                      : "全局快捷新建  Ctrl+Shift+Alt+N"
+                  }
                   subtitle={
                     !store.preferences.globalHotkeyEnabled
                       ? "已关闭"

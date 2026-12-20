@@ -45,6 +45,7 @@ import {
 } from "../components/Controls";
 import {
   formatQty,
+  isMacPlatform,
   newEmptyCard,
   orderPercent,
   priorityInfo,
@@ -359,7 +360,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   </button>
                 ) : (
                   <kbd className="hidden sm:inline-flex items-center rounded-[4px] bg-[var(--bg-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-tertiary)] shrink-0">
-                    ⌘F
+                    {isMacPlatform(store.desktopInfo.os) ? "⌘F" : "Ctrl+F"}
                   </kbd>
                 )}
               </div>

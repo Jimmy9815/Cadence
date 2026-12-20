@@ -270,3 +270,48 @@ func TestImportOrdersAtomicRollbackAndBlankNameValidation(t *testing.T) {
 		t.Fatalf("expected atomic rollback leaving 0 orders, got %d", len(after.Orders))
 	}
 }
+
+func TestDeleteUnarchivedOrderAndOrderNameBytes(t *testing.T) {
+	if !domain.AllowsOrderName("  12345678901234567890  ") {
+		t.Fatalf("expected trimmed 20-byte ASCII order name to be allowed")
+	}
+	if domain.AllowsOrderName("123456789012345678901") {
+		t.Fatalf("expected 21-byte ASCII order name to be rejected")
+	}
+
+	db, _ := openTempDB(t)
+	item := domain.NewOrderItem()
+	item.Model = "FX1"
+	item.Ordered = 10
+	ord := domain.NewProductionOrder("PO-ACTIVE")
+	ord.Items = []domain.OrderItem{item}
+	if err := db.SaveOrder(ord, true, false); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := snap.Orders[0]
+	if err := db.DeleteOrder(saved); err == nil || err.Error() != "请先归档订单后再删除。" {
+		t.Fatalf("expected unarchived delete error, got %v", err)
+	}
+	snap2, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap2.Orders) != 1 {
+		t.Fatalf("expected unarchived order to remain, got %d", len(snap2.Orders))
+	}
+	saved.Archived = true
+	if err := db.SaveOrder(saved, false, false); err != nil {
+		t.Fatal(err)
+	}
+	snap3, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteOrder(snap3.Orders[0]); err != nil {
+		t.Fatalf("expected archived order delete to succeed, got %v", err)
+	}
+}

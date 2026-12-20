@@ -34,6 +34,7 @@ var (
 	DataChanged       = mygo.NewEvent[int]("dataChanged")
 	OpenQuickCapture  = mygo.NewEvent[bool]("openQuickCapture")
 	OpenSettingsEvent = mygo.NewEvent[string]("openSettings")
+	OpenCardEvent     = mygo.NewEvent[string]("openCard")
 )
 
 type DesktopInfo struct {
@@ -348,6 +349,7 @@ func (d *Desktop) refreshTrayMenuOnce() {
 			limit = 8
 		}
 		for _, c := range upcoming[:limit] {
+			cardID := c.ID
 			days := domain.DaysLeft(*c.Due, now)
 			badge := fmt.Sprintf("剩 %d 天", days)
 			if days < 0 {
@@ -363,6 +365,7 @@ func (d *Desktop) refreshTrayMenuOnce() {
 						mygo.App.Show()
 						win.Show()
 						win.Focus()
+						_ = OpenCardEvent.Emit(win, cardID)
 					}
 				},
 			})
@@ -446,6 +449,38 @@ func (d *Desktop) checkDueReminders() {
 			ID:    "due-" + c.ID,
 			Title: title,
 			Body:  c.Title,
+		})
+		n.Show()
+	}
+	for _, o := range snap.Orders {
+		if o.Archived || o.Due == nil || o.Total() <= 0 || o.IsFullyShipped() {
+			continue
+		}
+		days := domain.DaysLeft(*o.Due, now)
+		if days != 0 && (p.ReminderLeadDays <= 0 || days != p.ReminderLeadDays) {
+			continue
+		}
+		key := fmt.Sprintf("order|%s|%s|%d", o.ID, dayStamp, days)
+		d.mu.Lock()
+		if d.notifiedKeys == nil {
+			d.notifiedKeys = map[string]bool{}
+		}
+		already := d.notifiedKeys[key]
+		if !already {
+			d.notifiedKeys[key] = true
+		}
+		d.mu.Unlock()
+		if already {
+			continue
+		}
+		title := "订单今日到期"
+		if days > 0 {
+			title = fmt.Sprintf("订单还有 %d 天到期", days)
+		}
+		n := mygo.NewNotification(mygo.NotificationOptions{
+			ID:    "due-order-" + o.ID,
+			Title: title,
+			Body:  o.PO,
 		})
 		n.Show()
 	}

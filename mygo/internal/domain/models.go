@@ -782,7 +782,7 @@ var (
 const OrderNameMaxBytes = 20
 
 func AllowsOrderName(name string) bool {
-	return len([]byte(name)) <= OrderNameMaxBytes
+	return len([]byte(strings.TrimSpace(name))) <= OrderNameMaxBytes
 }
 
 func (l TextLimit) Exceeds(text string) bool {

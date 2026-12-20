@@ -1698,6 +1698,13 @@ func (d *DB) DeleteOrder(order domain.ProductionOrder) error {
 		if err := d.checkOrderVersionLocked(order); err != nil {
 			return err
 		}
+		var archived int
+		if err := d.queryRow("SELECT archived FROM production_orders WHERE id=?", order.ID).Scan(&archived); err != nil {
+			return domain.Err("订单不存在")
+		}
+		if archived == 0 {
+			return domain.Err("请先归档订单后再删除。")
+		}
 		if _, err := d.exec(`DELETE FROM shipment_batches WHERE id IN (
 				SELECT batch_id FROM shipment_allocations a JOIN production_order_items i ON i.id=a.order_item_id
 				WHERE i.order_id=?)

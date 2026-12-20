@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ProductionOrder, Snapshot } from "../api/client";
 import { computeHomeData, effectiveOrderDue } from "./homeMetrics";
-import { orderMetrics } from "./format";
+import { daysLeft, formatISODay, formatShortDate, orderMetrics } from "./format";
 
 function makeOrder(partial: Partial<ProductionOrder> = {}): ProductionOrder {
   const now = "2026-12-20T00:00:00.000Z";
@@ -102,5 +102,14 @@ describe("homeMetrics", () => {
 
     expect(mixAct?.badge).toBe("出货 15");
     expect(sameAct?.badge).toBe("出货 20 PCS");
+  });
+
+  test("bare YYYY-MM-DD dates parse in local calendar time without UTC shift", () => {
+    const now = new Date(2026, 11, 20, 23, 30, 0);
+    expect(daysLeft("2026-12-20", now)).toBe(0);
+    expect(daysLeft("2026-12-21", now)).toBe(1);
+    expect(daysLeft("2026-12-19", now)).toBe(-1);
+    expect(formatISODay("2026-12-20")).toBe("2026-12-20");
+    expect(formatShortDate("2026-12-20")).toBe("2026/12/20");
   });
 });

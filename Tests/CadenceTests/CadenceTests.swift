@@ -210,6 +210,20 @@ private func fixture(_ body: (Path, Database, Card) throws -> Void) throws {
     }
 }
 
+@Test func attachmentResolvesPathFallbackForCrossPlatformBookmark() throws {
+    try fixture { path, _, _ in
+        let url = path.root.appending(path: "跨端附件.txt")
+        try Data("ok".utf8).write(to: url)
+        let crossPlatform = Attachment(
+            name: url.lastPathComponent,
+            path: url.path,
+            bookmark: Data(url.path.utf8),
+            directory: false
+        )
+        #expect(try crossPlatform.resolve().resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path)
+    }
+}
+
 @Test func agentOrderLifecycle() throws {
     try fixture { _, db, original in
         func run(_ args: String...) throws -> Data {

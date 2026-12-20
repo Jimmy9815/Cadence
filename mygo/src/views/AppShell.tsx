@@ -16,7 +16,7 @@ import {
   DialogInput,
   LimitWarning,
 } from "../components/Controls";
-import { exceedsLimit, newEmptyCard, newUUID, TEXT_LIMITS } from "../utils/format";
+import { exceedsLimit, isMacPlatform, newEmptyCard, newUUID, TEXT_LIMITS } from "../utils/format";
 
 export function AppShell() {
   const store = useStore();
@@ -60,7 +60,7 @@ export function AppShell() {
         else setBoardSearchTick((t) => t + 1);
         return;
       }
-      // Cmd+N: new card in first stage of active board
+      // Cmd+N: new card in first stage of active board (or default board on Home)
       if (
         key === "n" &&
         !e.shiftKey &&
@@ -69,7 +69,15 @@ export function AppShell() {
         !store.showingSettings &&
         (store.section === "boards" || store.section === "home")
       ) {
-        const first = store.stages[0];
+        const targetBoard =
+          store.section === "home"
+            ? store.boards.find((b) => b.id === store.data.defaultBoardID) ?? store.boards[0]
+            : store.board;
+        const first = targetBoard
+          ? store.data.stages
+              .filter((s) => s.boardID === targetBoard.id)
+              .sort((a, b) => a.order - b.order)[0]
+          : undefined;
         if (first) {
           e.preventDefault();
           store.setEditorCard(newEmptyCard(first.boardID, first.id));
@@ -112,7 +120,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={store.toggleSidebar}
-              title="展开侧边栏 (⌥⌘S)"
+              title={isMacPlatform(store.desktopInfo.os) ? "展开侧边栏 (⌥⌘S)" : "展开侧边栏 (Ctrl+Alt+S)"}
               className="titlebar-no-drag h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             >
               <PanelLeftOpen className="h-3.5 w-3.5" />
@@ -246,7 +254,7 @@ function NamingDialog({
       }
     } else {
       const stages = store.data.stages.filter((s) => s.boardID === naming.boardID);
-      const nextOrder = (stages[stages.length - 1]?.order ?? 0) + 1;
+      const nextOrder = stages.reduce((max, s) => Math.max(max, s.order), 0) + 1;
       const stage = naming.stage
         ? { ...naming.stage, name: val }
         : { id: newUUID(), boardID: naming.boardID, name: val, order: nextOrder, done: false };

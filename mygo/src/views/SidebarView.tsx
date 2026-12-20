@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Archive,
   ChevronDown,
@@ -20,7 +20,7 @@ import { useStore } from "../state/store";
 import type { Board, ProductionOrder } from "../api/client";
 import { BoardDropdown, FloatingContextMenu, PanelRow } from "../components/BoardDropdown";
 import { OrderRing } from "../components/Controls";
-import { daysLeft, orderMetrics, orderPercent } from "../utils/format";
+import { daysLeft, isMacPlatform, orderMetrics, orderPercent } from "../utils/format";
 import { effectiveOrderDue } from "../utils/homeMetrics";
 
 export function SidebarView({ visible }: { visible: boolean }) {
@@ -28,29 +28,32 @@ export function SidebarView({ visible }: { visible: boolean }) {
   const [boardsExpanded, setBoardsExpanded] = useState(true);
   const [ordersExpanded, setOrdersExpanded] = useState(true);
 
-  const activeCounts = new Map<string, number>();
-  const doneStageIDs = new Set(store.data.stages.filter((s) => s.done).map((s) => s.id));
-  let homeAlertCount = 0;
-  let hasOverdueAlert = false;
-  for (const c of store.data.cards) {
-    if (!c.archived) {
-      activeCounts.set(c.boardID, (activeCounts.get(c.boardID) ?? 0) + 1);
-      if (!doneStageIDs.has(c.stageID) && c.due) {
-        const d = daysLeft(c.due);
-        if (d <= 0) {
-          homeAlertCount++;
-          if (d < 0) hasOverdueAlert = true;
+  const { activeCounts, homeAlertCount, hasOverdueAlert } = useMemo(() => {
+    const counts = new Map<string, number>();
+    const doneStageIDs = new Set(store.data.stages.filter((s) => s.done).map((s) => s.id));
+    let alerts = 0;
+    let overdue = false;
+    for (const c of store.data.cards) {
+      if (!c.archived) {
+        counts.set(c.boardID, (counts.get(c.boardID) ?? 0) + 1);
+        if (!doneStageIDs.has(c.stageID) && c.due) {
+          const d = daysLeft(c.due);
+          if (d <= 0) {
+            alerts++;
+            if (d < 0) overdue = true;
+          }
         }
       }
     }
-  }
-  for (const o of store.activeOrders) {
-    const eff = effectiveOrderDue(o);
-    if (eff && eff.days <= 0) {
-      homeAlertCount++;
-      if (eff.days < 0) hasOverdueAlert = true;
+    for (const o of store.activeOrders) {
+      const eff = effectiveOrderDue(o);
+      if (eff && eff.days <= 0) {
+        alerts++;
+        if (eff.days < 0) overdue = true;
+      }
     }
-  }
+    return { activeCounts: counts, homeAlertCount: alerts, hasOverdueAlert: overdue };
+  }, [store.data.cards, store.data.stages, store.activeOrders]);
 
   return (
     <aside
@@ -70,7 +73,7 @@ export function SidebarView({ visible }: { visible: boolean }) {
           <button
             type="button"
             onClick={store.toggleSidebar}
-            title="收起侧边栏 (⌥⌘S)"
+            title={isMacPlatform(store.desktopInfo.os) ? "收起侧边栏 (⌥⌘S)" : "收起侧边栏 (Ctrl+Alt+S)"}
             className="titlebar-no-drag h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
           >
             <PanelLeftClose className="h-3.5 w-3.5" />

@@ -216,6 +216,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [fireworkStage, setFireworkStage] = useState<{ stageID: string; start: number } | null>(null);
   const [transportTick, setTransportTick] = useState(0);
 
+  const dataRef = useRef<Snapshot>(emptySnapshot);
+  dataRef.current = data;
   const prefsRef = useRef<Preferences>(defaultPrefs);
   prefsRef.current = preferences;
   const prefsSeqRef = useRef(0);
@@ -338,13 +340,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, [refresh, transportTick]);
 
-  // Desktop events (Global hotkey quick capture, ⌘, settings)
+  // Desktop events (Global hotkey quick capture, ⌘, settings, tray card click)
   useEffect(() => {
     return subscribeDesktopEvents({
       onQuickCapture: () => setQuickCaptureOpen(true),
       onOpenSettings: (page) => {
         setSettingsPage((page as SettingsPage) || "general");
         setShowingSettings(true);
+      },
+      onOpenCard: (cardID) => {
+        const snap = dataRef.current;
+        const card = snap.cards.find((c) => c.id === cardID);
+        if (!card) return;
+        const b = snap.boards.find((x) => x.id === card.boardID);
+        if (b) {
+          setSectionState("boards");
+          setSelection(b.id);
+        }
+        setShowingSettings(false);
+        setQuickCaptureOpen(false);
+        setReturnOrderID(null);
+        setEditorCard(card);
       },
     });
   }, []);
@@ -366,6 +382,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const setSection = useCallback((s: AppSection) => {
     setSectionState(s);
     setShowingSettings(false);
+    setReturnOrderID(null);
   }, []);
 
   const openSettings = useCallback((board?: Board | null, page?: SettingsPage) => {
@@ -387,7 +404,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       patch.notificationsEnabled !== undefined ||
       patch.reminderLeadDays !== undefined;
     try {
-      const saved = await cadenceAPI.savePreferences(next);
+      const saved = await cadenceAPI.savePreferences(next, patch);
       if (seq === prefsSeqRef.current) {
         prefsRef.current = saved;
         setPreferences(saved);
@@ -449,11 +466,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const selectBoard = useCallback((b: Board) => {
     setSectionState("boards");
     setShowingSettings(false);
+    setReturnOrderID(null);
     setSelection(b.id);
   }, []);
 
   const stages = useMemo(
-    () => data.stages.filter((s) => s.boardID === selectedBoardID),
+    () =>
+      data.stages
+        .filter((s) => s.boardID === selectedBoardID)
+        .sort((a, b) => a.order - b.order),
     [data.stages, selectedBoardID]
   );
   const activeCards = useMemo(
@@ -485,6 +506,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const selectOrder = useCallback((id: string) => {
     setSectionState("orders");
     setShowingSettings(false);
+    setReturnOrderID(null);
     setSelectedOrderID(id);
   }, []);
 
@@ -506,11 +528,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setError("卡片已不存在");
         return;
       }
-      if (section === "orders") setReturnOrderID(selectedOrder?.id ?? null);
-      selectBoard(b);
+      setSectionState("boards");
+      setShowingSettings(false);
+      setSelection(b.id);
+      setReturnOrderID(section === "orders" ? selectedOrder?.id ?? null : null);
       setEditorCard(current);
     },
-    [data.cards, data.boards, section, selectedOrder, selectBoard]
+    [data.cards, data.boards, section, selectedOrder]
   );
 
   // Mutations helper

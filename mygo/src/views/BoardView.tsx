@@ -55,6 +55,8 @@ import {
   type CardSortKey,
 } from "../utils/format";
 
+const EMPTY_ORDERS: ProductionOrder[] = [];
+
 interface DragState {
   card: Card;
   stage: Stage;
@@ -161,6 +163,23 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
     }
     return m;
   }, [archivedFiltered]);
+
+  const linkedOrdersByCardID = useMemo(() => {
+    const m = new Map<string, ProductionOrder[]>();
+    for (const o of store.data.orders) {
+      for (const l of o.links) {
+        let arr = m.get(l.cardID);
+        if (!arr) {
+          arr = [];
+          m.set(l.cardID, arr);
+        }
+        arr.push(o);
+      }
+    }
+    return m;
+  }, [store.data.orders]);
+
+  const boardKind = store.board?.kind ?? "sample";
 
   const laneWidth = useMemo(() => {
     const divisor = Math.max(store.stages.length, 3);
@@ -381,6 +400,8 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
               width={laneWidth}
               cards={cardsByStage.get(stage.id) ?? []}
               historyCount={historyCountByStage.get(stage.id) ?? 0}
+              linkedOrdersByCardID={linkedOrdersByCardID}
+              boardKind={boardKind}
               searching={search.trim() !== ""}
               now={now}
               targeted={drag?.targetStageID === stage.id && drag.card.stageID !== stage.id}
@@ -411,7 +432,12 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
               transform: "scale(1.015)",
             }}
           >
-            <CardFace card={drag.card} stage={drag.stage} />
+            <CardFace
+              card={drag.card}
+              stage={drag.stage}
+              linkedOrders={linkedOrdersByCardID.get(drag.card.id) ?? EMPTY_ORDERS}
+              boardKind={boardKind}
+            />
           </div>,
           document.body
         )}
@@ -489,6 +515,8 @@ function StageLane({
   width,
   cards,
   historyCount,
+  linkedOrdersByCardID,
+  boardKind,
   searching,
   now,
   targeted,
@@ -503,6 +531,8 @@ function StageLane({
   width: number;
   cards: Card[];
   historyCount: number;
+  linkedOrdersByCardID: Map<string, ProductionOrder[]>;
+  boardKind: string;
   searching: boolean;
   now: Date;
   targeted: boolean;
@@ -690,6 +720,8 @@ function StageLane({
             key={card.id}
             card={card}
             stage={stage}
+            linkedOrders={linkedOrdersByCardID.get(card.id) ?? EMPTY_ORDERS}
+            boardKind={boardKind}
             hidden={draggingCardID === card.id}
             onStartDrag={onStartDrag}
             shouldIgnoreClick={shouldIgnoreClick}
@@ -743,6 +775,8 @@ function StageLane({
                     key={card.id}
                     card={card}
                     stage={stage}
+                    linkedOrders={linkedOrdersByCardID.get(card.id) ?? EMPTY_ORDERS}
+                    boardKind={boardKind}
                     hidden={draggingCardID === card.id}
                     onStartDrag={onStartDrag}
                     shouldIgnoreClick={shouldIgnoreClick}
@@ -763,12 +797,16 @@ function StageLane({
 function DraggableCard({
   card,
   stage,
+  linkedOrders,
+  boardKind,
   hidden,
   onStartDrag,
   shouldIgnoreClick,
 }: {
   card: Card;
   stage: Stage;
+  linkedOrders: ProductionOrder[];
+  boardKind: string;
   hidden: boolean;
   onStartDrag: (card: Card, stage: Stage, e: React.PointerEvent<HTMLDivElement>) => void;
   shouldIgnoreClick: () => boolean;
@@ -798,7 +836,7 @@ function DraggableCard({
         style={{ opacity: hidden ? 0 : 1 }}
         className="cursor-pointer select-none"
       >
-        <CardFace card={card} stage={stage} />
+        <CardFace card={card} stage={stage} linkedOrders={linkedOrders} boardKind={boardKind} />
       </div>
 
       <FloatingContextMenu point={ctxPoint} width={188} onClose={() => setCtxPoint(null)}>
@@ -883,13 +921,18 @@ function DraggableCard({
   );
 }
 
-function CardFace({ card, stage }: { card: Card; stage: Stage }) {
-  const store = useStore();
-  const linkedOrders = store.data.orders.filter((o) =>
-    o.links.some((l) => l.cardID === card.id)
-  );
+function CardFace({
+  card,
+  stage,
+  linkedOrders,
+  boardKind,
+}: {
+  card: Card;
+  stage: Stage;
+  linkedOrders: ProductionOrder[];
+  boardKind: string;
+}) {
   const firstShippedID = linkedOrders.find((o) => orderMetrics(o).isFullyShipped)?.id;
-  const boardKind = store.data.boards.find((b) => b.id === card.boardID)?.kind ?? "sample";
   const countdown = stage.done ? undefined : card.due;
   const showChecklistInFooter = linkedOrders.length > 0 && card.items.length > 0;
   const hasFooter =

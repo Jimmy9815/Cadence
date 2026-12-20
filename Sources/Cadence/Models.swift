@@ -185,6 +185,18 @@ extension Attachment {
 
     func resolve() throws -> URL {
         var stale = false
+        if let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI],
+                              relativeTo: nil, bookmarkDataIsStale: &stale),
+           (try? url.checkResourceIsReachable()) == true {
+            return url
+        }
+        // Fallback to original_path for cross-platform attachments written by the MyGo client.
+        let fallbackPath = path.trimmed
+        if !fallbackPath.isEmpty {
+            let url = URL(fileURLWithPath: fallbackPath)
+            _ = try url.checkResourceIsReachable()
+            return url
+        }
         let url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI],
                           relativeTo: nil, bookmarkDataIsStale: &stale)
         _ = try url.checkResourceIsReachable()

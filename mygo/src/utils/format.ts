@@ -53,8 +53,25 @@ export function newUUID(): string {
     .toUpperCase();
 }
 
+const isoDayOnlyRe = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function parseDateValue(value: string): Date {
+  const m = isoDayOnlyRe.exec(value.trim());
+  if (m) {
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  }
+  return new Date(value);
+}
+
+export function isMacPlatform(os?: string): boolean {
+  if (os === "darwin") return true;
+  if (os && os !== "web") return false;
+  if (typeof navigator === "undefined") return false;
+  return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+}
+
 export function daysLeft(dateISO: string, now: Date = new Date()): number {
-  const target = new Date(dateISO);
+  const target = parseDateValue(dateISO);
   const startNow = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startTarget = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
   return Math.round((startTarget - startNow) / 86400000);
@@ -80,7 +97,7 @@ export function isEarlierCompleted(card: Card, now: Date = new Date()): boolean 
 }
 
 export function formatISODay(date: Date | string): string {
-  const d = typeof date === "string" ? new Date(date) : date;
+  const d = typeof date === "string" ? parseDateValue(date) : date;
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
@@ -88,12 +105,12 @@ export function formatISODay(date: Date | string): string {
 }
 
 export function formatShortDate(iso: string): string {
-  const d = new Date(iso);
+  const d = parseDateValue(iso);
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
 export function formatCompletedDay(iso: string): string {
-  const d = new Date(iso);
+  const d = parseDateValue(iso);
   const now = new Date();
   const diff = daysLeft(iso, now);
   if (diff === 0) return "今天";
@@ -156,7 +173,7 @@ export function sortCards(cards: Card[], sortKey: CardSortKey, isDoneStage: bool
   return copy.sort((lhs, rhs) => {
     if (sortKey === "due") {
       if (lhs.due && rhs.due && lhs.due !== rhs.due) {
-        return new Date(lhs.due).getTime() - new Date(rhs.due).getTime();
+        return parseDateValue(lhs.due).getTime() - parseDateValue(rhs.due).getTime();
       }
       if (lhs.due && !rhs.due) return -1;
       if (!lhs.due && rhs.due) return 1;

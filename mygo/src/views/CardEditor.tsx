@@ -72,7 +72,10 @@ export function CardEditor({
   const [saving, setSaving] = useState(false);
 
   const boardStages = useMemo(
-    () => store.data.stages.filter((s) => s.boardID === card.boardID),
+    () =>
+      store.data.stages
+        .filter((s) => s.boardID === card.boardID)
+        .sort((a, b) => a.order - b.order),
     [store.data.stages, card.boardID]
   );
 
@@ -129,6 +132,54 @@ export function CardEditor({
         onDismiss();
       }
       return ok;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const restoreCard = async () => {
+    if (saving || isNew) return;
+    if (!changed) {
+      setSaving(true);
+      try {
+        const ok = await store.moveOrArchiveCard(original, { archived: false });
+        if (ok) {
+          store.showNotice("已恢复卡片至看板");
+          onDismiss();
+        }
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+    if (!card.title.trim()) {
+      setProblem("请填写卡片名称");
+      return;
+    }
+    if (!canSave) {
+      setProblem("卡片名称或跟进事项超出字数上限");
+      return;
+    }
+    setSaving(true);
+    try {
+      const draft: Card = {
+        ...card,
+        title: card.title.trim(),
+        client: card.client.trim(),
+        brand: card.brand.trim(),
+        archived: false,
+        autoArchived: false,
+        restoredAt: new Date().toISOString(),
+        items: [
+          ...card.items.filter((i) => i.title.trim() !== ""),
+          ...(nextItem.trim() ? [{ id: newUUID(), title: nextItem.trim(), done: false }] : []),
+        ],
+      };
+      const ok = await store.saveCardDraft(draft, false, false);
+      if (ok) {
+        store.showNotice("已保存并恢复卡片至看板");
+        onDismiss();
+      }
     } finally {
       setSaving(false);
     }
@@ -273,7 +324,13 @@ export function CardEditor({
             placeholder="卡片名称"
             className="flex-1 min-w-0 bg-transparent text-[20px] font-semibold outline-none placeholder:text-[var(--text-tertiary)]"
           />
+          {card.archived && !isNew && <Badge tone="orange">已归档</Badge>}
           <LimitWarning limit={TEXT_LIMITS.order} text={card.title} />
+          {card.archived && !isNew && (
+            <BoardButton disabled={saving} onClick={() => void restoreCard()}>
+              恢复卡片
+            </BoardButton>
+          )}
           <BoardButton primary disabled={!canSave} onClick={() => void doSave(true)}>
             保存
           </BoardButton>

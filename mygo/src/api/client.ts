@@ -98,6 +98,71 @@ export type {
 
 const REMOTE_URL_KEY = "cadence.remoteServerURL";
 const REMOTE_TOKEN_KEY = "cadence.remoteServerToken";
+const CLIENT_UI_PREFS_KEY = "cadence.clientUIPrefs";
+
+type LocalPrefKey =
+  | "appearance"
+  | "defaultSection"
+  | "sidebarVisible"
+  | "stageSorts"
+  | "globalHotkeyEnabled"
+  | "showMenuBarExtra"
+  | "notificationsEnabled"
+  | "reminderLeadDays"
+  | "menuBarUpcomingDays";
+
+const LOCAL_PREF_KEYS: readonly LocalPrefKey[] = [
+  "appearance",
+  "defaultSection",
+  "sidebarVisible",
+  "stageSorts",
+  "globalHotkeyEnabled",
+  "showMenuBarExtra",
+  "notificationsEnabled",
+  "reminderLeadDays",
+  "menuBarUpcomingDays",
+];
+
+function readBrowserLocalPrefs(): Partial<Preferences> {
+  try {
+    const raw = localStorage.getItem(CLIENT_UI_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Partial<Preferences> = {};
+    for (const k of LOCAL_PREF_KEYS) {
+      if (k in parsed && parsed[k] !== undefined) {
+        (out as Record<string, unknown>)[k] = parsed[k];
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeBrowserLocalPrefs(next: Preferences): void {
+  const payload: Record<string, unknown> = {};
+  for (const k of LOCAL_PREF_KEYS) {
+    payload[k] = next[k];
+  }
+  try {
+    localStorage.setItem(CLIENT_UI_PREFS_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota / private mode errors
+  }
+}
+
+function mergeRemoteAndLocalPrefs(remote: Preferences, local: Partial<Preferences>): Preferences {
+  const merged: Preferences = { ...remote };
+  for (const k of LOCAL_PREF_KEYS) {
+    if (local[k] !== undefined) {
+      (merged as unknown as Record<string, unknown>)[k] = local[k];
+    }
+  }
+  if (!merged.stageSorts) merged.stageSorts = {};
+  return merged;
+}
 
 export function isMyGoRuntime(): boolean {
   return isMyGo();
@@ -396,11 +461,58 @@ export const cadenceAPI = {
   restoreBackupJSON: (req: RestoreBackupRequest): Promise<Snapshot> =>
     useHTTP() ? httpReq("POST", "/api/v1/backup/restore", req) : MyGoCadence.restoreBackupJSON(req),
 
-  getPreferences: (): Promise<Preferences> =>
-    useHTTP() ? httpReq("GET", "/api/v1/preferences") : MyGoCadence.getPreferences(),
+  getPreferences: async (): Promise<Preferences> => {
+    if (!useHTTP()) {
+      return MyGoCadence.getPreferences();
+    }
+    const remote = await httpReq<Preferences>("GET", "/api/v1/preferences");
+    if (isMyGoRuntime()) {
+      const local = await MyGoCadence.getPreferences();
+      return mergeRemoteAndLocalPrefs(remote, local);
+    }
+    return mergeRemoteAndLocalPrefs(remote, readBrowserLocalPrefs());
+  },
 
-  savePreferences: (p: Preferences): Promise<Preferences> =>
-    useHTTP() ? httpReq("PUT", "/api/v1/preferences", p) : MyGoCadence.savePreferences(p),
+  savePreferences: async (p: Preferences, patch?: Partial<Preferences>): Promise<Preferences> => {
+    if (!useHTTP()) {
+      return MyGoCadence.savePreferences(p);
+    }
+    const aiChanged =
+      !patch ||
+      patch.aiImportEnabled !== undefined ||
+      patch.deepSeekBaseURL !== undefined ||
+      patch.deepSeekModel !== undefined;
+    const localChanged = !patch || LOCAL_PREF_KEYS.some((k) => patch[k] !== undefined);
+
+    let remoteBase: Preferences | null = null;
+    if (aiChanged) {
+      const curRemote = await httpReq<Preferences>("GET", "/api/v1/preferences");
+      remoteBase = await httpReq<Preferences>("PUT", "/api/v1/preferences", {
+        ...curRemote,
+        aiImportEnabled: p.aiImportEnabled,
+        deepSeekBaseURL: p.deepSeekBaseURL,
+        deepSeekModel: p.deepSeekModel,
+      });
+    }
+
+    let localSaved: Partial<Preferences> = p;
+    if (localChanged) {
+      if (isMyGoRuntime()) {
+        const curLocal = await MyGoCadence.getPreferences();
+        const nextLocal = mergeRemoteAndLocalPrefs(curLocal, p);
+        localSaved = await MyGoCadence.savePreferences(nextLocal);
+      } else {
+        writeBrowserLocalPrefs(p);
+        localSaved = readBrowserLocalPrefs();
+      }
+    } else if (isMyGoRuntime()) {
+      localSaved = await MyGoCadence.getPreferences();
+    } else {
+      localSaved = readBrowserLocalPrefs();
+    }
+
+    return mergeRemoteAndLocalPrefs(remoteBase ?? p, localSaved);
+  },
 
   getDeepSeekKeyStatus: (): Promise<ResolvedKey> =>
     useHTTP() ? httpReq("GET", "/api/v1/deepseek/key-status") : MyGoCadence.getDeepSeekKeyStatus(),
@@ -568,6 +680,7 @@ export function subscribeDataChanges(onChanged: () => void): () => void {
 export function subscribeDesktopEvents(handlers: {
   onQuickCapture?: () => void;
   onOpenSettings?: (page: string) => void;
+  onOpenCard?: (cardID: string) => void;
 }): () => void {
   if (!isMyGoRuntime()) return () => {};
   const offs: (() => void)[] = [];
@@ -576,6 +689,9 @@ export function subscribeDesktopEvents(handlers: {
   }
   if (handlers.onOpenSettings) {
     offs.push(mygoEvents.openSettings.on((page) => handlers.onOpenSettings?.(page)));
+  }
+  if (handlers.onOpenCard) {
+    offs.push(mygoEvents.openCard.on((cardID) => handlers.onOpenCard?.(cardID)));
   }
   return () => {
     for (const off of offs) off();
