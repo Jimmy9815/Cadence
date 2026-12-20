@@ -1,0 +1,10 @@
+node_modules/
+/dist/
+/build/
+/.mygo/
+mygo_windows_*.syso
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.bak
+deepseek.log

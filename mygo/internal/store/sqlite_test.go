@@ -1,0 +1,210 @@
+package store_test
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"cadence/internal/domain"
+	"cadence/internal/store"
+)
+
+func openTempDB(t *testing.T) (*store.DB, string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "test.sqlite")
+	db, err := store.Open(p)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db, p
+}
+
+func TestSeedReopenAndCardLifecycle(t *testing.T) {
+	db, path := openTempDB(t)
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Boards) != 2 || snap.Boards[0].Name != "主看板" || snap.Boards[1].Name != "量产看板" {
+		t.Fatalf("unexpected seed boards: %+v", snap.Boards)
+	}
+	if len(snap.Stages) != 8 {
+		t.Fatalf("expected 8 seed stages, got %d", len(snap.Stages))
+	}
+
+	stage := snap.Stages[0]
+	card := domain.NewCard(stage.BoardID, stage.ID, "样品 'A'")
+	card.Client = "客户"
+	card.Brand = "Kempa"
+	card.Notes = "第一行\n第二行"
+	card.Tags = []string{"金属", "蓝色"}
+	card.Priority = domain.PriorityUrgent
+	due := time.Unix(1800000000, 0).UTC()
+	card.Due = &due
+	card.Items = []domain.CheckItem{domain.NewCheckItem("确认", false)}
+	if err := db.SaveCard(card); err != nil {
+		t.Fatal(err)
+	}
+
+	db2, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	snap2, err := db2.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap2.Cards) != 1 {
+		t.Fatalf("expected 1 card, got %d", len(snap2.Cards))
+	}
+	got := snap2.Cards[0]
+	if got.ID != card.ID || got.Client != "客户" || got.Brand != "Kempa" || got.Priority != domain.PriorityUrgent {
+		t.Fatalf("unexpected card: %+v", got)
+	}
+	if len(got.Items) != 1 || got.Items[0].Title != "确认" {
+		t.Fatalf("unexpected items: %+v", got.Items)
+	}
+}
+
+func TestStageRemovalProtectionAndAutoArchiveCount(t *testing.T) {
+	db, _ := openTempDB(t)
+	snap, _ := db.Snapshot()
+	stage := snap.Stages[0]
+
+	card := domain.NewCard(stage.BoardID, stage.ID, "A")
+	if err := db.SaveCard(card); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RemoveStage(stage); err == nil || !strings.Contains(err.Error(), "1 单进行中") {
+		t.Fatalf("expected active count error, got: %v", err)
+	}
+	arch := domain.NewCard(stage.BoardID, stage.ID, "B")
+	arch.Archived = true
+	if err := db.SaveCard(arch); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RemoveStage(stage); err == nil || !strings.Contains(err.Error(), "1 单进行中及 1 单归档") {
+		t.Fatalf("expected mixed count error, got: %v", err)
+	}
+
+	// Done stage protection
+	doneStage := snap.Stages[3]
+	if err := db.RemoveStage(doneStage); err == nil || !strings.Contains(err.Error(), "至少保留一个完成阶段") {
+		t.Fatalf("expected done stage protection, got: %v", err)
+	}
+}
+
+func TestProductionOrderProduceShipUndoAndCompleteCards(t *testing.T) {
+	db, _ := openTempDB(t)
+	a := domain.NewOrderItem()
+	a.Code = "FX1-A"
+	a.Ordered = 200
+	b := domain.NewOrderItem()
+	b.Code = "FX1-B"
+	b.Ordered = 80
+	order := domain.NewProductionOrder("PO-100")
+	order.Client = "甲"
+	order.Items = []domain.OrderItem{a, b}
+
+	if err := db.SaveOrder(order, true, true); err != nil {
+		t.Fatal(err)
+	}
+	// Overflow must roll back atomically
+	if err := db.Produce(order.ID, map[string]float64{a.ID: 10, b.ID: 81}); err == nil {
+		t.Fatalf("expected overflow error")
+	}
+	snap, _ := db.Snapshot()
+	if snap.Orders[0].Produced() != 0 {
+		t.Fatalf("expected rollback to 0, got %v", snap.Orders[0].Produced())
+	}
+	if len(snap.Orders[0].Links) != 1 {
+		t.Fatalf("expected generated production card link")
+	}
+
+	// Produce & undo
+	if err := db.Produce(order.ID, map[string]float64{a.ID: 120, b.ID: 80}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Produce(order.ID, map[string]float64{a.ID: 25}); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = db.Snapshot()
+	if snap.Orders[0].Produced() != 225 {
+		t.Fatalf("expected 225, got %v", snap.Orders[0].Produced())
+	}
+	latestLog := snap.Orders[0].Items[0].Logs[0]
+	if err := db.UndoProduction(latestLog.ID); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = db.Snapshot()
+	if snap.Orders[0].Items[0].Produced != 120 {
+		t.Fatalf("expected 120 after undo, got %v", snap.Orders[0].Items[0].Produced)
+	}
+
+	// Ship stock & complete linked cards
+	if err := db.ShipStock(snap.Orders[0], a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Produce(order.ID, map[string]float64{a.ID: 80}); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = db.Snapshot()
+	if err := db.ShipStock(snap.Orders[0], a.ID); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = db.Snapshot()
+	if err := db.ShipStock(snap.Orders[0], b.ID); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = db.Snapshot()
+	if !snap.Orders[0].IsFullyShipped() || snap.Orders[0].CompletedAt == nil {
+		t.Fatalf("expected fully shipped and completed")
+	}
+
+	moved, err := db.CompleteLinkedCards(order.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved != 1 {
+		t.Fatalf("expected 1 linked card moved to done, got %d", moved)
+	}
+}
+
+func TestLegacySwiftBackupDecodeAndRestore(t *testing.T) {
+	db, _ := openTempDB(t)
+	snap, _ := db.Snapshot()
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := domain.DecodeBackupJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Restore(decoded, true); err != nil {
+		t.Fatalf("restore failed: %v", err)
+	}
+
+	// Also verify Swift Apple Reference Date numeric timestamps decode cleanly
+	swiftJSON := `{
+		"boards": [{"id":"B1","name":"主看板","order":0,"created":790000000,"archiveDays":30,"kind":"sample"}],
+		"defaultBoardID":"B1",
+		"stages": [{"id":"S1","boardID":"B1","name":"已完成","order":0,"done":true}],
+		"cards": [{"id":"C1","boardID":"B1","stageID":"S1","title":"旧备份卡片","client":"甲","brand":"","priority":"medium","tags":[],"notes":"","archived":false,"order":0,"created":790000000,"updated":790000001,"items":[],"files":[],"linkedSampleCardIDs":[]}]
+	}`
+	legacySnap, err := domain.DecodeBackupJSON([]byte(swiftJSON))
+	if err != nil {
+		t.Fatalf("legacy swift backup decode failed: %v", err)
+	}
+	if err := db.Restore(legacySnap, false); err != nil {
+		t.Fatalf("legacy swift restore failed: %v", err)
+	}
+	after, _ := db.Snapshot()
+	if len(after.Cards) != 1 || after.Cards[0].Title != "旧备份卡片" {
+		t.Fatalf("unexpected restored cards: %+v", after.Cards)
+	}
+}

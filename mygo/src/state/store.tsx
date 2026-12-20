@@ -1,0 +1,787 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  cadenceAPI,
+  desktopAPI,
+  setRemoteServerURL,
+  subscribeDataChanges,
+  subscribeDesktopEvents,
+  type Board,
+  type BoardKind,
+  type Card,
+  type DesktopInfo,
+  type OrderItem,
+  type Preferences,
+  type ProductionOrder,
+  type Snapshot,
+  type Stage,
+} from "../api/client";
+import { parseQty } from "../utils/format";
+
+export type AppSection = "boards" | "orders";
+export type SettingsPage = "general" | "ai" | "boards" | "notifications";
+
+export interface ArchiveFilters {
+  stageID?: string;
+  query: string;
+  client: string;
+  brand: string;
+  tag: string;
+}
+
+export type NamingState =
+  | { kind: "board"; board: Board | null }
+  | { kind: "stage"; boardID: string; stage: Stage | null };
+
+export type OrderDialogState =
+  | { kind: "upload"; initialFile?: File }
+  | { kind: "header"; order: ProductionOrder | null }
+  | { kind: "item"; order: ProductionOrder; item: OrderItem | null }
+  | { kind: "bulk"; order: ProductionOrder }
+  | { kind: "shipmentImport"; order: ProductionOrder }
+  | { kind: "logs"; orderID: string }
+  | { kind: "batches"; orderID: string }
+  | { kind: "archive" };
+
+export interface ConfirmOptions {
+  title: string;
+  message?: string;
+  confirmLabel: string;
+  destructive?: boolean;
+  secondaryLabel?: string;
+  cancelLabel?: string;
+}
+
+const emptySnapshot: Snapshot = {
+  boards: [],
+  stages: [],
+  cards: [],
+  orders: [],
+  batches: [],
+  templates: [],
+};
+
+const defaultPrefs: Preferences = {
+  aiImportEnabled: true,
+  deepSeekBaseURL: "https://api.deepseek.com",
+  deepSeekModel: "deepseek-chat",
+  appearance: "system",
+  defaultSection: "boards",
+  globalHotkeyEnabled: true,
+  showMenuBarExtra: true,
+  notificationsEnabled: true,
+  reminderLeadDays: 0,
+  menuBarUpcomingDays: 7,
+  sidebarVisible: true,
+  stageSorts: {},
+  serverURL: "",
+};
+
+interface StoreContextValue {
+  data: Snapshot;
+  preferences: Preferences;
+  desktopInfo: DesktopInfo;
+  loading: boolean;
+  error: string | null;
+  setError: (msg: string | null) => void;
+  notice: string | null;
+  showNotice: (msg: string) => void;
+
+  section: AppSection;
+  setSection: (s: AppSection) => void;
+  showingSettings: boolean;
+  setShowingSettings: (v: boolean) => void;
+  settingsPage: SettingsPage;
+  setSettingsPage: (p: SettingsPage) => void;
+  settingsBoardID: string;
+  setSettingsBoardID: (id: string) => void;
+  openSettings: (board?: Board | null, page?: SettingsPage) => void;
+
+  sidebarVisible: boolean;
+  toggleSidebar: () => void;
+
+  boards: Board[];
+  board: Board | undefined;
+  selectedBoardID: string;
+  selectBoard: (board: Board) => void;
+  stages: Stage[];
+  activeCards: Card[];
+  archivedCards: Card[];
+  isLastProductionBoard: (b: Board) => boolean;
+  isOnlyDoneStage: (s: Stage) => boolean;
+
+  activeOrders: ProductionOrder[];
+  archivedOrders: ProductionOrder[];
+  selectedOrder: ProductionOrder | undefined;
+  selectedOrderID: string | null;
+  selectOrder: (id: string) => void;
+  returnOrderID: string | null;
+  setReturnOrderID: (id: string | null) => void;
+  returnToOrder: () => void;
+
+  editorCard: Card | null;
+  setEditorCard: (c: Card | null) => void;
+  openCard: (card: Card) => void;
+  archiveDialog: ArchiveFilters | null;
+  setArchiveDialog: (f: ArchiveFilters | null) => void;
+  namingDialog: NamingState | null;
+  setNamingDialog: (n: NamingState | null) => void;
+  orderDialog: OrderDialogState | null;
+  setOrderDialog: (d: OrderDialogState | null) => void;
+  quickCaptureOpen: boolean;
+  setQuickCaptureOpen: (v: boolean) => void;
+
+  confirm: (opts: ConfirmOptions) => Promise<"confirm" | "secondary" | "cancel">;
+  confirmState: { opts: ConfirmOptions; resolve: (r: "confirm" | "secondary" | "cancel") => void } | null;
+  resolveConfirm: (r: "confirm" | "secondary" | "cancel") => void;
+
+  fireworkStage: { stageID: string; start: number } | null;
+  triggerFirework: (stageID: string) => void;
+
+  // Actions
+  refresh: () => Promise<void>;
+  updatePreferences: (patch: Partial<Preferences>) => Promise<void>;
+  reconnectTransport: (serverURL: string) => Promise<void>;
+  createBoard: (name: string, kind?: BoardKind) => Promise<boolean>;
+  renameBoard: (boardID: string, name: string) => Promise<boolean>;
+  setDefaultBoard: (boardID: string) => Promise<boolean>;
+  deleteBoard: (board: Board) => Promise<boolean>;
+  setArchiveDays: (boardID: string, days: number) => Promise<boolean>;
+  saveStage: (stage: Stage) => Promise<boolean>;
+  deleteStage: (stage: Stage) => Promise<boolean>;
+  saveCardDraft: (card: Card, isNew: boolean, deleting?: boolean) => Promise<boolean>;
+  quickCreateCard: (boardID: string, stageID: string, title: string) => Promise<boolean>;
+  moveOrArchiveCard: (card: Card, opts: { stageID?: string; archived?: boolean }) => Promise<boolean>;
+  deleteCard: (card: Card) => Promise<boolean>;
+  removeClient: (name: string) => Promise<boolean>;
+  removeBrand: (name: string) => Promise<boolean>;
+  removeTag: (name: string) => Promise<boolean>;
+
+  saveOrder: (order: ProductionOrder, isNew: boolean, generate?: boolean) => Promise<boolean>;
+  archiveOrder: (order: ProductionOrder, restore?: boolean) => Promise<boolean>;
+  deleteOrder: (order: ProductionOrder) => Promise<boolean>;
+  saveOrderItem: (order: ProductionOrder, item: OrderItem, deleting?: boolean) => Promise<boolean>;
+  recordProduction: (order: ProductionOrder, values: Record<string, string>) => Promise<boolean>;
+  undoProduction: (logID: string) => Promise<boolean>;
+  shipStock: (order: ProductionOrder, itemID: string) => Promise<boolean>;
+  undoShipment: (batchID: string, order: ProductionOrder) => Promise<boolean>;
+  linkCardToOrder: (cardID: string, orderID: string, remove?: boolean) => Promise<boolean>;
+  generateCardForOrder: (order: ProductionOrder) => Promise<boolean>;
+  completeLinkedCards: (orderID: string) => Promise<boolean>;
+  applySnapshot: (snap: Snapshot) => void;
+
+  exportBackup: () => Promise<void>;
+  importBackup: () => Promise<void>;
+}
+
+const StoreContext = createContext<StoreContextValue | null>(null);
+
+export function StoreProvider({ children }: { children: React.ReactNode }) {
+  const [data, setData] = useState<Snapshot>(emptySnapshot);
+  const [preferences, setPreferences] = useState<Preferences>(defaultPrefs);
+  const [desktopInfo, setDesktopInfo] = useState<DesktopInfo>({
+    os: "web",
+    arch: "browser",
+    version: "2.0.0",
+    isDesktop: false,
+    hotkeyAvailable: false,
+    openAtLogin: false,
+    dbPath: "",
+  });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<number | null>(null);
+
+  const [section, setSectionState] = useState<AppSection>("boards");
+  const [showingSettings, setShowingSettings] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("general");
+  const [settingsBoardID, setSettingsBoardID] = useState("");
+  const [selection, setSelection] = useState<string | null>(null);
+  const [selectedOrderID, setSelectedOrderID] = useState<string | null>(null);
+  const [returnOrderID, setReturnOrderID] = useState<string | null>(null);
+
+  const [editorCard, setEditorCard] = useState<Card | null>(null);
+  const [archiveDialog, setArchiveDialog] = useState<ArchiveFilters | null>(null);
+  const [namingDialog, setNamingDialog] = useState<NamingState | null>(null);
+  const [orderDialog, setOrderDialog] = useState<OrderDialogState | null>(null);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+
+  const [confirmState, setConfirmState] = useState<{
+    opts: ConfirmOptions;
+    resolve: (r: "confirm" | "secondary" | "cancel") => void;
+  } | null>(null);
+
+  const [fireworkStage, setFireworkStage] = useState<{ stageID: string; start: number } | null>(null);
+  const [transportTick, setTransportTick] = useState(0);
+
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 2600);
+  }, []);
+
+  const confirm = useCallback((opts: ConfirmOptions) => {
+    return new Promise<"confirm" | "secondary" | "cancel">((resolve) => {
+      setConfirmState({ opts, resolve });
+    });
+  }, []);
+
+  const resolveConfirm = useCallback((r: "confirm" | "secondary" | "cancel") => {
+    setConfirmState((cur) => {
+      cur?.resolve(r);
+      return null;
+    });
+  }, []);
+
+  const triggerFirework = useCallback((stageID: string) => {
+    const start = performance.now();
+    setFireworkStage({ stageID, start });
+    window.setTimeout(() => {
+      setFireworkStage((cur) => (cur?.start === start ? null : cur));
+    }, 2300);
+  }, []);
+
+  const applySnapshot = useCallback((snap: Snapshot) => {
+    setData(snap);
+    setSelection((prev) => {
+      if (prev && snap.boards.some((b) => b.id === prev)) return prev;
+      if (snap.defaultBoardID && snap.boards.some((b) => b.id === snap.defaultBoardID)) {
+        return snap.defaultBoardID;
+      }
+      return snap.boards[0]?.id ?? null;
+    });
+    setSelectedOrderID((prev) => {
+      const active = snap.orders.filter((o) => !o.archived);
+      if (prev && active.some((o) => o.id === prev)) return prev;
+      return active[0]?.id ?? null;
+    });
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await cadenceAPI.getSnapshot();
+      applySnapshot(res.snapshot);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [applySnapshot]);
+
+  // Initial load
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const [snapRes, p, info] = await Promise.all([
+          cadenceAPI.getSnapshot(),
+          cadenceAPI.getPreferences(),
+          desktopAPI.info(),
+        ]);
+        if (cancelled) return;
+        applySnapshot(snapRes.snapshot);
+        setPreferences(p);
+        setDesktopInfo(info);
+        setSectionState(p.defaultSection === "orders" ? "orders" : "boards");
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [applySnapshot, transportTick]);
+
+  // Live change events (MyGo IPC or SSE)
+  useEffect(() => {
+    return subscribeDataChanges(() => {
+      void refresh();
+    });
+  }, [refresh, transportTick]);
+
+  // Desktop events (Global hotkey quick capture, ⌘, settings)
+  useEffect(() => {
+    return subscribeDesktopEvents({
+      onQuickCapture: () => setQuickCaptureOpen(true),
+      onOpenSettings: (page) => {
+        setSettingsPage((page as SettingsPage) || "general");
+        setShowingSettings(true);
+      },
+    });
+  }, []);
+
+  // Apply appearance theme (light / dark / system)
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark =
+        preferences.appearance === "dark" ||
+        (preferences.appearance === "system" && mq.matches);
+      document.documentElement.classList.toggle("dark", dark);
+    };
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, [preferences.appearance]);
+
+  const setSection = useCallback((s: AppSection) => {
+    setSectionState(s);
+    setShowingSettings(false);
+  }, []);
+
+  const openSettings = useCallback((board?: Board | null, page?: SettingsPage) => {
+    setSettingsPage(page ?? (board ? "boards" : "general"));
+    setSettingsBoardID(board?.id ?? "");
+    setShowingSettings(true);
+  }, []);
+
+  const updatePreferences = useCallback(
+    async (patch: Partial<Preferences>) => {
+      const next = { ...preferences, ...patch };
+      setPreferences(next);
+      try {
+        const saved = await cadenceAPI.savePreferences(next);
+        setPreferences(saved);
+        const info = await desktopAPI.applyDesktopSettings(saved);
+        setDesktopInfo(info);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [preferences]
+  );
+
+  const reconnectTransport = useCallback(async (serverURL: string) => {
+    setRemoteServerURL(serverURL);
+    setTransportTick((t) => t + 1);
+    showNotice(serverURL ? `已切换至线上服务端：${serverURL}` : "已切换回本机模式");
+  }, [showNotice]);
+
+  const toggleSidebar = useCallback(() => {
+    void updatePreferences({ sidebarVisible: !preferences.sidebarVisible });
+  }, [preferences.sidebarVisible, updatePreferences]);
+
+  const boards = data.boards;
+  const board = useMemo(
+    () =>
+      boards.find((b) => b.id === selection) ??
+      boards.find((b) => b.id === data.defaultBoardID) ??
+      boards[0],
+    [boards, selection, data.defaultBoardID]
+  );
+  const selectedBoardID = board?.id ?? "";
+
+  const selectBoard = useCallback((b: Board) => {
+    setSectionState("boards");
+    setShowingSettings(false);
+    setSelection(b.id);
+  }, []);
+
+  const stages = useMemo(
+    () => data.stages.filter((s) => s.boardID === selectedBoardID),
+    [data.stages, selectedBoardID]
+  );
+  const activeCards = useMemo(
+    () => data.cards.filter((c) => c.boardID === selectedBoardID && !c.archived),
+    [data.cards, selectedBoardID]
+  );
+  const archivedCards = useMemo(
+    () => data.cards.filter((c) => c.boardID === selectedBoardID && c.archived),
+    [data.cards, selectedBoardID]
+  );
+
+  const isLastProductionBoard = useCallback(
+    (b: Board) => b.kind === "production" && !boards.some((x) => x.kind === "production" && x.id !== b.id),
+    [boards]
+  );
+
+  const isOnlyDoneStage = useCallback(
+    (st: Stage) => st.done && !data.stages.some((x) => x.boardID === st.boardID && x.done && x.id !== st.id),
+    [data.stages]
+  );
+
+  const activeOrders = useMemo(() => data.orders.filter((o) => !o.archived), [data.orders]);
+  const archivedOrders = useMemo(() => data.orders.filter((o) => o.archived), [data.orders]);
+  const selectedOrder = useMemo(
+    () => activeOrders.find((o) => o.id === selectedOrderID) ?? activeOrders[0],
+    [activeOrders, selectedOrderID]
+  );
+
+  const selectOrder = useCallback((id: string) => {
+    setSectionState("orders");
+    setShowingSettings(false);
+    setSelectedOrderID(id);
+  }, []);
+
+  const returnToOrder = useCallback(() => {
+    if (!returnOrderID) return;
+    const id = returnOrderID;
+    setReturnOrderID(null);
+    setSectionState("orders");
+    setShowingSettings(false);
+    const exists = activeOrders.find((o) => o.id === id);
+    setSelectedOrderID(exists?.id ?? activeOrders[0]?.id ?? null);
+  }, [returnOrderID, activeOrders]);
+
+  const openCard = useCallback(
+    (target: Card) => {
+      const current = data.cards.find((c) => c.id === target.id);
+      const b = current ? data.boards.find((x) => x.id === current.boardID) : undefined;
+      if (!current || !b) {
+        setError("该卡片已不存在。");
+        return;
+      }
+      if (section === "orders") setReturnOrderID(selectedOrder?.id ?? null);
+      selectBoard(b);
+      setEditorCard(current);
+    },
+    [data.cards, data.boards, section, selectedOrder, selectBoard]
+  );
+
+  // Mutations helper
+  const runMutation = useCallback(
+    async (fn: () => Promise<Snapshot>): Promise<boolean> => {
+      try {
+        const snap = await fn();
+        applySnapshot(snap);
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return false;
+      }
+    },
+    [applySnapshot]
+  );
+
+  const createBoard = useCallback(
+    async (name: string, kind: BoardKind = "custom") => {
+      try {
+        const created = await cadenceAPI.createBoard({ name, kind });
+        const snap = await cadenceAPI.getSnapshot();
+        applySnapshot(snap.snapshot);
+        selectBoard(created);
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return false;
+      }
+    },
+    [applySnapshot, selectBoard]
+  );
+
+  const renameBoard = useCallback(
+    (boardID: string, name: string) => runMutation(() => cadenceAPI.renameBoard(boardID, name)),
+    [runMutation]
+  );
+
+  const setDefaultBoard = useCallback(
+    (boardID: string) => runMutation(() => cadenceAPI.setDefaultBoard(boardID)),
+    [runMutation]
+  );
+
+  const deleteBoard = useCallback(
+    async (b: Board) => {
+      if (isLastProductionBoard(b)) {
+        setError("请至少保留一个量产看板。");
+        return false;
+      }
+      const count = data.cards.filter((c) => c.boardID === b.id).length;
+      const ans = await confirm({
+        title: `永久删除看板「${b.name}」？`,
+        message: `将删除全部阶段和 ${count} 个订单（含归档），无法撤销。关联的本地文件将保留。`,
+        confirmLabel: "永久删除",
+        destructive: true,
+      });
+      if (ans !== "confirm") return false;
+      return runMutation(() => cadenceAPI.removeBoard(b.id));
+    },
+    [isLastProductionBoard, data.cards, confirm, runMutation]
+  );
+
+  const setArchiveDays = useCallback(
+    (boardID: string, days: number) => runMutation(() => cadenceAPI.setArchiveDays(boardID, days)),
+    [runMutation]
+  );
+
+  const saveStage = useCallback(
+    (st: Stage) => runMutation(() => cadenceAPI.saveStage(st)),
+    [runMutation]
+  );
+
+  const deleteStage = useCallback(
+    async (st: Stage) => {
+      const ans = await confirm({
+        title: `删除阶段「${st.name}」？`,
+        message: "此操作无法撤销。",
+        confirmLabel: "删除",
+        destructive: true,
+      });
+      if (ans !== "confirm") return false;
+      return runMutation(() => cadenceAPI.removeStage(st));
+    },
+    [confirm, runMutation]
+  );
+
+  const saveCardDraft = useCallback(
+    (card: Card, isNew: boolean, deleting = false) =>
+      runMutation(() => cadenceAPI.applyCardDraft({ card, isNew, deleting })),
+    [runMutation]
+  );
+
+  const quickCreateCard = useCallback(
+    (boardID: string, stageID: string, title: string) =>
+      runMutation(() => cadenceAPI.quickCreateCard(boardID, stageID, title)),
+    [runMutation]
+  );
+
+  const moveOrArchiveCard = useCallback(
+    (card: Card, opts: { stageID?: string; archived?: boolean }) =>
+      runMutation(() => cadenceAPI.updateCardQuick({ card, ...opts })),
+    [runMutation]
+  );
+
+  const deleteCard = useCallback(
+    async (card: Card) => {
+      const ans = await confirm({
+        title: `永久删除「${card.title}」？`,
+        message: "此操作无法撤销。关联的本地文件将保留。",
+        confirmLabel: "永久删除",
+        destructive: true,
+      });
+      if (ans !== "confirm") return false;
+      return runMutation(() => cadenceAPI.applyCardDraft({ card, isNew: false, deleting: true }));
+    },
+    [confirm, runMutation]
+  );
+
+  const removeClient = useCallback(
+    (name: string) => runMutation(() => cadenceAPI.removeClient(name)),
+    [runMutation]
+  );
+  const removeBrand = useCallback(
+    (name: string) => runMutation(() => cadenceAPI.removeBrand(name)),
+    [runMutation]
+  );
+  const removeTag = useCallback(
+    (name: string) => runMutation(() => cadenceAPI.removeTag(name)),
+    [runMutation]
+  );
+
+  const saveOrder = useCallback(
+    (order: ProductionOrder, isNew: boolean, generate = false) =>
+      runMutation(() => cadenceAPI.saveOrder({ order, isNew, generate })),
+    [runMutation]
+  );
+
+  const archiveOrder = useCallback(
+    async (order: ProductionOrder, restore = false) => {
+      const copy: ProductionOrder = {
+        ...order,
+        archived: !restore,
+        autoArchived: false,
+        restoredAt: restore ? new Date().toISOString() : undefined,
+      };
+      const ok = await runMutation(() => cadenceAPI.saveOrder({ order: copy, isNew: false, generate: false }));
+      if (ok && restore) {
+        selectOrder(order.id);
+        setOrderDialog(null);
+      }
+      return ok;
+    },
+    [runMutation, selectOrder]
+  );
+
+  const deleteOrder = useCallback(
+    (order: ProductionOrder) => runMutation(() => cadenceAPI.deleteOrder(order)),
+    [runMutation]
+  );
+
+  const saveOrderItem = useCallback(
+    (order: ProductionOrder, item: OrderItem, deleting = false) =>
+      runMutation(() => cadenceAPI.saveOrderItem({ order, item, deleting })),
+    [runMutation]
+  );
+
+  const recordProduction = useCallback(
+    async (order: ProductionOrder, values: Record<string, string>) => {
+      const quantities: Record<string, number> = {};
+      for (const [id, text] of Object.entries(values)) {
+        if (!text.trim()) continue;
+        const amount = parseQty(text);
+        if (amount === null) {
+          setError("请填写有效的产量。");
+          return false;
+        }
+        if (amount !== 0) quantities[id] = amount;
+      }
+      return runMutation(() => cadenceAPI.produce({ orderID: order.id, quantities }));
+    },
+    [runMutation]
+  );
+
+  const undoProduction = useCallback(
+    (logID: string) => runMutation(() => cadenceAPI.undoProduction(logID)),
+    [runMutation]
+  );
+
+  const shipStock = useCallback(
+    (order: ProductionOrder, itemID: string) =>
+      runMutation(() => cadenceAPI.shipStock({ order, itemID })),
+    [runMutation]
+  );
+
+  const undoShipment = useCallback(
+    (batchID: string, order: ProductionOrder) =>
+      runMutation(() => cadenceAPI.undoShipment({ batchID, order })),
+    [runMutation]
+  );
+
+  const linkCardToOrder = useCallback(
+    (cardID: string, orderID: string, remove = false) =>
+      runMutation(() => cadenceAPI.linkCard({ cardID, orderID, remove })),
+    [runMutation]
+  );
+
+  const generateCardForOrder = useCallback(
+    (order: ProductionOrder) => runMutation(() => cadenceAPI.generateCard(order)),
+    [runMutation]
+  );
+
+  const completeLinkedCards = useCallback(
+    async (orderID: string) => {
+      try {
+        const res = await cadenceAPI.completeLinkedCards(orderID);
+        applySnapshot(res.snapshot);
+        if (res.moved > 0) showNotice(`已将 ${res.moved} 张关联量产卡移入已完成`);
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return false;
+      }
+    },
+    [applySnapshot, showNotice]
+  );
+
+  const exportBackup = useCallback(async () => {
+    try {
+      const path = await desktopAPI.exportBackupDialog();
+      if (path) showNotice("备份已导出");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [showNotice]);
+
+  const importBackup = useCallback(async () => {
+    try {
+      const rawJSON = await desktopAPI.pickBackupJSON();
+      if (!rawJSON) return;
+      const ans = await confirm({
+        title: "恢复备份并覆盖当前看板及订单数据？",
+        message: "恢复前会自动将当前数据库备份到同目录的 cadence.sqlite.bak，替换上一次备份。",
+        confirmLabel: "覆盖并恢复",
+        destructive: true,
+      });
+      if (ans !== "confirm") return;
+      const snap = await cadenceAPI.restoreBackupJSON({ rawJSON, keepingBackup: true });
+      applySnapshot(snap);
+      showNotice("备份恢复成功");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [confirm, applySnapshot, showNotice]);
+
+  const value: StoreContextValue = {
+    data,
+    preferences,
+    desktopInfo,
+    loading,
+    error,
+    setError,
+    notice,
+    showNotice,
+    section,
+    setSection,
+    showingSettings,
+    setShowingSettings,
+    settingsPage,
+    setSettingsPage,
+    settingsBoardID,
+    setSettingsBoardID,
+    openSettings,
+    sidebarVisible: preferences.sidebarVisible,
+    toggleSidebar,
+    boards,
+    board,
+    selectedBoardID,
+    selectBoard,
+    stages,
+    activeCards,
+    archivedCards,
+    isLastProductionBoard,
+    isOnlyDoneStage,
+    activeOrders,
+    archivedOrders,
+    selectedOrder,
+    selectedOrderID,
+    selectOrder,
+    returnOrderID,
+    setReturnOrderID,
+    returnToOrder,
+    editorCard,
+    setEditorCard,
+    openCard,
+    archiveDialog,
+    setArchiveDialog,
+    namingDialog,
+    setNamingDialog,
+    orderDialog,
+    setOrderDialog,
+    quickCaptureOpen,
+    setQuickCaptureOpen,
+    confirm,
+    confirmState,
+    resolveConfirm,
+    fireworkStage,
+    triggerFirework,
+    refresh,
+    updatePreferences,
+    reconnectTransport,
+    createBoard,
+    renameBoard,
+    setDefaultBoard,
+    deleteBoard,
+    setArchiveDays,
+    saveStage,
+    deleteStage,
+    saveCardDraft,
+    quickCreateCard,
+    moveOrArchiveCard,
+    deleteCard,
+    removeClient,
+    removeBrand,
+    removeTag,
+    saveOrder,
+    archiveOrder,
+    deleteOrder,
+    saveOrderItem,
+    recordProduction,
+    undoProduction,
+    shipStock,
+    undoShipment,
+    linkCardToOrder,
+    generateCardForOrder,
+    completeLinkedCards,
+    applySnapshot,
+    exportBackup,
+    importBackup,
+  };
+
+  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+}
+
+export function useStore(): StoreContextValue {
+  const ctx = useContext(StoreContext);
+  if (!ctx) throw new Error("useStore must be used inside StoreProvider");
+  return ctx;
+}

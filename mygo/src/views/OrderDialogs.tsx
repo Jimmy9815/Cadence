@@ -1,0 +1,642 @@
+import React, { useMemo, useState } from "react";
+import { Package } from "lucide-react";
+import type { OrderItem, ProductionOrder } from "../api/client";
+import { useStore, type OrderDialogState } from "../state/store";
+import { BoardDialog } from "../components/BoardDialog";
+import { BoardDatePicker } from "../components/BoardDatePicker";
+import { NamePicker } from "../components/NamePicker";
+import { Badge, BoardButton, DialogInput } from "../components/Controls";
+import {
+  ClientBrandDirectory,
+  formatDateTime,
+  formatQty,
+  inputQty,
+  itemPending,
+  itemProductionError,
+  itemShipped,
+  itemTitle,
+  newEmptyOrder,
+  newEmptyOrderItem,
+  orderMetrics,
+  orderPercent,
+  parseQty,
+} from "../utils/format";
+import { OrderImportSheet } from "./OrderImportSheet";
+import { ShipmentImportSheet } from "./ShipmentImportSheet";
+
+function FieldGroup({
+  label,
+  required,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5 min-w-0">
+      <label className="text-[11.5px] font-medium text-[var(--text-secondary)] flex items-center gap-0.5">
+        <span>{label}</span>
+        {required && <span className="text-red-500 font-semibold">*</span>}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+export function OrderHeaderFields({
+  order,
+  onChange,
+  disabled = false,
+}: {
+  order: ProductionOrder;
+  onChange: (next: ProductionOrder) => void;
+  disabled?: boolean;
+}) {
+  const store = useStore();
+  const directory = useMemo(
+    () => new ClientBrandDirectory(store.data.cards, store.data.orders),
+    [store.data.cards, store.data.orders]
+  );
+
+  const handleClientChange = (name: string) => {
+    if (name === order.client) return;
+    const keepBrand = name.trim() !== "" && directory.brands(name).includes(order.brand.trim());
+    onChange({ ...order, client: name, brand: keepBrand ? order.brand : "" });
+  };
+
+  return (
+    <div className={`flex flex-col gap-3 ${disabled ? "opacity-55 pointer-events-none" : ""}`}>
+      <div className="grid grid-cols-2 gap-3">
+        <FieldGroup label="订单名称" required>
+          <DialogInput
+            value={order.po}
+            onChange={(e) => onChange({ ...order, po: e.target.value })}
+            placeholder="例如 PO-2026-001"
+          />
+        </FieldGroup>
+        <FieldGroup label="客户">
+          <NamePicker
+            label="客户"
+            value={order.client}
+            onChange={handleClientChange}
+            names={directory.clients}
+          />
+        </FieldGroup>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <FieldGroup label="品牌">
+          <NamePicker
+            label="品牌"
+            value={order.brand}
+            onChange={(brand) => onChange({ ...order, brand })}
+            names={directory.brands(order.client)}
+            requiresClient={!order.client.trim()}
+          />
+        </FieldGroup>
+        <FieldGroup label="交期">
+          <BoardDatePicker
+            value={order.due}
+            onChange={(due) => onChange({ ...order, due })}
+          />
+        </FieldGroup>
+      </div>
+    </div>
+  );
+}
+
+export function OrderDialogsHost({ dialog }: { dialog: OrderDialogState }) {
+  const store = useStore();
+  const close = () => store.setOrderDialog(null);
+
+  switch (dialog.kind) {
+    case "upload":
+      return <OrderImportSheet initialFile={dialog.initialFile} onClose={close} />;
+    case "shipmentImport":
+      return <ShipmentImportSheet order={dialog.order} onClose={close} />;
+    case "header":
+      return <OrderHeaderEditor original={dialog.order} onClose={close} />;
+    case "item":
+      return <OrderItemEditor order={dialog.order} original={dialog.item} onClose={close} />;
+    case "bulk":
+      return <BulkProductionDialog order={dialog.order} onClose={close} />;
+    case "logs":
+      return <OrderLogsDialog orderID={dialog.orderID} onClose={close} />;
+    case "batches":
+      return <OrderBatchesDialog orderID={dialog.orderID} onClose={close} />;
+    case "archive":
+      return <ArchivedOrdersDialog onClose={close} />;
+  }
+}
+
+function OrderHeaderEditor({
+  original,
+  onClose,
+}: {
+  original: ProductionOrder | null;
+  onClose: () => void;
+}) {
+  const store = useStore();
+  const [initial] = useState<ProductionOrder>(() =>
+    original ? structuredClone(original) : newEmptyOrder()
+  );
+  const [draft, setDraft] = useState<ProductionOrder>(() => structuredClone(initial));
+
+  const valid = draft.po.trim() !== "";
+  const changed = JSON.stringify(draft) !== JSON.stringify(initial);
+
+  const save = async () => {
+    if (!valid) return;
+    if (await store.saveOrder(draft, original === null, false)) {
+      store.selectOrder(draft.id);
+      onClose();
+    }
+  };
+
+  return (
+    <BoardDialog
+      changed={changed}
+      canSave={valid}
+      onSave={() => void save()}
+      onClose={onClose}
+      widthClass="w-[540px]"
+    >
+      <div className="p-5 flex flex-col gap-4">
+        <div>
+          <h3 className="text-[15px] font-semibold">
+            {original === null ? "新建空白订单" : "编辑订单信息"}
+          </h3>
+          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+            填写订单名称、客户、品牌与交期，方便在侧边栏与看板中联动追踪
+          </p>
+        </div>
+
+        <OrderHeaderFields order={draft} onChange={setDraft} />
+
+        <FieldGroup label="订单备注">
+          <textarea
+            value={draft.notes}
+            onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+            rows={4}
+            placeholder="补充交货要求、包装说明或其他注意事项…"
+            className="w-full rounded-[7px] bg-[var(--bg-surface-subtle)] p-2.5 text-[12.5px] outline-none border border-transparent focus:border-[var(--accent)]/60 resize-none"
+          />
+        </FieldGroup>
+
+        <div className="flex justify-end gap-2">
+          <BoardButton onClick={onClose}>取消</BoardButton>
+          <BoardButton primary disabled={!valid} onClick={() => void save()}>
+            保存
+          </BoardButton>
+        </div>
+      </div>
+    </BoardDialog>
+  );
+}
+
+function OrderItemEditor({
+  order,
+  original,
+  onClose,
+}: {
+  order: ProductionOrder;
+  original: OrderItem | null;
+  onClose: () => void;
+}) {
+  const store = useStore();
+  const [initial] = useState<OrderItem>(() =>
+    original ? structuredClone(original) : newEmptyOrderItem()
+  );
+  const [item, setItem] = useState<OrderItem>(() => structuredClone(initial));
+  const [quantity, setQuantity] = useState(() => (original ? inputQty(original.ordered) : ""));
+
+  const parsedQty = parseQty(quantity);
+  const valid =
+    parsedQty !== null && parsedQty > 0 && parsedQty >= item.produced && itemTitle(item) !== "";
+  const changed =
+    JSON.stringify(item) !== JSON.stringify(initial) ||
+    quantity !== (original ? inputQty(original.ordered) : "");
+
+  const save = async () => {
+    if (!valid || parsedQty === null) return;
+    if (await store.saveOrderItem(order, { ...item, ordered: parsedQty }, false)) {
+      onClose();
+    }
+  };
+
+  const remove = async () => {
+    const ans = await store.confirm({
+      title: "删除该明细？",
+      confirmLabel: "删除",
+      destructive: true,
+    });
+    if (ans !== "confirm") return;
+    if (await store.saveOrderItem(order, item, true)) {
+      onClose();
+    }
+  };
+
+  return (
+    <BoardDialog
+      changed={changed}
+      canSave={valid}
+      onSave={() => void save()}
+      onClose={onClose}
+      widthClass="w-[460px]"
+    >
+      <div className="p-5 flex flex-col gap-3.5">
+        <h3 className="text-[15px] font-semibold">{original ? "编辑明细" : "新增明细"}</h3>
+
+        <FieldGroup label="型号 / 品名">
+          <DialogInput
+            value={item.model}
+            onChange={(e) => setItem({ ...item, model: e.target.value })}
+            placeholder="例如 FX1 后胸壳"
+          />
+        </FieldGroup>
+
+        <div className="grid grid-cols-2 gap-3">
+          <FieldGroup label="料号">
+            <DialogInput
+              value={item.code}
+              onChange={(e) => setItem({ ...item, code: e.target.value })}
+              placeholder="ERP / 客户料号（选填）"
+            />
+          </FieldGroup>
+          <FieldGroup label="尺码 / 码数">
+            <DialogInput
+              value={item.size}
+              onChange={(e) => setItem({ ...item, size: e.target.value })}
+              placeholder="例如 SM/MD/LG 或全段共用"
+            />
+            {item.size.trim() === "" && (
+              <div className="flex items-center gap-1.5 text-[11.5px]">
+                <span className="text-orange-500">未匹配到尺码：</span>
+                <button
+                  type="button"
+                  onClick={() => setItem({ ...item, size: "全段共用" })}
+                  className="text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  全段共用
+                </button>
+              </div>
+            )}
+          </FieldGroup>
+        </div>
+
+        <FieldGroup label="颜色 / 材质说明">
+          <DialogInput
+            value={item.spec}
+            onChange={(e) => setItem({ ...item, spec: e.target.value })}
+            placeholder="颜色、厚度、工艺等，成品可留空"
+          />
+        </FieldGroup>
+
+        <div className="grid grid-cols-2 gap-3">
+          <FieldGroup label="订购数" required>
+            <DialogInput
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+              placeholder="0"
+            />
+            {quantity !== "" && (parsedQty === null || parsedQty <= 0 || parsedQty < item.produced) && (
+              <span className="text-[11.5px] text-red-500">
+                {parsedQty === null || parsedQty <= 0 ? "请输入有效正数" : "不能低于已制作数量"}
+              </span>
+            )}
+          </FieldGroup>
+          <FieldGroup label="单位">
+            <DialogInput
+              value={item.unit}
+              onChange={(e) => setItem({ ...item, unit: e.target.value })}
+              placeholder="双、件、套、PCS"
+            />
+          </FieldGroup>
+        </div>
+
+        <FieldGroup label="备注">
+          <DialogInput
+            value={item.notes}
+            onChange={(e) => setItem({ ...item, notes: e.target.value })}
+            placeholder="可选备注"
+          />
+        </FieldGroup>
+
+        {original && (
+          <div className="flex items-center gap-2 rounded-[7px] bg-[var(--bg-surface-subtle)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+            <span>
+              已制作 {formatQty(item.produced)} {item.unit}
+            </span>
+            <span>·</span>
+            <span>
+              已出货 {formatQty(itemShipped(item))} {item.unit}
+            </span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 pt-1">
+          {original && (
+            <BoardButton
+              danger
+              disabled={item.produced > 0}
+              title={item.produced > 0 ? "已有生产记录的明细不可删除" : "删除该明细"}
+              onClick={() => void remove()}
+            >
+              删除明细
+            </BoardButton>
+          )}
+          <div className="flex-1" />
+          <BoardButton onClick={onClose}>取消</BoardButton>
+          <BoardButton primary disabled={!valid} onClick={() => void save()}>
+            保存
+          </BoardButton>
+        </div>
+      </div>
+    </BoardDialog>
+  );
+}
+
+function BulkProductionDialog({
+  order,
+  onClose,
+}: {
+  order: ProductionOrder;
+  onClose: () => void;
+}) {
+  const store = useStore();
+  const [values, setValues] = useState<Record<string, string>>({});
+  const pending = order.items.filter((it) => it.produced < it.ordered);
+
+  const hasInput = Object.values(values).some((v) => v.trim() !== "");
+  const valid = useMemo(() => {
+    let hasPositive = false;
+    for (const it of order.items) {
+      const txt = values[it.id] ?? "";
+      if (!txt.trim()) continue;
+      if (itemProductionError(it, txt, true) !== null) return false;
+      const amt = parseQty(txt);
+      if (amt !== null && amt > 0) hasPositive = true;
+    }
+    return hasPositive;
+  }, [order.items, values]);
+
+  const save = async () => {
+    if (!valid) return;
+    if (await store.recordProduction(order, values)) onClose();
+  };
+
+  return (
+    <BoardDialog
+      changed={hasInput}
+      canSave={valid}
+      onSave={() => void save()}
+      onClose={onClose}
+      widthClass="w-[580px]"
+    >
+      <div className="p-5 flex flex-col gap-3.5">
+        <div>
+          <h3 className="text-[15px] font-semibold">批量录今日产量</h3>
+          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+            至少填写一项正数，留空或填 0 的条目会跳过
+          </p>
+        </div>
+
+        <div className="max-h-[340px] overflow-y-auto flex flex-col gap-2">
+          {pending.length === 0 ? (
+            <div className="py-10 text-center text-[13px] text-[var(--text-secondary)]">
+              本单所有明细均已生产完成
+            </div>
+          ) : (
+            pending.map((item) => {
+              const left = itemPending(item);
+              const err = itemProductionError(item, values[item.id] ?? "", true);
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2.5 rounded-[8px] bg-[var(--bg-surface-subtle)] px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px] font-medium truncate">{itemTitle(item)}</div>
+                    <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                      待产 {formatQty(left)} {item.unit}
+                    </div>
+                  </div>
+                  {err && <span className="text-[11.5px] text-red-500 shrink-0">{err}</span>}
+                  <BoardButton
+                    size="xs"
+                    onClick={() => setValues((v) => ({ ...v, [item.id]: inputQty(left) }))}
+                  >
+                    填满
+                  </BoardButton>
+                  <DialogInput
+                    value={values[item.id] ?? ""}
+                    onChange={(e) => setValues((v) => ({ ...v, [item.id]: e.target.value }))}
+                    placeholder="新增数量"
+                    className="!w-[104px] tabular-nums"
+                  />
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2">
+          <BoardButton onClick={onClose}>取消</BoardButton>
+          <BoardButton primary disabled={!valid} onClick={() => void save()}>
+            保存产量
+          </BoardButton>
+        </div>
+      </div>
+    </BoardDialog>
+  );
+}
+
+function ListDialogShell({
+  title,
+  subtitle,
+  empty,
+  emptyText,
+  onClose,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  empty: boolean;
+  emptyText: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <BoardDialog onClose={onClose} widthClass="w-[620px]">
+      <div className="p-5 flex flex-col gap-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-[15px] font-semibold">{title}</h3>
+            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{subtitle}</p>
+          </div>
+          <BoardButton size="sm" onClick={onClose}>
+            关闭
+          </BoardButton>
+        </div>
+        <div className="max-h-[360px] overflow-y-auto flex flex-col gap-2">
+          {empty ? (
+            <div className="py-10 text-center text-[13px] text-[var(--text-secondary)]">
+              {emptyText}
+            </div>
+          ) : (
+            children
+          )}
+        </div>
+      </div>
+    </BoardDialog>
+  );
+}
+
+function OrderLogsDialog({ orderID, onClose }: { orderID: string; onClose: () => void }) {
+  const store = useStore();
+  const order = store.data.orders.find((o) => o.id === orderID);
+  const logs = (order?.items ?? [])
+    .flatMap((item) => item.logs.map((log) => ({ item, log })))
+    .sort((a, b) => new Date(b.log.loggedAt).getTime() - new Date(a.log.loggedAt).getTime());
+
+  return (
+    <ListDialogShell
+      title="产量记录"
+      subtitle="按录入时间倒序显示，可单条撤销"
+      empty={logs.length === 0}
+      emptyText="暂无产量录入记录"
+      onClose={onClose}
+    >
+      {logs.map(({ item, log }) => (
+        <div
+          key={log.id}
+          className="flex items-center gap-2.5 rounded-[9px] bg-[var(--bg-surface-subtle)] px-3 py-2.5"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-medium truncate">{itemTitle(item)}</div>
+            <div className="text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+              {formatDateTime(log.loggedAt)}
+              {log.notes ? ` · ${log.notes}` : ""}
+            </div>
+          </div>
+          <Badge tone="blue">
+            +{formatQty(log.delta)} {item.unit}
+          </Badge>
+          <BoardButton size="xs" onClick={() => void store.undoProduction(log.id)}>
+            撤销
+          </BoardButton>
+        </div>
+      ))}
+    </ListDialogShell>
+  );
+}
+
+function OrderBatchesDialog({ orderID, onClose }: { orderID: string; onClose: () => void }) {
+  const store = useStore();
+  const order = store.data.orders.find((o) => o.id === orderID);
+  const batchIDs = order ? orderMetrics(order).batchIDs : new Set<string>();
+  const batches = store.data.batches.filter((b) => batchIDs.has(b.id));
+
+  return (
+    <ListDialogShell
+      title="出货批次"
+      subtitle="记录每次发出的现货明细"
+      empty={batches.length === 0}
+      emptyText="暂无出货批次记录"
+      onClose={onClose}
+    >
+      {batches.map((batch) => {
+        const detail = [batch.sourceName ?? "", batch.notes].filter((s) => s.trim()).join(" · ");
+        return (
+          <div
+            key={batch.id}
+            className="rounded-[9px] bg-[var(--bg-surface-subtle)] p-3 flex flex-col gap-2"
+          >
+            <div className="flex items-center gap-2">
+              <Package className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
+              <span className="text-[13px] font-semibold">{batch.number}</span>
+              <span className="flex-1" />
+              <span className="text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+                {formatDateTime(batch.shippedAt ?? batch.created)}
+              </span>
+              {order && (
+                <BoardButton size="xs" onClick={() => void store.undoShipment(batch.id, order)}>
+                  撤销
+                </BoardButton>
+              )}
+            </div>
+            {detail && (
+              <div className="text-[11.5px] text-[var(--text-secondary)] line-clamp-2">{detail}</div>
+            )}
+            <div className="flex flex-col gap-1">
+              {(order?.items ?? []).flatMap((item) =>
+                item.allocations
+                  .filter((a) => a.batchID === batch.id)
+                  .map((a) => (
+                    <div key={a.id} className="flex items-center justify-between text-[12px]">
+                      <span className="text-[var(--text-secondary)] truncate">{itemTitle(item)}</span>
+                      <span className="font-semibold tabular-nums shrink-0">
+                        {formatQty(a.quantity)} {item.unit}
+                      </span>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </ListDialogShell>
+  );
+}
+
+function ArchivedOrdersDialog({ onClose }: { onClose: () => void }) {
+  const store = useStore();
+
+  const handlePermanentDelete = async (order: ProductionOrder) => {
+    const ans = await store.confirm({
+      title: `永久删除「${order.po}」？`,
+      message: "订单明细、产量及出货记录将一起删除，无法撤销。",
+      confirmLabel: "永久删除",
+      destructive: true,
+    });
+    if (ans !== "confirm") return;
+    await store.deleteOrder(order);
+  };
+
+  return (
+    <ListDialogShell
+      title="订单归档库"
+      subtitle="已归档的订单可随时恢复到侧边栏"
+      empty={store.archivedOrders.length === 0}
+      emptyText="暂无已归档的订单"
+      onClose={onClose}
+    >
+      {store.archivedOrders.map((order) => {
+        const m = orderMetrics(order);
+        return (
+          <div
+            key={order.id}
+            className="flex items-center gap-2.5 rounded-[9px] bg-[var(--bg-surface-subtle)] px-3 py-2.5"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold truncate">{order.po}</span>
+                {order.client && <Badge tone="blue">{order.client}</Badge>}
+              </div>
+              <div className="text-[11.5px] text-[var(--text-secondary)] tabular-nums mt-0.5">
+                共 {order.items.length} 项 · 制作 {orderPercent(m.produced, m.total)} · 出货{" "}
+                {orderPercent(m.shipped, m.total)}
+              </div>
+            </div>
+            <BoardButton size="xs" onClick={() => void store.archiveOrder(order, true)}>
+              恢复到侧边栏
+            </BoardButton>
+            <BoardButton size="xs" danger onClick={() => void handlePermanentDelete(order)}>
+              永久删除
+            </BoardButton>
+          </div>
+        );
+      })}
+    </ListDialogShell>
+  );
+}
