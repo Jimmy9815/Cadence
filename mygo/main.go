@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"flag"
 	"fmt"
 	"log"
@@ -22,6 +23,9 @@ import (
 	"cadence/internal/store"
 	"github.com/egoist/mygo"
 )
+
+//go:embed resources/tray-icon.png
+var trayIconPNG []byte
 
 // Typed events pushed from Go to the webview frontend.
 var (
@@ -251,13 +255,15 @@ func (d *Desktop) configureTray(show bool) {
 		return
 	}
 	t, err := mygo.NewTray(mygo.TrayOptions{
-		ID:      "cadence-tray",
-		Title:   "Cadence",
-		ToolTip: "Cadence 订单看板",
+		ID:             "cadence-tray",
+		Icon:           trayIconPNG,
+		IconIsTemplate: true,
+		ToolTip:        "Cadence",
 	})
 	if err != nil {
 		return
 	}
+	t.SetAccessibilityLabel("Cadence")
 	d.tray = t
 }
 
@@ -303,10 +309,10 @@ func (d *Desktop) refreshTrayMenu() {
 			},
 		},
 		mygo.Separator(),
-		{Label: fmt.Sprintf("交期提醒 · %d 天内（%d 单）", p.MenuBarUpcomingDays, len(upcoming)), Disabled: true},
+		{Label: fmt.Sprintf("临期提醒 · %d 日内（%d）", p.MenuBarUpcomingDays, len(upcoming)), Disabled: true},
 	}
 	if len(upcoming) == 0 {
-		items = append(items, &mygo.MenuItem{Label: "暂无临期或逾期订单", Disabled: true})
+		items = append(items, &mygo.MenuItem{Label: "暂无临期事项", Disabled: true})
 	} else {
 		limit := len(upcoming)
 		if limit > 8 {

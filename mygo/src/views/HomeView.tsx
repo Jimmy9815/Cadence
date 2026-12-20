@@ -216,7 +216,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
     };
     const ok = await store.saveCardDraft(updated, false);
     if (ok) {
-      store.showNotice(item.done ? "已恢复待办项" : "已完成跟进项");
+      store.showNotice(item.done ? "已取消勾选" : "已勾选");
     }
   };
 
@@ -280,42 +280,44 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 {dateLine}
               </span>
             </div>
-            <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+            <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed tabular-nums">
               {home.kpis.overdueCount > 0 || home.kpis.dueTodayCount > 0 ? (
                 <>
-                  当前有{" "}
                   {home.kpis.overdueCount > 0 && (
-                    <span className="font-semibold text-red-500 tabular-nums">
+                    <span className="font-semibold text-red-500">
                       {home.kpis.overdueCount} 项逾期
                     </span>
                   )}
-                  {home.kpis.overdueCount > 0 && home.kpis.dueTodayCount > 0 && "、"}
+                  {home.kpis.overdueCount > 0 && home.kpis.dueTodayCount > 0 && (
+                    <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
+                  )}
                   {home.kpis.dueTodayCount > 0 && (
-                    <span className="font-semibold text-orange-500 tabular-nums">
+                    <span className="font-semibold text-orange-500">
                       {home.kpis.dueTodayCount} 项今日到期
                     </span>
                   )}
-                  ，共{" "}
-                  <span className="font-medium text-[var(--text-primary)] tabular-nums">
+                  <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
+                  <span className="font-medium text-[var(--text-primary)]">
                     {home.kpis.activeIncompleteCards}
                   </span>{" "}
-                  张卡片与{" "}
-                  <span className="font-medium text-[var(--text-primary)] tabular-nums">
+                  项在途
+                  <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
+                  <span className="font-medium text-[var(--text-primary)]">
                     {home.kpis.activeOrdersCount}
                   </span>{" "}
-                  笔量产单进行中
+                  笔在制订单
                 </>
               ) : home.kpis.activeIncompleteCards === 0 && home.kpis.activeOrdersCount === 0 ? (
-                "工作区已就绪 · 新建卡片或导入采购单开始跟踪交付"
+                "暂无在途事项 · 新建卡片或导入采购单"
               ) : (
                 <>
                   <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    交期节奏平稳
+                    交期受控
                   </span>
                   <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
-                  <span className="tabular-nums">
-                    {home.kpis.activeIncompleteCards} 张卡片与 {home.kpis.activeOrdersCount} 笔量产单推进中
+                  <span>
+                    {home.kpis.activeIncompleteCards} 项在途 · {home.kpis.activeOrdersCount} 笔在制订单
                   </span>
                 </>
               )}
@@ -346,7 +348,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                     setSearchOpen(true);
                     updateSearchPopoverPos();
                   }}
-                  placeholder="搜索卡片、PO、客户、料号…"
+                  placeholder="搜索卡片、PO、客户或料号"
                   className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
                 />
                 {search ? (
@@ -382,7 +384,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   >
                     {totalSearchHits === 0 ? (
                       <div className="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
-                        未找到与「{search.trim()}」匹配的卡片或订单
+                        未找到「{search.trim()}」相关记录
                       </div>
                     ) : (
                       <>
@@ -480,8 +482,8 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               disabled={!primaryShipmentOrder}
               title={
                 primaryShipmentOrder
-                  ? "导入出货明细表并自动分配到对应 PO"
-                  : "暂无进行中的量产订单"
+                  ? "导入出货明细并自动匹配 PO"
+                  : "暂无在制订单"
               }
               onClick={() => {
                 if (primaryShipmentOrder) {
@@ -531,7 +533,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   {(close) => (
                     <>
                       <div className="px-2 py-1 text-[11px] text-[var(--text-secondary)]">
-                        选择目标看板新建
+                        目标看板
                       </div>
                       {store.boards.map((b) => (
                         <PanelRow
@@ -575,7 +577,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 ? "orange"
                 : "green"
             }
-            hint="逾期与今日"
+            hint="风险监控"
           >
             <div className="flex items-baseline gap-2">
               <span
@@ -585,7 +587,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 {riskCount}
               </span>
               <span className="text-[12px] text-[var(--text-secondary)]">
-                {riskCount > 0 ? "项需优先处理" : "全部按期"}
+                {riskCount > 0 ? "项待处置" : "交期正常"}
               </span>
             </div>
             <div className="flex items-center gap-1.5 flex-wrap text-[11.5px] tabular-nums">
@@ -608,7 +610,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 今日 {home.kpis.dueTodayCount}
               </span>
               <span className="text-[var(--text-secondary)] pl-0.5">
-                {upcomingDays}天内 {home.kpis.upcomingCount}
+                {upcomingDays}日临期 {home.kpis.upcomingCount}
               </span>
             </div>
           </KpiCard>
@@ -618,16 +620,16 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
             onClick={() =>
               boardsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
             }
-            label="进行中卡片"
+            label="在途任务"
             icon={<Layers className="h-4 w-4" />}
             iconTone="blue"
-            hint={`跨 ${store.boards.length} 个看板`}
+            hint={`${store.boards.length} 个看板`}
           >
             <div className="flex items-baseline gap-2">
               <span className="text-[26px] font-bold tabular-nums leading-none tracking-tight">
                 {home.kpis.activeIncompleteCards}
               </span>
-              <span className="text-[12px] text-[var(--text-secondary)]">张活跃任务</span>
+              <span className="text-[12px] text-[var(--text-secondary)]">项</span>
             </div>
             <div className="flex items-center gap-2 text-[11.5px] tabular-nums text-[var(--text-secondary)]">
               <span
@@ -637,11 +639,11 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                     : ""
                 }
               >
-                高优/紧急 {home.kpis.urgentOrHighCards}
+                高优 {home.kpis.urgentOrHighCards}
               </span>
               <span className="text-[var(--text-tertiary)]">·</span>
               <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                近7天完成 {home.kpis.completedLast7Days}
+                近7日完成 {home.kpis.completedLast7Days}
               </span>
             </div>
           </KpiCard>
@@ -655,10 +657,10 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 store.setSection("orders");
               }
             }}
-            label="量产交付进度"
+            label="量产履约"
             icon={<ClipboardList className="h-4 w-4" />}
             iconTone="green"
-            hint={home.kpis.totalOrdered > 0 ? `总计 ${formatQty(home.kpis.totalOrdered)}` : "暂无明细"}
+            hint={home.kpis.totalOrdered > 0 ? `总订购 ${formatQty(home.kpis.totalOrdered)}` : "暂无明细"}
           >
             <div className="flex items-center gap-3">
               <div className="relative h-[46px] w-[46px] flex items-center justify-center shrink-0">
@@ -679,7 +681,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   <span className="text-[22px] font-bold tabular-nums leading-none">
                     {home.kpis.activeOrdersCount}
                   </span>
-                  <span className="text-[12px] text-[var(--text-secondary)]">笔活跃 PO</span>
+                  <span className="text-[12px] text-[var(--text-secondary)]">笔在制</span>
                 </div>
                 <div className="flex items-center gap-2 text-[11.5px] tabular-nums">
                   <span className="inline-flex items-center gap-1 text-blue-500 font-medium">
@@ -700,13 +702,13 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
             onClick={() =>
               ordersSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
             }
-            label="现货库存与待产"
+            label="库存与待产"
             icon={<Package className="h-4 w-4" />}
             iconTone={home.kpis.totalStock > 0 ? "orange" : "neutral"}
             hint={
               home.kpis.ordersWithStockCount > 0
                 ? `${home.kpis.ordersWithStockCount} 笔可发`
-                : "无滞留现货"
+                : "无待发库存"
             }
           >
             <div className="flex items-baseline gap-2">
@@ -719,10 +721,10 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               >
                 {formatQty(home.kpis.totalStock)}
               </span>
-              <span className="text-[12px] text-[var(--text-secondary)]">在库待发</span>
+              <span className="text-[12px] text-[var(--text-secondary)]">在库</span>
             </div>
             <div className="flex items-center justify-between text-[11.5px] tabular-nums text-[var(--text-secondary)]">
-              <span>待生产总量</span>
+              <span>待产</span>
               <span className="font-semibold text-[var(--text-primary)]">
                 {formatQty(home.kpis.totalPendingProduction)}
               </span>
@@ -743,11 +745,11 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   <span className="font-semibold tabular-nums">{order.po}</span>
                   <span className="text-[var(--text-secondary)]">
                     {" "}
-                    已全数出齐，仍有{" "}
+                    已全数出齐，尚有{" "}
                     <strong className="text-[var(--text-primary)]">
-                      {pendingCards.length} 张关联量产卡
+                      {pendingCards.length} 张关联卡片
                     </strong>{" "}
-                    未移入完成阶段
+                    待完成
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -764,7 +766,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                     onClick={() => void store.completeLinkedCards(order.id)}
                   >
                     <Check className="h-3 w-3" />
-                    <span>一键完成关联卡</span>
+                    <span>同步完成</span>
                   </BoardButton>
                 </div>
               </div>
@@ -790,7 +792,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                     : "bg-emerald-500"
                 }`}
               />
-              <h2 className="text-[14.5px] font-semibold">紧急与临期关注</h2>
+              <h2 className="text-[14.5px] font-semibold">重点关注</h2>
             </div>
 
             {/* Bucket Filter Pills */}
@@ -806,13 +808,13 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   },
                   {
                     id: "upcoming",
-                    label: `${upcomingDays}天内`,
+                    label: `${upcomingDays}日临期`,
                     count: home.attentionCounts.upcoming,
                     tone: "orange",
                   },
                   {
                     id: "urgent",
-                    label: "高优与紧急",
+                    label: "高优先级",
                     count: home.attentionCounts.urgent,
                     tone: "neutral",
                   },
@@ -857,9 +859,9 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               <div className="inline-flex items-center gap-1 text-[11.5px]">
                 {(
                   [
-                    { id: "all", label: "全部来源" },
-                    { id: "card", label: "看板卡片" },
-                    { id: "order", label: "量产订单" },
+                    { id: "all", label: "全部" },
+                    { id: "card", label: "看板" },
+                    { id: "order", label: "订单" },
                   ] as const
                 ).map((s) => (
                   <button
@@ -885,12 +887,12 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               <div className="rounded-[11px] bg-emerald-500/[0.045] dark:bg-emerald-500/[0.07] border border-emerald-500/15 py-8 px-4 flex flex-col items-center justify-center text-center gap-1.5">
                 <CheckCircle2 className="h-6 w-6 text-emerald-500" />
                 <div className="text-[13px] font-semibold">
-                  {attentionTab === "all"
-                    ? "当前暂无逾期、临期或高优预警"
-                    : "该筛选条件下没有需要关注的事项"}
+                  {attentionTab === "all" ? "交期受控" : "暂无匹配项"}
                 </div>
                 <div className="text-[12px] text-[var(--text-secondary)]">
-                  所有交期节奏可控，可随时从下方总览跟进各看板与订单进度
+                  {attentionTab === "all"
+                    ? "当前无逾期、临期或高优先级事项"
+                    : "切换筛选条件可查看其余关注项"}
                 </div>
               </div>
             ) : (
@@ -933,7 +935,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                     >
                       <span>
                         {attentionExpanded
-                          ? "收起部分关注项"
+                          ? "收起"
                           : `展开全部 ${filteredAttention.length} 项`}
                       </span>
                       <ChevronDown
@@ -953,9 +955,9 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
         <section ref={boardsSectionRef} className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <h2 className="text-[14.5px] font-semibold">跨看板进度</h2>
+              <h2 className="text-[14.5px] font-semibold">看板总览</h2>
               <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)] rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5">
-                {home.boards.length} 个看板
+                {home.boards.length} 个
               </span>
             </div>
             <BoardButton
@@ -989,7 +991,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
         <section ref={ordersSectionRef} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <h2 className="text-[14.5px] font-semibold">进行中量产订单</h2>
+              <h2 className="text-[14.5px] font-semibold">量产订单</h2>
               <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)] rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5">
                 {home.orders.length} 笔
               </span>
@@ -1001,7 +1003,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 onClick={() => store.setOrderDialog({ kind: "header", order: null })}
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>新建空白</span>
+                <span>手动新建</span>
               </BoardButton>
               <BoardButton
                 size="xs"
@@ -1017,7 +1019,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   subtle
                   onClick={() => store.setSection("orders")}
                 >
-                  <span>进入订单区</span>
+                  <span>全部订单</span>
                   <ArrowRight className="h-3 w-3" />
                 </BoardButton>
               )}
@@ -1034,9 +1036,9 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   <ClipboardList className="h-5 w-5" />
                 </div>
                 <div>
-                  <div className="text-[13.5px] font-semibold">暂无进行中的量产订单</div>
+                  <div className="text-[13.5px] font-semibold">暂无在制订单</div>
                   <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                    导入 Excel / CSV 采购单即可 AI 自动识别型号与尺码，集中追踪制作与出货进度
+                    支持导入 Excel / CSV 采购单，自动解析明细并追踪制作与出货
                   </div>
                 </div>
               </div>
@@ -1045,7 +1047,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   size="sm"
                   onClick={() => store.setOrderDialog({ kind: "header", order: null })}
                 >
-                  新建空白订单
+                  手动新建
                 </BoardButton>
                 <BoardButton
                   primary
@@ -1053,7 +1055,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   onClick={() => store.setOrderDialog({ kind: "upload" })}
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>导入新订单</span>
+                  <span>导入采购单</span>
                 </BoardButton>
               </div>
             </div>
@@ -1089,8 +1091,8 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                   >
                     <span>
                       {ordersExpanded
-                        ? "收起部分订单"
-                        : `查看全部 ${home.orders.length} 笔进行中订单`}
+                        ? "收起"
+                        : `展开全部 ${home.orders.length} 笔`}
                     </span>
                     <ChevronDown
                       className={`h-3.5 w-3.5 transition-transform ${
@@ -1125,9 +1127,9 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               {home.activities.length === 0 ? (
                 <div className="flex-1 min-h-[168px] flex flex-col items-center justify-center text-center px-4 gap-1.5 text-[var(--text-secondary)]">
                   <Sparkles className="h-5 w-5 text-[var(--text-tertiary)]" />
-                  <span className="text-[12.5px] font-medium">暂无近期记录</span>
+                  <span className="text-[12.5px] font-medium">暂无动态</span>
                   <span className="text-[11.5px] text-[var(--text-tertiary)]">
-                    录入产量、登记出货批次或完成卡片后会在这里呈现
+                    制作入账、出货批次与完成记录将汇总于此
                   </span>
                 </div>
               ) : (
@@ -1147,8 +1149,8 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                       className="mt-1 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] rounded-[8px] cursor-pointer transition-colors"
                     >
                       {activitiesExpanded
-                        ? "收起动态"
-                        : `展开更多（共 ${home.activities.length} 条）`}
+                        ? "收起"
+                        : `展开全部（共 ${home.activities.length} 条）`}
                     </button>
                   )}
                 </div>
@@ -1164,10 +1166,10 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
             <div className="px-4 py-3 border-b border-[var(--hairline)] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ListChecks className="h-4 w-4 text-[var(--text-secondary)]" />
-                <h2 className="text-[14px] font-semibold">待勾选跟进</h2>
+                <h2 className="text-[14px] font-semibold">跟进清单</h2>
               </div>
               <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)]">
-                {home.checklists.reduce((sum, g) => sum + g.unchecked.length, 0)} 项待办
+                {home.checklists.reduce((sum, g) => sum + g.unchecked.length, 0)} 项未完
               </span>
             </div>
 
@@ -1175,9 +1177,9 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               {home.checklists.length === 0 ? (
                 <div className="flex-1 min-h-[168px] flex flex-col items-center justify-center text-center px-4 gap-1.5 text-[var(--text-secondary)]">
                   <CheckCircle2 className="h-5 w-5 text-emerald-500/80" />
-                  <span className="text-[12.5px] font-medium">所有跟进清单均已完成</span>
+                  <span className="text-[12.5px] font-medium">清单已清零</span>
                   <span className="text-[11.5px] text-[var(--text-tertiary)]">
-                    在看板卡片中添加跟进事项后，可直接在此勾选
+                    卡片中未完成的跟进事项将汇总于此
                   </span>
                 </div>
               ) : (
@@ -1197,8 +1199,8 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                       className="py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] rounded-[8px] cursor-pointer transition-colors"
                     >
                       {checklistsExpanded
-                        ? "收起待办清单"
-                        : `展开全部 ${home.checklists.length} 张卡片的跟进事项`}
+                        ? "收起"
+                        : `展开全部 ${home.checklists.length} 组`}
                     </button>
                   )}
                 </>
@@ -1504,7 +1506,7 @@ function AttentionCardTile({
               ) : (
                 <ArrowRight className="h-3 w-3" />
               )}
-              <span>{nextStage.done ? "标记完成" : nextStage.name}</span>
+              <span>{nextStage.done ? "完成" : nextStage.name}</span>
             </button>
           )}
 
@@ -1629,7 +1631,7 @@ function AttentionOrderTile({
         onClick={(e) => e.stopPropagation()}
       >
         {metrics.stock > 0 ? (
-          <Badge tone="orange">现货 {formatQty(metrics.stock)}</Badge>
+          <Badge tone="orange">在库 {formatQty(metrics.stock)}</Badge>
         ) : (
           <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
             {order.items.length} 项明细
@@ -1687,9 +1689,9 @@ function BoardSummaryCard({
               )}
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] mt-0.5">
-              <span>{meta.label}看板</span>
+              <span>{meta.label}</span>
               <span>·</span>
-              <span className="tabular-nums">{activeIncomplete} 进行中</span>
+              <span className="tabular-nums">{activeIncomplete} 项在途</span>
             </div>
           </div>
         </div>
@@ -1756,12 +1758,12 @@ function BoardSummaryCard({
           {overdueCount > 0 ? (
             <span className="text-red-500 font-semibold">逾期 {overdueCount}</span>
           ) : urgentCount > 0 ? (
-            <span className="text-orange-500 font-medium">高优/紧急 {urgentCount}</span>
+            <span className="text-orange-500 font-medium">高优 {urgentCount}</span>
           ) : (
             <span className="text-[var(--text-secondary)]">无逾期</span>
           )}
           <span className="text-[var(--text-tertiary)]">·</span>
-          <span className="text-[var(--text-secondary)]">近7天完成 {completedLast7Days}</span>
+          <span className="text-[var(--text-secondary)]">近7日完成 {completedLast7Days}</span>
         </div>
 
         <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] group-hover:text-[var(--accent)] font-medium transition-colors">
@@ -1806,7 +1808,7 @@ function OrderSummaryCard({
             {order.po}
           </div>
           <div className="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-            {[order.client, order.brand].filter(Boolean).join(" · ") || "未填写客户/品牌"}
+            {[order.client, order.brand].filter(Boolean).join(" · ") || "未指定客户"}
           </div>
         </div>
         <div className="shrink-0">
@@ -1883,7 +1885,7 @@ function OrderSummaryCard({
       {/* Meta Badges Row */}
       <div className="flex items-center gap-1.5 flex-wrap">
         {metrics.stock > 0 && (
-          <Badge tone="orange">现货待发 {formatQty(metrics.stock)}</Badge>
+          <Badge tone="orange">在库 {formatQty(metrics.stock)}</Badge>
         )}
         <Badge tone="secondary">{order.items.length} 项明细</Badge>
         {order.links.length > 0 && (
@@ -2038,7 +2040,7 @@ function ChecklistGroupCard({
             onClick={onOpenCard}
             className="self-start pl-7 text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
           >
-            还有 {moreCount} 项未勾选…
+            其余 {moreCount} 项…
           </button>
         )}
       </div>

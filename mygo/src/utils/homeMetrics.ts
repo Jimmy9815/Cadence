@@ -623,7 +623,7 @@ export function searchWorkspace(
 export function formatGreeting(now: Date = new Date()): { greeting: string; dateLine: string } {
   const h = now.getHours();
   const greeting =
-    h < 6 ? "夜深了" : h < 11 ? "早上好" : h < 14 ? "中午好" : h < 18 ? "下午好" : "晚上好";
+    h < 6 ? "凌晨好" : h < 11 ? "早上好" : h < 14 ? "中午好" : h < 18 ? "下午好" : "晚上好";
   const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
   const dateLine = `${now.getMonth() + 1}月${now.getDate()}日 · ${weekdays[now.getDay()]}`;
   return { greeting, dateLine };
