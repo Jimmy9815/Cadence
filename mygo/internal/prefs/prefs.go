@@ -26,7 +26,7 @@ type Preferences struct {
 	DeepSeekBaseURL     string            `json:"deepSeekBaseURL"`
 	DeepSeekModel       string            `json:"deepSeekModel"`
 	Appearance          string            `json:"appearance"`     // system | light | dark
-	DefaultSection      string            `json:"defaultSection"` // boards | orders
+	DefaultSection      string            `json:"defaultSection"` // home | boards | orders
 	GlobalHotkeyEnabled bool              `json:"globalHotkeyEnabled"`
 	ShowMenuBarExtra    bool              `json:"showMenuBarExtra"`
 	NotificationsEnable bool              `json:"notificationsEnabled"`
@@ -43,7 +43,7 @@ func Default() Preferences {
 		DeepSeekBaseURL:     DefaultDeepSeekURL,
 		DeepSeekModel:       DefaultDeepSeekModel,
 		Appearance:          "system",
-		DefaultSection:      "boards",
+		DefaultSection:      "home",
 		GlobalHotkeyEnabled: true,
 		ShowMenuBarExtra:    true,
 		NotificationsEnable: true,
@@ -68,9 +68,9 @@ func (p *Preferences) Normalize() {
 		p.Appearance = "system"
 	}
 	switch p.DefaultSection {
-	case "boards", "orders":
+	case "home", "boards", "orders":
 	default:
-		p.DefaultSection = "boards"
+		p.DefaultSection = "home"
 	}
 	if !containsInt(LeadOptions, p.ReminderLeadDays) {
 		p.ReminderLeadDays = 0

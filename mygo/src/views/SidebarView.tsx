@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ClipboardList,
   Download,
+  Home,
   LayoutGrid,
   MoreHorizontal,
   PanelLeftClose,
@@ -19,7 +20,8 @@ import { useStore } from "../state/store";
 import type { Board, ProductionOrder } from "../api/client";
 import { BoardDropdown, FloatingContextMenu, PanelRow } from "../components/BoardDropdown";
 import { OrderRing } from "../components/Controls";
-import { orderMetrics, orderPercent } from "../utils/format";
+import { daysLeft, orderMetrics, orderPercent } from "../utils/format";
+import { effectiveOrderDue } from "../utils/homeMetrics";
 
 export function SidebarView({ visible }: { visible: boolean }) {
   const store = useStore();
@@ -27,8 +29,27 @@ export function SidebarView({ visible }: { visible: boolean }) {
   const [ordersExpanded, setOrdersExpanded] = useState(true);
 
   const activeCounts = new Map<string, number>();
+  const doneStageIDs = new Set(store.data.stages.filter((s) => s.done).map((s) => s.id));
+  let homeAlertCount = 0;
+  let hasOverdueAlert = false;
   for (const c of store.data.cards) {
-    if (!c.archived) activeCounts.set(c.boardID, (activeCounts.get(c.boardID) ?? 0) + 1);
+    if (!c.archived) {
+      activeCounts.set(c.boardID, (activeCounts.get(c.boardID) ?? 0) + 1);
+      if (!doneStageIDs.has(c.stageID) && c.due) {
+        const d = daysLeft(c.due);
+        if (d <= 0) {
+          homeAlertCount++;
+          if (d < 0) hasOverdueAlert = true;
+        }
+      }
+    }
+  }
+  for (const o of store.activeOrders) {
+    const eff = effectiveOrderDue(o);
+    if (eff && eff.days <= 0) {
+      homeAlertCount++;
+      if (eff.days < 0) hasOverdueAlert = true;
+    }
   }
 
   return (
@@ -61,6 +82,27 @@ export function SidebarView({ visible }: { visible: boolean }) {
           <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--text-secondary)]/85">
             工作区
           </div>
+
+          {/* 首页 (Home Overview) */}
+          <SidebarNavRow
+            icon={<Home className="h-[13.5px] w-[13.5px]" />}
+            title="首页"
+            selected={!store.showingSettings && store.section === "home"}
+            onClick={() => store.setSection("home")}
+            badge={
+              homeAlertCount > 0 ? (
+                <span
+                  className={`rounded-full px-1.5 py-[1px] text-[10.5px] font-semibold tabular-nums leading-tight ${
+                    hasOverdueAlert
+                      ? "bg-red-500/15 text-red-500"
+                      : "bg-orange-500/15 text-orange-500"
+                  }`}
+                >
+                  {homeAlertCount}
+                </span>
+              ) : undefined
+            }
+          />
 
           {/* 进度管理 (Boards Group) */}
           <div
@@ -231,11 +273,13 @@ export function SidebarNavRow({
   icon,
   title,
   selected,
+  badge,
   onClick,
 }: {
   icon: React.ReactNode;
   title: string;
   selected: boolean;
+  badge?: React.ReactNode;
   onClick: () => void;
 }) {
   return (
@@ -255,6 +299,7 @@ export function SidebarNavRow({
         {icon}
       </span>
       <span className="text-[12.5px] truncate flex-1">{title}</span>
+      {badge}
     </button>
   );
 }

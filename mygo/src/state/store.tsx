@@ -17,7 +17,7 @@ import {
 } from "../api/client";
 import { parseQty } from "../utils/format";
 
-export type AppSection = "boards" | "orders";
+export type AppSection = "home" | "boards" | "orders";
 export type SettingsPage = "general" | "ai" | "boards" | "notifications";
 
 export interface ArchiveFilters {
@@ -65,7 +65,7 @@ const defaultPrefs: Preferences = {
   deepSeekBaseURL: "https://api.deepseek.com",
   deepSeekModel: "deepseek-chat",
   appearance: "system",
-  defaultSection: "boards",
+  defaultSection: "home",
   globalHotkeyEnabled: true,
   showMenuBarExtra: true,
   notificationsEnabled: true,
@@ -192,7 +192,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<number | null>(null);
 
-  const [section, setSectionState] = useState<AppSection>("boards");
+  const [section, setSectionState] = useState<AppSection>("home");
   const [showingSettings, setShowingSettings] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("general");
   const [settingsBoardID, setSettingsBoardID] = useState("");
@@ -281,7 +281,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         applySnapshot(snapRes.snapshot);
         setPreferences(p);
         setDesktopInfo(info);
-        setSectionState(p.defaultSection === "orders" ? "orders" : "boards");
+        setSectionState(
+          p.defaultSection === "orders"
+            ? "orders"
+            : p.defaultSection === "boards"
+            ? "boards"
+            : "home"
+        );
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       } finally {

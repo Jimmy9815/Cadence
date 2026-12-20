@@ -3,6 +3,7 @@ import { Cloud, PanelLeftOpen, Plus, X } from "lucide-react";
 import { activeTransportMode } from "../api/client";
 import { useStore, type NamingState } from "../state/store";
 import { SidebarView } from "./SidebarView";
+import { HomeView } from "./HomeView";
 import { BoardView } from "./BoardView";
 import { CardEditor } from "./CardEditor";
 import { OrderWorkspaceView } from "./OrderWorkspaceView";
@@ -19,6 +20,7 @@ import { exceedsLimit, newEmptyCard, newUUID, TEXT_LIMITS } from "../utils/forma
 
 export function AppShell() {
   const store = useStore();
+  const [homeSearchTick, setHomeSearchTick] = useState(0);
   const [boardSearchTick, setBoardSearchTick] = useState(0);
   const [orderSearchTick, setOrderSearchTick] = useState(0);
 
@@ -53,12 +55,20 @@ export function AppShell() {
       // Cmd+F: focus search
       if (key === "f" && !showingDialog && !store.showingSettings) {
         e.preventDefault();
-        if (store.section === "orders") setOrderSearchTick((t) => t + 1);
+        if (store.section === "home") setHomeSearchTick((t) => t + 1);
+        else if (store.section === "orders") setOrderSearchTick((t) => t + 1);
         else setBoardSearchTick((t) => t + 1);
         return;
       }
       // Cmd+N: new card in first stage of active board
-      if (key === "n" && !e.shiftKey && !e.altKey && !showingDialog && !store.showingSettings && store.section === "boards") {
+      if (
+        key === "n" &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !showingDialog &&
+        !store.showingSettings &&
+        (store.section === "boards" || store.section === "home")
+      ) {
         const first = store.stages[0];
         if (first) {
           e.preventDefault();
@@ -72,6 +82,8 @@ export function AppShell() {
 
   const workspaceTitle = store.showingSettings
     ? "设置"
+    : store.section === "home"
+    ? "首页"
     : store.section === "boards"
     ? store.board?.name ?? "进度管理"
     : store.selectedOrder?.po ?? "订单管理";
@@ -125,6 +137,8 @@ export function AppShell() {
           </div>
         ) : store.showingSettings ? (
           <SettingsView />
+        ) : store.section === "home" ? (
+          <HomeView searchFocusTick={homeSearchTick} />
         ) : store.section === "orders" ? (
           <OrderWorkspaceView searchFocusTick={orderSearchTick} />
         ) : (

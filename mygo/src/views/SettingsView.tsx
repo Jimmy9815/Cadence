@@ -222,7 +222,11 @@ export function SettingsView() {
                     trigger={
                       <DropdownChip
                         title={
-                          store.preferences.defaultSection === "orders" ? "订单管理" : "进度管理"
+                          store.preferences.defaultSection === "orders"
+                            ? "订单管理"
+                            : store.preferences.defaultSection === "boards"
+                            ? "进度管理"
+                            : "首页"
                         }
                       />
                     }
@@ -230,8 +234,19 @@ export function SettingsView() {
                     {(close) => (
                       <>
                         <PanelRow
+                          title="首页"
+                          selected={
+                            store.preferences.defaultSection !== "boards" &&
+                            store.preferences.defaultSection !== "orders"
+                          }
+                          onClick={() => {
+                            void store.updatePreferences({ defaultSection: "home" });
+                            close();
+                          }}
+                        />
+                        <PanelRow
                           title="进度管理"
-                          selected={store.preferences.defaultSection !== "orders"}
+                          selected={store.preferences.defaultSection === "boards"}
                           onClick={() => {
                             void store.updatePreferences({ defaultSection: "boards" });
                             close();
