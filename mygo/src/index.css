@@ -111,3 +111,9 @@ textarea,
 .no-scrollbar {
   scrollbar-width: none;
 }
+
+select,
+select option {
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+}

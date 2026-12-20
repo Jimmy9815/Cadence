@@ -1,6 +1,7 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Trash2 } from "lucide-react";
+import { useOverlayEscape } from "../utils/overlayStack";
 
 export function DisclosureMark({ rotated = false }: { rotated?: boolean }) {
   return (
@@ -115,6 +116,7 @@ interface BoardDropdownProps {
   trigger: React.ReactNode;
   children: (close: () => void) => React.ReactNode;
   disabled?: boolean;
+  fullWidth?: boolean;
   className?: string;
 }
 
@@ -125,6 +127,7 @@ export function BoardDropdown({
   trigger,
   children,
   disabled = false,
+  fullWidth = false,
   className = "",
 }: BoardDropdownProps) {
   const [open, setOpen] = useState(false);
@@ -132,12 +135,17 @@ export function BoardDropdown({
   const panelRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
 
-  const setOpenState = (next: boolean) => {
-    setOpen(next);
-    onOpenChange?.(next);
-  };
+  const setOpenState = useCallback(
+    (next: boolean) => {
+      setOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange]
+  );
 
-  const close = () => setOpenState(false);
+  const close = useCallback(() => setOpenState(false), [setOpenState]);
+
+  useOverlayEscape(open, close);
 
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return;
@@ -161,10 +169,16 @@ export function BoardDropdown({
     };
     updatePos();
     const raf = requestAnimationFrame(updatePos);
+    let ro: ResizeObserver | null = null;
+    if (panelRef.current && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(updatePos);
+      ro.observe(panelRef.current);
+    }
     window.addEventListener("resize", updatePos);
     window.addEventListener("scroll", updatePos, true);
     return () => {
       cancelAnimationFrame(raf);
+      ro?.disconnect();
       window.removeEventListener("resize", updatePos);
       window.removeEventListener("scroll", updatePos, true);
     };
@@ -173,27 +187,23 @@ export function BoardDropdown({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
       if (panelRef.current?.contains(target)) return;
       if (triggerRef.current?.contains(target)) return;
+      if (target.closest?.('[data-confirm-modal="true"]')) return;
       close();
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        e.stopPropagation();
-        close();
-      }
-    };
     window.addEventListener("mousedown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open]);
+  }, [open, close]);
+
+  const stretch = fullWidth || className.includes("w-full");
 
   return (
-    <div ref={triggerRef} className={`inline-flex ${className}`}>
+    <div ref={triggerRef} className={`${stretch ? "flex w-full" : "inline-flex"} ${className}`}>
       <div
         role="button"
         tabIndex={disabled ? -1 : 0}
@@ -208,8 +218,10 @@ export function BoardDropdown({
             setOpenState(!open);
           }
         }}
-        className={`inline-flex items-center rounded-[7px] transition-colors cursor-pointer ${
-          open ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-surface-hover)]"
+        className={`${
+          stretch ? "flex w-full" : "inline-flex"
+        } items-center rounded-[7px] transition-colors cursor-pointer ${
+          open ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/45" : "hover:bg-[var(--bg-surface-hover)]"
         } ${disabled ? "opacity-40 pointer-events-none" : ""}`}
       >
         {trigger}
@@ -227,7 +239,7 @@ export function BoardDropdown({
               width: width ? `${width}px` : undefined,
               maxHeight: pos?.maxHeight ?? 420,
               boxShadow: "var(--shadow-dropdown)",
-              zIndex: 150,
+              zIndex: 160,
             }}
             className="overflow-y-auto rounded-[13px] bg-[var(--bg-panel)] p-[7px] border border-[var(--hairline-strong)] flex flex-col gap-[3px]"
           >
@@ -253,31 +265,45 @@ export function FloatingContextMenu({
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
+  useOverlayEscape(Boolean(point), onClose);
+
   useLayoutEffect(() => {
     if (!point) return;
-    const h = ref.current?.offsetHeight || 220;
-    const left = Math.max(10, Math.min(point.x, window.innerWidth - width - 10));
-    const top = Math.max(10, Math.min(point.y, window.innerHeight - h - 10));
-    setPos({ left, top });
+    const clamp = () => {
+      const h = ref.current?.offsetHeight || 220;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const left = Math.max(10, Math.min(point.x, vw - width - 10));
+      const top = Math.max(10, Math.min(point.y, vh - h - 10));
+      setPos({ left, top });
+    };
+    clamp();
+    const raf = requestAnimationFrame(clamp);
+    let ro: ResizeObserver | null = null;
+    if (ref.current && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(clamp);
+      ro.observe(ref.current);
+    }
+    window.addEventListener("resize", clamp);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener("resize", clamp);
+    };
   }, [point, width]);
 
   useEffect(() => {
     if (!point) return;
     const onDown = (e: MouseEvent) => {
-      if (ref.current?.contains(e.target as Node)) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (ref.current?.contains(target)) return;
+      if (target.closest?.('[data-confirm-modal="true"]')) return;
       onClose();
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
     window.addEventListener("mousedown", onDown, true);
-    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("mousedown", onDown, true);
-      window.removeEventListener("keydown", onKey, true);
     };
   }, [point, onClose]);
 
@@ -292,10 +318,11 @@ export function FloatingContextMenu({
         left: pos?.left ?? point.x,
         top: pos?.top ?? point.y,
         width,
+        maxHeight: "calc(100vh - 20px)",
         boxShadow: "var(--shadow-dropdown)",
         zIndex: 180,
       }}
-      className="rounded-[13px] bg-[var(--bg-panel)] p-[7px] border border-[var(--hairline-strong)] flex flex-col gap-[3px]"
+      className="overflow-y-auto rounded-[13px] bg-[var(--bg-panel)] p-[7px] border border-[var(--hairline-strong)] flex flex-col gap-[3px]"
     >
       {children(onClose)}
     </div>,

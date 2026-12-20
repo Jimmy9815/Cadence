@@ -1,5 +1,7 @@
-import React, { useEffect, useRef } from "react";
+import React, { useRef } from "react";
+import { createPortal } from "react-dom";
 import { Check, Clock } from "lucide-react";
+import { useOverlayEscape } from "../utils/overlayStack";
 import {
   daysLeft,
   dueLabel,
@@ -320,20 +322,12 @@ export function ConfirmModal({
   onResolve: (result: "confirm" | "secondary" | "cancel") => void;
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onResolve("cancel");
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onResolve]);
+  useOverlayEscape(true, () => onResolve("cancel"));
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/30 backdrop-blur-[1px]"
+      data-confirm-modal="true"
+      className="fixed inset-0 z-[210] flex items-center justify-center bg-black/30 dark:bg-black/50 backdrop-blur-[1px]"
       onMouseDown={() => onResolve("cancel")}
     >
       <div
@@ -366,6 +360,7 @@ export function ConfirmModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

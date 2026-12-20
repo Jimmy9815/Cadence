@@ -28,7 +28,7 @@ export function TagPicker({
 }) {
   return (
     <BoardDropdown
-      width={248}
+      width={268}
       trigger={
         <div className="inline-flex h-[30px] items-center gap-1.5 rounded-[7px] bg-[var(--bg-surface-subtle)] px-2 text-[12.5px]">
           {selection.length === 0 ? (
@@ -137,7 +137,7 @@ function TagMenu({
               doAdd();
             }
           }}
-          placeholder="搜索或新建标签（逗号分隔可批量添加）"
+          placeholder="搜索或新建（逗号分隔批量）"
           className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
         />
       </div>

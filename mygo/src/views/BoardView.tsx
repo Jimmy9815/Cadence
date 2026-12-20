@@ -158,7 +158,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
     const gaps = 14 * (divisor - 1);
     const avail = containerWidth - 40 - gaps;
     const ideal = Math.floor(avail / divisor);
-    return Math.min(420, Math.max(264, ideal));
+    return Math.min(420, Math.max(244, ideal));
   }, [containerWidth, store.stages.length]);
 
   const compact = containerWidth < 950;
@@ -1204,7 +1204,7 @@ function ArchiveDialog({
         </div>
       )}
 
-      <div className="h-[370px] overflow-y-auto p-3 flex flex-col gap-2">
+      <div className="max-h-[60vh] min-h-[180px] overflow-y-auto p-3 flex flex-col gap-2">
         {rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full gap-2 text-[var(--text-secondary)]">
             <Archive className="h-8 w-8 opacity-40" />

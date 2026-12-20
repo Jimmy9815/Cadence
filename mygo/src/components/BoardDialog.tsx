@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConfirmModal } from "./Controls";
+import {
+  acquireDialogDepth,
+  releaseDialogDepth,
+  useOverlayEscape,
+} from "../utils/overlayStack";
 
 export function BoardDialog({
   changed = false,
@@ -18,6 +23,13 @@ export function BoardDialog({
   widthClass?: string;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [depth, setDepth] = useState(0);
+
+  useEffect(() => {
+    const layer = acquireDialogDepth();
+    setDepth(layer.depth);
+    return () => releaseDialogDepth(layer.id);
+  }, []);
 
   const requestClose = useCallback(() => {
     if (changed) {
@@ -27,21 +39,13 @@ export function BoardDialog({
     }
   }, [changed, onClose]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.isComposing && !confirming) {
-        e.stopPropagation();
-        requestClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [requestClose, confirming]);
+  useOverlayEscape(!confirming, requestClose);
 
   return createPortal(
     <>
       <div
-        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/24 p-5"
+        style={{ zIndex: 100 + depth * 10 }}
+        className="fixed inset-0 flex items-center justify-center bg-black/25 dark:bg-black/45 p-5"
         onMouseDown={requestClose}
       >
         <div

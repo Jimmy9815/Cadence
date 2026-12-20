@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import type { Board, Card, CheckItem, ProductionOrder, Stage } from "../api/client";
 import { useStore } from "../state/store";
+import { useOverlayEscape } from "../utils/overlayStack";
 import {
   BoardDropdown,
   FloatingContextMenu,
@@ -122,7 +123,12 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
     });
   }, []);
 
-  // Dismiss & reposition search popover on outside click / Escape / resize
+  useOverlayEscape(searchOpen, () => {
+    setSearchOpen(false);
+    searchInputRef.current?.blur();
+  });
+
+  // Dismiss & reposition search popover on outside click / resize
   useEffect(() => {
     if (!searchOpen) return;
     updateSearchPopoverPos();
@@ -136,19 +142,11 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
       }
       setSearchOpen(false);
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setSearchOpen(false);
-        searchInputRef.current?.blur();
-      }
-    };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", updateSearchPopoverPos);
     window.addEventListener("scroll", updateSearchPopoverPos, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", updateSearchPopoverPos);
       window.removeEventListener("scroll", updateSearchPopoverPos, true);
     };

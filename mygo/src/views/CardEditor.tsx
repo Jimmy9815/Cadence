@@ -867,7 +867,9 @@ function CardLinksSection({
                   </div>
                 ) : (
                   <span className="text-[11.5px] text-[var(--text-tertiary)]">
-                    共 {candidates.length} 张卡片
+                    {query.trim() || boardFilter || scope !== "all"
+                      ? `匹配 ${filteredCandidates.length} / 共 ${candidates.length} 张`
+                      : `共 ${candidates.length} 张卡片`}
                   </span>
                 )}
                 <BoardButton primary size="xs" onClick={close}>

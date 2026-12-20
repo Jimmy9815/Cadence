@@ -700,6 +700,8 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
     <BoardDropdown
       width={300}
       align="right"
+      fullWidth={!compact}
+      className={compact ? "" : "w-full"}
       trigger={
         <div
           className={`inline-flex items-center justify-center gap-1 rounded-[7px] bg-[var(--bg-surface-subtle)] ${
