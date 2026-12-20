@@ -1076,6 +1076,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                       store.setOrderDialog({ kind: "shipmentImport", order: summary.order })
                     }
                     onCompleteLinked={() => void store.completeLinkedCards(summary.order.id)}
+                    onArchive={() => void store.archiveOrder(summary.order, false)}
                   />
                 ))}
               </div>
@@ -1779,12 +1780,14 @@ function OrderSummaryCard({
   onProduce,
   onShip,
   onCompleteLinked,
+  onArchive,
 }: {
   summary: HomeOrderSummary;
   onOpen: () => void;
   onProduce: () => void;
   onShip: () => void;
   onCompleteLinked: () => void;
+  onArchive: () => void;
 }) {
   const { order, metrics, effectiveDue, pendingLinkedCount } = summary;
   const prodPct = metrics.total > 0 ? Math.min(100, (metrics.produced / metrics.total) * 100) : 0;
@@ -1900,6 +1903,11 @@ function OrderSummaryCard({
           <BoardButton size="xs" primary onClick={onCompleteLinked}>
             <Check className="h-3 w-3" />
             <span>完成关联（{pendingLinkedCount}）</span>
+          </BoardButton>
+        ) : metrics.isFullyShipped ? (
+          <BoardButton size="xs" onClick={onArchive}>
+            <Archive className="h-3 w-3" />
+            <span>归档本单</span>
           </BoardButton>
         ) : (
           <>

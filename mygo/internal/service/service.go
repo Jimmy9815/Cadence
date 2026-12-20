@@ -461,15 +461,18 @@ func (s *CadenceService) CommitImportedOrders(req CommitImportedOrdersRequest) (
 	if len(req.Entries) == 0 {
 		return CommitImportedOrdersResponse{}, domain.Err("没有可导入的订单。")
 	}
-	firstID := ""
-	for _, entry := range req.Entries {
-		id, err := s.DB.ImportOrder(entry.Draft, entry.Existing, entry.Mode, entry.Template, req.Generate)
-		if err != nil {
-			return CommitImportedOrdersResponse{}, err
+	storeEntries := make([]store.OrderImportEntry, len(req.Entries))
+	for i, entry := range req.Entries {
+		storeEntries[i] = store.OrderImportEntry{
+			Draft:    entry.Draft,
+			Existing: entry.Existing,
+			Mode:     entry.Mode,
+			Template: entry.Template,
 		}
-		if firstID == "" {
-			firstID = id
-		}
+	}
+	firstID, err := s.DB.ImportOrders(storeEntries, req.Generate)
+	if err != nil {
+		return CommitImportedOrdersResponse{}, err
 	}
 	s.notifyChanged()
 	snap, err := s.DB.Snapshot()

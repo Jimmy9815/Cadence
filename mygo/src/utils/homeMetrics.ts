@@ -161,7 +161,7 @@ export function effectiveOrderDue(
   const candidates: EffectiveOrderDue[] = [];
   const metrics = orderMetrics(order);
 
-  if (order.due && !metrics.isFullyShipped) {
+  if (order.due && metrics.total > 0 && !metrics.isFullyShipped) {
     candidates.push({
       due: order.due,
       days: daysLeft(order.due, now),
@@ -473,19 +473,20 @@ export function computeHomeData(
   // Group shipment allocations per batch
   const batchSummary = new Map<
     string,
-    { totalQty: number; unit: string; pos: Set<string>; primaryOrderID?: string }
+    { totalQty: number; units: Set<string>; pos: Set<string>; primaryOrderID?: string }
   >();
   for (const order of snapshot.orders) {
     for (const item of order.items) {
       for (const alloc of item.allocations) {
         const cur = batchSummary.get(alloc.batchID) ?? {
           totalQty: 0,
-          unit: item.unit,
+          units: new Set<string>(),
           pos: new Set<string>(),
           primaryOrderID: order.id,
         };
         cur.totalQty += alloc.quantity;
-        if (!cur.unit && item.unit) cur.unit = item.unit;
+        const unit = item.unit.trim();
+        if (unit) cur.units.add(unit);
         cur.pos.add(order.po);
         if (!cur.primaryOrderID) cur.primaryOrderID = order.id;
         batchSummary.set(alloc.batchID, cur);
@@ -501,6 +502,7 @@ export function computeHomeData(
     if (!Number.isFinite(ts)) continue;
     const poList = Array.from(info.pos).slice(0, 2).join("、");
     const extra = info.pos.size > 2 ? ` 等 ${info.pos.size} 笔` : "";
+    const singleUnit = info.units.size === 1 ? Array.from(info.units)[0] : "";
     activities.push({
       id: `batch:${batch.id}`,
       kind: "ship",
@@ -508,7 +510,7 @@ export function computeHomeData(
       isoTime: iso,
       title: `出货批次 ${batch.number}`,
       subtitle: `${poList}${extra}${batch.client ? ` · ${batch.client}` : ""}`,
-      badge: `出货 ${formatQty(info.totalQty)}${info.unit ? ` ${info.unit}` : ""}`,
+      badge: `出货 ${formatQty(info.totalQty)}${singleUnit ? ` ${singleUnit}` : ""}`,
       orderID: info.primaryOrderID,
     });
   }

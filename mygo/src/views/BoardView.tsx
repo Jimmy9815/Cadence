@@ -81,6 +81,15 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
   const laneRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
+  const suppressClickRef = useRef(false);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
 
   // Periodic minute refresh for due countdowns
   useEffect(() => {
@@ -188,6 +197,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
       if (!dragging) {
         if (Math.hypot(me.clientX - startX, me.clientY - startY) < 5) return;
         dragging = true;
+        suppressClickRef.current = true;
       }
       const nextTarget = findLaneAt(me.clientX, me.clientY);
       setDrag({
@@ -205,13 +215,30 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
     const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
+    };
+
+    const clearSuppressSoon = () => {
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 120);
+    };
+
+    const onCancel = () => {
+      cleanup();
+      if (dragging) {
+        setDrag(null);
+        clearSuppressSoon();
+      }
     };
 
     const onKey = (ke: KeyboardEvent) => {
       if (ke.key === "Escape" && dragging) {
-        cleanup();
-        setDrag(null);
+        onCancel();
       }
     };
 
@@ -220,6 +247,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
       if (!dragging) return;
       const destID = findLaneAt(ue.clientX, ue.clientY);
       setDrag(null);
+      clearSuppressSoon();
       if (!destID || destID === card.stageID) return;
       const destStage = store.stages.find((s) => s.id === destID);
       if (!destStage) return;
@@ -230,9 +258,18 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
       });
     };
 
+    activeDragCleanupRef.current?.();
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey);
+  };
+
+  const shouldIgnoreCardClick = () => {
+    if (!suppressClickRef.current) return false;
+    suppressClickRef.current = false;
+    return true;
   };
 
   const openFilteredArchive = (stageID?: string) => {
@@ -353,6 +390,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
                 else laneRefs.current.delete(stage.id);
               }}
               onStartDrag={startPointerDrag}
+              shouldIgnoreClick={shouldIgnoreCardClick}
               onOpenHistory={() => openFilteredArchive(stage.id)}
             />
           ))}
@@ -457,6 +495,7 @@ function StageLane({
   draggingCardID,
   registerRef,
   onStartDrag,
+  shouldIgnoreClick,
   onOpenHistory,
 }: {
   stage: Stage;
@@ -470,6 +509,7 @@ function StageLane({
   draggingCardID: string | null;
   registerRef: (el: HTMLDivElement | null) => void;
   onStartDrag: (card: Card, stage: Stage, e: React.PointerEvent<HTMLDivElement>) => void;
+  shouldIgnoreClick: () => boolean;
   onOpenHistory: () => void;
 }) {
   const store = useStore();
@@ -652,6 +692,7 @@ function StageLane({
             stage={stage}
             hidden={draggingCardID === card.id}
             onStartDrag={onStartDrag}
+            shouldIgnoreClick={shouldIgnoreClick}
           />
         ))}
 
@@ -704,6 +745,7 @@ function StageLane({
                     stage={stage}
                     hidden={draggingCardID === card.id}
                     onStartDrag={onStartDrag}
+                    shouldIgnoreClick={shouldIgnoreClick}
                   />
                 ))}
               </div>
@@ -723,11 +765,13 @@ function DraggableCard({
   stage,
   hidden,
   onStartDrag,
+  shouldIgnoreClick,
 }: {
   card: Card;
   stage: Stage;
   hidden: boolean;
   onStartDrag: (card: Card, stage: Stage, e: React.PointerEvent<HTMLDivElement>) => void;
+  shouldIgnoreClick: () => boolean;
 }) {
   const store = useStore();
   const [ctxPoint, setCtxPoint] = useState<{ x: number; y: number } | null>(null);
@@ -742,7 +786,10 @@ function DraggableCard({
     <>
       <div
         onPointerDown={(e) => onStartDrag(card, stage, e)}
-        onClick={() => store.setEditorCard(card)}
+        onClick={() => {
+          if (shouldIgnoreClick()) return;
+          store.setEditorCard(card);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           setShowMoveSub(false);
@@ -774,7 +821,7 @@ function DraggableCard({
                     showMoveSub ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
-                  <ArrowRightSquare className="h-3.5 w-3.5 w-4" />
+                  <ArrowRightSquare className="h-3.5 w-3.5 shrink-0" />
                   <span className="flex-1 text-left">移动到</span>
                   <ChevronRight
                     className={`h-3 w-3 text-[var(--text-secondary)] transition-transform ${

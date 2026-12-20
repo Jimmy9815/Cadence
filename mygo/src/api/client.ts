@@ -97,6 +97,7 @@ export type {
 } from "../mygo";
 
 const REMOTE_URL_KEY = "cadence.remoteServerURL";
+const REMOTE_TOKEN_KEY = "cadence.remoteServerToken";
 
 export function isMyGoRuntime(): boolean {
   return isMyGo();
@@ -123,6 +124,66 @@ export function setRemoteServerURL(url: string): void {
   }
 }
 
+export function getRemoteServerToken(): string {
+  try {
+    return localStorage.getItem(REMOTE_TOKEN_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setRemoteServerToken(token: string): void {
+  const clean = token.trim();
+  try {
+    if (clean) localStorage.setItem(REMOTE_TOKEN_KEY, clean);
+    else localStorage.removeItem(REMOTE_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function normalizeServerURL(raw: string): string {
+  const clean = raw.trim().replace(/\/+$/, "");
+  if (!clean) return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error("服务端地址格式无效，请以 http:// 或 https:// 开头");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("服务端地址仅支持 http:// 或 https:// 协议");
+  }
+  return clean;
+}
+
+export async function verifyServerConnection(rawURL: string, token = ""): Promise<string> {
+  const base = normalizeServerURL(rawURL);
+  if (!base) return "";
+  const headers: Record<string, string> = {};
+  const cleanToken = token.trim();
+  if (cleanToken) {
+    headers["Authorization"] = `Bearer ${cleanToken}`;
+  }
+  let healthRes: Response;
+  try {
+    healthRes = await fetch(`${base}/api/v1/health`, { method: "GET" });
+  } catch {
+    throw new Error(`无法连接服务端：${base}`);
+  }
+  if (!healthRes.ok) {
+    throw new Error(`服务端健康检查失败 (${healthRes.status})`);
+  }
+  const verRes = await fetch(`${base}/api/v1/version`, { method: "GET", headers });
+  if (verRes.status === 401) {
+    throw new Error("服务端已启用鉴权，请填写正确的访问令牌");
+  }
+  if (!verRes.ok) {
+    throw new Error(`服务端校验失败 (${verRes.status})`);
+  }
+  return base;
+}
+
 export function activeTransportMode(): "mygo-local" | "http-remote" | "http-web" {
   if (getRemoteServerURL()) return "http-remote";
   if (isMyGoRuntime()) return "mygo-local";
@@ -138,9 +199,17 @@ function apiBase(): string {
 }
 
 async function httpReq<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  const token = getRemoteServerToken();
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
   const res = await fetch(`${apiBase()}${path}`, {
     method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -392,13 +461,17 @@ export const desktopAPI = {
     const blob = new Blob([raw], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 15);
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(
+      d.getHours()
+    )}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
     a.href = url;
     a.download = `Cadence-${stamp}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     return a.download;
   },
 
@@ -407,16 +480,27 @@ export const desktopAPI = {
       return MyGoDesktop.pickBackupJSON();
     }
     return new Promise((resolve) => {
+      let settled = false;
+      const done = (val: string) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
       const input = document.createElement("input");
       input.type = "file";
       input.accept = ".json,application/json";
+      input.oncancel = () => done("");
       input.onchange = async () => {
         const f = input.files?.[0];
         if (!f) {
-          resolve("");
+          done("");
           return;
         }
-        resolve(await f.text());
+        try {
+          done(await f.text());
+        } catch {
+          done("");
+        }
       };
       input.click();
     });
@@ -448,13 +532,32 @@ export function subscribeDataChanges(onChanged: () => void): () => void {
   if (isMyGoRuntime() && !useHTTP()) {
     cleanups.push(mygoEvents.dataChanged.on(() => onChanged()));
   } else {
+    let fallbackTimer: number | null = null;
+    const ensureFallbackPolling = () => {
+      if (fallbackTimer === null) {
+        fallbackTimer = window.setInterval(onChanged, 4000);
+      }
+    };
+    const stopFallbackPolling = () => {
+      if (fallbackTimer !== null) {
+        window.clearInterval(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
     try {
-      const es = new EventSource(`${apiBase()}/api/v1/events`);
+      const token = getRemoteServerToken();
+      const query = token ? `?token=${encodeURIComponent(token)}` : "";
+      const es = new EventSource(`${apiBase()}/api/v1/events${query}`);
+      es.addEventListener("ready", () => stopFallbackPolling());
       es.addEventListener("changed", () => onChanged());
-      cleanups.push(() => es.close());
+      es.onerror = () => ensureFallbackPolling();
+      cleanups.push(() => {
+        stopFallbackPolling();
+        es.close();
+      });
     } catch {
-      const timer = window.setInterval(onChanged, 4000);
-      cleanups.push(() => window.clearInterval(timer));
+      ensureFallbackPolling();
+      cleanups.push(() => stopFallbackPolling());
     }
   }
   return () => {

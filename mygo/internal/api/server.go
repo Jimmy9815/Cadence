@@ -1,12 +1,18 @@
 package api
 
 import (
+	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"cadence/internal/domain"
 	"cadence/internal/importer"
@@ -14,26 +20,189 @@ import (
 	"cadence/internal/service"
 )
 
+const maxJSONBodyBytes = 32 << 20 // 32 MiB
+
+type ServerOptions struct {
+	Token          string
+	AllowedOrigins []string
+}
+
 // Server exposes CadenceService over HTTP JSON + Server-Sent Events (/api/v1/events),
 // plus optional embedded/static frontend assets so Cadence works seamlessly as a web app or online sync backend.
 type Server struct {
-	svc        *service.CadenceService
-	staticFS   fs.FS
-	mu         sync.Mutex
-	sseClients map[chan struct{}]struct{}
-	mux        *http.ServeMux
+	svc            *service.CadenceService
+	staticFS       fs.FS
+	token          string
+	allowedOrigins []string
+	mu             sync.Mutex
+	sseClients     map[chan struct{}]struct{}
+	mux            *http.ServeMux
 }
 
 func NewServer(svc *service.CadenceService, staticFS fs.FS) *Server {
+	return NewServerWithOptions(svc, staticFS, ServerOptions{})
+}
+
+func NewServerWithOptions(svc *service.CadenceService, staticFS fs.FS, opts ServerOptions) *Server {
+	origins := make([]string, 0, len(opts.AllowedOrigins))
+	for _, o := range opts.AllowedOrigins {
+		if trimmed := strings.TrimRight(strings.TrimSpace(o), "/"); trimmed != "" {
+			origins = append(origins, trimmed)
+		}
+	}
 	s := &Server{
-		svc:        svc,
-		staticFS:   staticFS,
-		sseClients: map[chan struct{}]struct{}{},
-		mux:        http.NewServeMux(),
+		svc:            svc,
+		staticFS:       staticFS,
+		token:          strings.TrimSpace(opts.Token),
+		allowedOrigins: origins,
+		sseClients:     map[chan struct{}]struct{}{},
+		mux:            http.NewServeMux(),
 	}
 	service.OnChange(svc, s.BroadcastChange)
 	s.registerRoutes()
 	return s
+}
+
+// ParseOrigins parses a comma-separated list of CORS origins.
+func ParseOrigins(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimRight(strings.TrimSpace(p), "/"); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// IsLoopbackListenAddr reports whether addr binds solely to a loopback interface.
+func IsLoopbackListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		host = strings.TrimSpace(addr)
+	}
+	return isLoopbackHost(host)
+}
+
+func isLoopbackHost(hostport string) bool {
+	host := strings.TrimSpace(hostport)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopbackOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	return isLoopbackHost(u.Host)
+}
+
+func originMatchesHost(origin, reqHost string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, reqHost)
+}
+
+func (s *Server) isOriginAllowed(origin, reqHost string) bool {
+	if origin == "" {
+		return true
+	}
+	if originMatchesHost(origin, reqHost) {
+		return true
+	}
+	if isLoopbackOrigin(origin) && isLoopbackHost(reqHost) {
+		return true
+	}
+	norm := strings.TrimRight(origin, "/")
+	for _, allowed := range s.allowedOrigins {
+		if allowed == "*" || strings.EqualFold(allowed, norm) {
+			return true
+		}
+	}
+	// When Bearer token auth is enforced, allow browser/desktop cross-origin preflight & requests
+	// since unauthenticated callers are still rejected with 401.
+	return s.token != ""
+}
+
+func (s *Server) isAuthorized(r *http.Request) bool {
+	if s.token == "" {
+		return true
+	}
+	got := ""
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		got = strings.TrimSpace(auth[7:])
+	} else if r.Method == http.MethodGet && r.URL.Path == "/api/v1/events" {
+		// Browser EventSource cannot set custom Authorization headers.
+		got = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	if got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+}
+
+// StartExternalWatcher polls SQLite data_version so writes from CLI or another process push SSE updates.
+func (s *Server) StartExternalWatcher(ctx context.Context) {
+	go func() {
+		lastVer, _ := s.svc.GetDataVersion()
+		lastDay := time.Now().Format("2006-01-02")
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ver, err := s.svc.GetDataVersion()
+				day := time.Now().Format("2006-01-02")
+				if err == nil && (ver != lastVer || day != lastDay) {
+					lastVer = ver
+					lastDay = day
+					s.BroadcastChange()
+				}
+			}
+		}
+	}()
+}
+
+// ListenAndServe runs the HTTP server with safe timeouts and graceful shutdown on ctx cancellation.
+func ListenAndServe(ctx context.Context, addr string, handler http.Handler) error {
+	httpSrv := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- httpSrv.ListenAndServe()
+	}()
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutCtx)
+		return nil
+	}
 }
 
 func (s *Server) BroadcastChange() {
@@ -48,11 +217,26 @@ func (s *Server) BroadcastChange() {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	allowed := s.isOriginAllowed(origin, r.Host)
+	if origin != "" {
+		if !allowed && strings.HasPrefix(r.URL.Path, "/api/") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "禁止跨站访问"})
+			return
+		}
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		}
+	}
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/v1/health" && !s.isAuthorized(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未授权：请配置正确的访问令牌"})
 		return
 	}
 	s.mux.ServeHTTP(w, r)
@@ -62,7 +246,7 @@ func (s *Server) registerRoutes() {
 	m := s.mux
 
 	m.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": "http"})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": "http", "authRequired": s.token != ""})
 	})
 	m.HandleFunc("GET /api/v1/events", s.handleSSE)
 
@@ -480,6 +664,9 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "event: ready\ndata: ok\n\n")
 	flusher.Flush()
 
+	heartbeat := time.NewTicker(25 * time.Second)
+	defer heartbeat.Stop()
+
 	for {
 		select {
 		case <-r.Context().Done():
@@ -487,12 +674,21 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		case <-ch:
 			fmt.Fprint(w, "event: changed\ndata: {}\n\n")
 			flusher.Flush()
+		case <-heartbeat.C:
+			fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
 		}
 	}
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体积超出上限（最大 32 MB）"})
+			return false
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求 JSON 无效：" + err.Error()})
 		return false
 	}

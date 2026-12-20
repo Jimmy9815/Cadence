@@ -95,6 +95,7 @@ export function OrderImportSheet({
   const [editingSizeIDs, setEditingSizeIDs] = useState<Set<string>>(new Set());
   const [targeted, setTargeted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const appliedClientRef = useRef("");
 
   useEffect(() => {
     void cadenceAPI.getDeepSeekKeyStatus().then((st) => {
@@ -151,13 +152,57 @@ export function OrderImportSheet({
     const sh = parsedSheets[idx];
     if (!sh) return;
     setSheetIndex(idx);
-    const det = await cadenceAPI.detectMapping({ sheet: sh, client: "" });
+    appliedClientRef.current = "";
+    let det = await cadenceAPI.detectMapping({ sheet: sh, client: "" });
+    let prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: det });
+    const detectedClient = prev.orders[0]?.client.trim() ?? "";
+    if (
+      detectedClient &&
+      store.data.templates.some((t) => t.client === detectedClient && t.kind === "order")
+    ) {
+      const tplMap = await cadenceAPI.detectMapping({ sheet: sh, client: detectedClient });
+      if (JSON.stringify(tplMap) !== JSON.stringify(det)) {
+        det = tplMap;
+        prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: det });
+      }
+      appliedClientRef.current = detectedClient;
+    }
     setMapping(det);
-    const prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: det });
     const orders = prev.orders.map((o) =>
       prev.orders.length === 1 && !o.po.trim() ? { ...o, po: baseName } : o
     );
     resetDrafts(orders, false);
+    setWarnings(prev.warnings ?? []);
+  };
+
+  const applyClientTemplate = async (nextClient: string, currentBrand: string) => {
+    if (usedAI) return;
+    const sh = sheets[sheetIndex];
+    if (!sh) return;
+    const trimmed = nextClient.trim();
+    if (trimmed === appliedClientRef.current) return;
+    const hasSaved =
+      trimmed !== "" &&
+      store.data.templates.some((t) => t.client === trimmed && t.kind === "order");
+    const hadTemplate = appliedClientRef.current !== "";
+    appliedClientRef.current = hasSaved ? trimmed : "";
+    if (!hasSaved && !hadTemplate) return;
+    const nextMap = await cadenceAPI.detectMapping({ sheet: sh, client: hasSaved ? trimmed : "" });
+    if (JSON.stringify(nextMap) === JSON.stringify(mapping)) return;
+    setMapping(nextMap);
+    const prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: nextMap });
+    const orders = prev.orders.map((o, idx) => ({
+      ...o,
+      po: prev.orders.length === 1 && !o.po.trim() ? fileName : o.po,
+      client: idx === 0 && !o.client.trim() ? nextClient : o.client,
+      brand: idx === 0 && !o.brand.trim() ? currentBrand : o.brand,
+    }));
+    setDrafts(orders);
+    setActive(0);
+    setExcluded(new Set());
+    setTargets({});
+    setModes({});
+    setEditingSizeIDs(new Set());
     setWarnings(prev.warnings ?? []);
   };
 
@@ -171,6 +216,10 @@ export function OrderImportSheet({
     );
     setDrafts(orders);
     setActive(0);
+    setExcluded(new Set());
+    setTargets({});
+    setModes({});
+    setEditingSizeIDs(new Set());
     setWarnings(prev.warnings ?? []);
   };
 
@@ -747,6 +796,9 @@ export function OrderImportSheet({
                         return cp;
                       });
                     }
+                    if (!usedAI && updated.client !== currentDraft.client) {
+                      void applyClientTemplate(updated.client, updated.brand);
+                    }
                   }}
                 />
 
@@ -897,7 +949,8 @@ export function OrderImportSheet({
                                     setItemSize(currentDraft.id, item.id, e.target.value);
                                   }}
                                   onKeyDown={(e) => {
-                                    if (e.key === "Enter" && item.size.trim()) {
+                                    if (e.key === "Enter" && !e.nativeEvent.isComposing && item.size.trim()) {
+                                      e.preventDefault();
                                       setEditingSizeIDs((s) => {
                                         const next = new Set(s);
                                         next.delete(item.id);

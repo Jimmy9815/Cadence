@@ -207,4 +207,66 @@ func TestLegacySwiftBackupDecodeAndRestore(t *testing.T) {
 	if len(after.Cards) != 1 || after.Cards[0].Title != "旧备份卡片" {
 		t.Fatalf("unexpected restored cards: %+v", after.Cards)
 	}
+
+	// ISO-8601 backup with legacy linkedSampleCardIDs and omitted archiveDays/kind must still normalize cleanly.
+	hybridJSON := `{
+		"boards": [{"id":"B1","name":"主看板","order":0,"created":"2026-01-01T00:00:00Z"}],
+		"defaultBoardID":"B1",
+		"stages": [{"id":"S1","boardID":"B1","name":"已完成","order":0,"done":true}],
+		"cards": [
+			{"id":"C1","boardID":"B1","stageID":"S1","title":"卡片1","client":"","brand":"","priority":"medium","tags":[],"notes":"","archived":false,"order":0,"created":"2026-01-01T00:00:00Z","updated":"2026-01-01T00:00:00Z","items":[],"files":[],"linkedSampleCardIDs":["C2"]},
+			{"id":"C2","boardID":"B1","stageID":"S1","title":"卡片2","client":"","brand":"","priority":"medium","tags":[],"notes":"","archived":false,"order":1,"created":"2026-01-01T00:00:00Z","updated":"2026-01-01T00:00:00Z","items":[],"files":[]}
+		]
+	}`
+	hybridSnap, err := domain.DecodeBackupJSON([]byte(hybridJSON))
+	if err != nil {
+		t.Fatalf("hybrid backup decode failed: %v", err)
+	}
+	if hybridSnap.Boards[0].ArchiveDays != 7 || hybridSnap.Boards[0].Kind != domain.BoardKindSample {
+		t.Fatalf("expected legacy defaults archiveDays=7 kind=sample, got %+v", hybridSnap.Boards[0])
+	}
+	if len(hybridSnap.Cards[0].LinkedCardIDs) != 1 || hybridSnap.Cards[0].LinkedCardIDs[0] != "C2" {
+		t.Fatalf("expected linkedSampleCardIDs migrated to LinkedCardIDs, got %+v", hybridSnap.Cards[0].LinkedCardIDs)
+	}
+	if err := db.Restore(hybridSnap, false); err != nil {
+		t.Fatalf("hybrid backup restore failed: %v", err)
+	}
+}
+
+func TestImportOrdersAtomicRollbackAndBlankNameValidation(t *testing.T) {
+	db, _ := openTempDB(t)
+	snap, _ := db.Snapshot()
+	if err := db.RenameBoard(snap.Boards[0].ID, "   "); err == nil {
+		t.Fatalf("expected blank board rename error")
+	}
+	if err := db.RenameBoard("non-existent-board", "新名称"); err == nil {
+		t.Fatalf("expected missing board rename error")
+	}
+	if err := db.SaveStage(domain.NewStage(snap.Boards[0].ID, "  ", 99, false)); err == nil {
+		t.Fatalf("expected blank stage name error")
+	}
+
+	validItem := domain.NewOrderItem()
+	validItem.Model = "FX1"
+	validItem.Ordered = 100
+	order1 := domain.NewProductionOrder("PO-OK")
+	order1.Items = []domain.OrderItem{validItem}
+
+	badOrder := domain.NewProductionOrder("PO-BAD")
+	// Empty items triggers validation error on entry 2
+
+	if _, err := db.ImportOrders([]store.OrderImportEntry{
+		{Draft: order1, Mode: store.ImportModeCreate},
+		{Draft: badOrder, Mode: store.ImportModeCreate},
+	}, false); err == nil {
+		t.Fatalf("expected second entry failure")
+	}
+
+	after, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Orders) != 0 {
+		t.Fatalf("expected atomic rollback leaving 0 orders, got %d", len(after.Orders))
+	}
 }

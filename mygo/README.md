@@ -33,8 +33,10 @@ bun run dev:web
 ```bash
 bun run build:web
 go build -o build/cadence-server ./cmd/cadence-server
-./build/cadence-server --addr 0.0.0.0:8787 --web ./dist
+./build/cadence-server --addr 0.0.0.0:8787 --web ./dist --token "your-secret-token"
 ```
+
+> 监听非本机回环地址（如 `0.0.0.0`）时默认强制要求 `--token`（或环境变量 `CADENCE_API_TOKEN`），客户端在「设置 → 通用 → 数据存储与线上同步」填入相同令牌即可连接。
 
 ## 打包发布
 

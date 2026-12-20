@@ -677,7 +677,7 @@ func (s Snapshot) ValidateBackup() error {
 		}
 	}
 	for _, b := range s.Boards {
-		if !IsValidArchivePeriod(b.ArchiveDays) {
+		if !IsValidArchivePeriod(b.ArchiveDays) || !b.Kind.Valid() {
 			return Err("备份中的看板、默认看板或归档周期无效。")
 		}
 	}
@@ -744,6 +744,9 @@ func (s Snapshot) ValidateBackup() error {
 	for _, c := range s.Cards {
 		if owners[c.StageID] != c.BoardID {
 			return Err("订单的看板或阶段无效。")
+		}
+		if !c.Priority.Valid() {
+			return Err("备份中的优先级无效。")
 		}
 		for _, f := range c.Files {
 			if len(f.Bookmark) == 0 && strings.TrimSpace(f.Path) == "" {
@@ -853,12 +856,6 @@ func isFinite(v float64) bool {
 
 // DecodeBackupJSON decodes both standard ISO-8601 Snapshot JSON and legacy Swift Apple-Reference-Date JSON backups.
 func DecodeBackupJSON(raw []byte) (Snapshot, error) {
-	var snap Snapshot
-	if err := json.Unmarshal(raw, &snap); err == nil {
-		snap.EnsureSlices()
-		return snap, nil
-	}
-	// Fallback: normalize numeric Apple Reference Date (seconds since 2001-01-01) and legacy fields.
 	var tree map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -870,10 +867,11 @@ func DecodeBackupJSON(raw []byte) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, Err("备份文件解析失败。")
 	}
+	var snap Snapshot
 	if err := json.Unmarshal(normalized, &snap); err != nil {
 		return Snapshot{}, Errf("备份文件结构无效：%v", err)
 	}
-	// Default archiveDays to 7 if absent in very old backups (matches Swift Board init(from:))
+	// Default archiveDays to 7 and kind to sample if absent in older backups (matches Swift Board init(from:))
 	if rawBoards, ok := tree["boards"].([]any); ok {
 		for i, rb := range rawBoards {
 			if m, ok := rb.(map[string]any); ok && i < len(snap.Boards) {

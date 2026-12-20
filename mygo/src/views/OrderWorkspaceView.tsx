@@ -65,6 +65,22 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
     if (searchFocusTick > 0 && order) searchRef.current?.focus();
   }, [searchFocusTick, order]);
 
+  const filteredItems = useMemo(() => {
+    if (!order) return [];
+    const q = search.trim().toLowerCase();
+    const curVal = (it: OrderItem) => (shipping ? itemShipped(it) : it.produced);
+    const rank = (it: OrderItem) => (curVal(it) >= it.ordered ? 2 : curVal(it) > 0 ? 0 : 1);
+    return order.items
+      .filter(
+        (it) =>
+          !q ||
+          itemTitle(it).toLowerCase().includes(q) ||
+          it.notes.toLowerCase().includes(q)
+      )
+      .slice()
+      .sort((a, b) => rank(a) - rank(b));
+  }, [order, search, shipping]);
+
   if (!order) {
     return (
       <div
@@ -130,21 +146,6 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
 
   const metrics = orderMetrics(order);
   const accentColor = shipping ? (metrics.overdue ? "#ef4444" : "#22c55e") : "#3b82f6";
-
-  const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const curVal = (it: OrderItem) => (shipping ? itemShipped(it) : it.produced);
-    const rank = (it: OrderItem) => (curVal(it) >= it.ordered ? 2 : curVal(it) > 0 ? 0 : 1);
-    return order.items
-      .filter(
-        (it) =>
-          !q ||
-          itemTitle(it).toLowerCase().includes(q) ||
-          it.notes.toLowerCase().includes(q)
-      )
-      .slice()
-      .sort((a, b) => rank(a) - rank(b));
-  }, [order.items, search, shipping]);
 
   const totalLogsCount = order.items.reduce((s, it) => s + it.logs.length, 0);
 

@@ -176,6 +176,9 @@ export function ShipmentImportSheet({
       setFileHash(res.contentHash);
       setSheetIndex(0);
       setAllSheets(false);
+      setBatchNumber("");
+      setShippedAt(undefined);
+      setNotes("");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));
     } finally {
@@ -200,6 +203,9 @@ export function ShipmentImportSheet({
         setFileHash(res.contentHash);
         setSheetIndex(0);
         setAllSheets(false);
+        setBatchNumber("");
+        setShippedAt(undefined);
+        setNotes("");
       } catch (e) {
         setMessage(e instanceof Error ? e.message : String(e));
       } finally {
@@ -211,7 +217,7 @@ export function ShipmentImportSheet({
     fileInputRef.current?.click();
   };
 
-  const applyParsedShipment = (sh: ParsedShipment) => {
+  const applyParsedShipment = (sh: ParsedShipment, preserveHeader = false) => {
     const dt = sh.shippedAt ?? new Date().toISOString();
     let num = sh.batchNumber.trim();
     if (!num && !paste && fileName) {
@@ -225,9 +231,10 @@ export function ShipmentImportSheet({
       )}${String(d.getDate()).padStart(2, "0")}`;
       num = `SH-${stamp}-${newUUID().slice(0, 4)}`;
     }
-    if (!batchNumber) setBatchNumber(num);
-    if (!shippedAt) setShippedAt(dt);
-    if (!notes && sh.notes) setNotes(sh.notes);
+    if (!preserveHeader || !batchNumber) setBatchNumber(num);
+    if (!preserveHeader || !shippedAt) setShippedAt(dt);
+    if (!preserveHeader) setNotes(sh.notes || "");
+    else if (!notes && sh.notes) setNotes(sh.notes);
     setRows(
       sh.lines.map((line) => ({
         source: line,
@@ -274,7 +281,7 @@ export function ShipmentImportSheet({
             });
         setFailed(res.failures && res.failures.length > 0 ? res : null);
         setWarnings(res.warnings ?? []);
-        applyParsedShipment(res.shipment);
+        applyParsedShipment(res.shipment, Boolean(retry));
       }
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));
@@ -371,6 +378,9 @@ export function ShipmentImportSheet({
                   setFailed(null);
                   setWarnings([]);
                   setMessage("");
+                  setBatchNumber("");
+                  setShippedAt(undefined);
+                  setNotes("");
                 }}
               >
                 返回修改

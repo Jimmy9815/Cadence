@@ -387,7 +387,11 @@ func sameOptionalDate(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
+var deepSeekLogMu sync.Mutex
+
 func appendDeepSeekLog(msg string) {
+	deepSeekLogMu.Lock()
+	defer deepSeekLogMu.Unlock()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
@@ -659,6 +663,9 @@ func (s *DeepSeekService) ParseOrderSheets(ctx context.Context, sheets []ImportS
 }
 
 func (s *DeepSeekService) RetryOrderBatch(ctx context.Context, batch OrderParseBatch, progress func(done, total int)) (OrderParseBatch, error) {
+	if len(batch.Results) != len(batch.Chunks) {
+		return OrderParseBatch{}, domain.Err("分片批次状态无效，请重新解析。")
+	}
 	var indices []int
 	for i, r := range batch.Results {
 		if r.Error != "" {
@@ -716,6 +723,9 @@ func runConcurrentChunks[T any](ctx context.Context, results []T, indices []int,
 }
 
 func (s *DeepSeekService) runOrderBatch(ctx context.Context, batch OrderParseBatch, indices []int, progress func(done, total int)) (OrderParseBatch, error) {
+	if len(batch.Results) != len(batch.Chunks) {
+		return OrderParseBatch{}, domain.Err("分片批次状态无效，请重新解析。")
+	}
 	res, err := runConcurrentChunks(ctx, batch.Results, indices, progress,
 		func(msg string) OrderChunkResult { return OrderChunkResult{Error: msg} },
 		func(i int) (OrderChunkResult, error) {
@@ -747,11 +757,10 @@ func (s *DeepSeekService) runOrderBatch(ctx context.Context, batch OrderParseBat
 			break
 		}
 	}
-	merged := MergeOrders(groups, splitByDue, &allWarnings)
 	if len(res) == 1 {
 		batch.Orders = res[0].Orders
 	} else {
-		batch.Orders = merged
+		batch.Orders = MergeOrders(groups, splitByDue, &allWarnings)
 	}
 	var extraWarnings []string
 	for i := range batch.Orders {
@@ -911,6 +920,7 @@ type ShipmentParseBatch struct {
 	DefaultOrderID string                   `json:"defaultOrderID"`
 	FileName       string                   `json:"fileName"`
 	Instruction    string                   `json:"instruction"`
+	Date1904       bool                     `json:"date1904"`
 	Results        []ShipmentChunkResult    `json:"results"`
 	Shipment       ParsedShipment           `json:"shipment"`
 	Warnings       []string                 `json:"warnings"`
@@ -918,7 +928,7 @@ type ShipmentParseBatch struct {
 }
 
 func (s *DeepSeekService) ParseShipmentText(ctx context.Context, text string, orders []domain.ProductionOrder, defaultOrderID, fileName, instruction string) (ParsedShipment, []string, error) {
-	chunk, err := s.parseShipmentChunk(ctx, text, orders, defaultOrderID, fileName, instruction)
+	chunk, err := s.parseShipmentChunk(ctx, text, orders, defaultOrderID, fileName, instruction, false)
 	if err != nil {
 		return ParsedShipment{}, nil, err
 	}
@@ -937,12 +947,17 @@ func (s *DeepSeekService) ParseShipmentSheets(ctx context.Context, sheets []Impo
 	if len(chunks) == 0 {
 		return ShipmentParseBatch{}, domain.Err("没有找到可读取的数据行。")
 	}
+	date1904 := false
+	if len(sheets) > 0 {
+		date1904 = sheets[0].Date1904
+	}
 	batch := ShipmentParseBatch{
 		Chunks:         chunks,
 		Orders:         orders,
 		DefaultOrderID: defaultOrderID,
 		FileName:       fileName,
 		Instruction:    instruction,
+		Date1904:       date1904,
 		Results:        make([]ShipmentChunkResult, len(chunks)),
 	}
 	indices := make([]int, len(chunks))
@@ -953,6 +968,9 @@ func (s *DeepSeekService) ParseShipmentSheets(ctx context.Context, sheets []Impo
 }
 
 func (s *DeepSeekService) RetryShipmentBatch(ctx context.Context, batch ShipmentParseBatch, progress func(done, total int)) (ShipmentParseBatch, error) {
+	if len(batch.Results) != len(batch.Chunks) {
+		return ShipmentParseBatch{}, domain.Err("分片批次状态无效，请重新解析。")
+	}
 	var indices []int
 	for i, r := range batch.Results {
 		if r.Error != "" {
@@ -963,10 +981,13 @@ func (s *DeepSeekService) RetryShipmentBatch(ctx context.Context, batch Shipment
 }
 
 func (s *DeepSeekService) runShipmentBatch(ctx context.Context, batch ShipmentParseBatch, indices []int, progress func(done, total int)) (ShipmentParseBatch, error) {
+	if len(batch.Results) != len(batch.Chunks) {
+		return ShipmentParseBatch{}, domain.Err("分片批次状态无效，请重新解析。")
+	}
 	res, err := runConcurrentChunks(ctx, batch.Results, indices, progress,
 		func(msg string) ShipmentChunkResult { return ShipmentChunkResult{Error: msg} },
 		func(i int) (ShipmentChunkResult, error) {
-			return s.parseShipmentChunk(ctx, batch.Chunks[i], batch.Orders, batch.DefaultOrderID, batch.FileName, batch.Instruction)
+			return s.parseShipmentChunk(ctx, batch.Chunks[i], batch.Orders, batch.DefaultOrderID, batch.FileName, batch.Instruction, batch.Date1904)
 		})
 	if err != nil {
 		return ShipmentParseBatch{}, err
@@ -1004,7 +1025,7 @@ func (s *DeepSeekService) runShipmentBatch(ctx context.Context, batch ShipmentPa
 	return batch, nil
 }
 
-func (s *DeepSeekService) parseShipmentChunk(ctx context.Context, text string, orders []domain.ProductionOrder, defaultOrderID, fileName, instruction string) (ShipmentChunkResult, error) {
+func (s *DeepSeekService) parseShipmentChunk(ctx context.Context, text string, orders []domain.ProductionOrder, defaultOrderID, fileName, instruction string, date1904 bool) (ShipmentChunkResult, error) {
 	candidates := make([]map[string]any, 0, len(orders))
 	preferredPO := "无"
 	var preferredOrder *domain.ProductionOrder
@@ -1054,7 +1075,7 @@ func (s *DeepSeekService) parseShipmentChunk(ctx context.Context, text string, o
 	rawDate := looseString(root["shippedAt"])
 	shipment := ParsedShipment{
 		BatchNumber: looseString(root["batchNumber"]),
-		ShippedAt:   ParseDate(rawDate, false),
+		ShippedAt:   ParseDate(rawDate, date1904),
 		Notes:       looseString(root["notes"]),
 		Lines:       []ParsedShipmentLine{},
 	}
@@ -1088,6 +1109,7 @@ func (s *DeepSeekService) parseShipmentChunk(ctx context.Context, text string, o
 		}
 		code := looseString(row["code"])
 		spec := looseString(row["spec"])
+		aiOrderID := looseString(row["orderID"])
 		itemID := looseString(row["itemID"])
 		scope := orders
 		if po != "" {
@@ -1124,7 +1146,19 @@ func (s *DeepSeekService) parseShipmentChunk(ctx context.Context, text string, o
 					}
 				}
 			}
-			if po == "" {
+			if aiOrderID != "" && scopeSet[aiOrderID] {
+				var byAIOrder []itemRef
+				for _, c := range cands {
+					if c.orderID == aiOrderID {
+						byAIOrder = append(byAIOrder, c)
+					}
+				}
+				if len(byAIOrder) == 1 {
+					m := byAIOrder[0]
+					match = &m
+				}
+			}
+			if match == nil && po == "" {
 				var local []itemRef
 				for _, c := range cands {
 					if c.orderID == defaultOrderID {
@@ -1148,6 +1182,9 @@ func (s *DeepSeekService) parseShipmentChunk(ctx context.Context, text string, o
 			iid := match.item.ID
 			ownerID = &oid
 			matchedItemID = &iid
+		} else if aiOrderID != "" && scopeSet[aiOrderID] {
+			oid := aiOrderID
+			ownerID = &oid
 		} else if po == "" && preferredOrder != nil {
 			oid := preferredOrder.ID
 			ownerID = &oid

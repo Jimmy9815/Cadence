@@ -5,14 +5,16 @@ import (
 	_ "embed"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log"
-	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"cadence/internal/api"
@@ -55,9 +57,13 @@ type PickedAttachment struct {
 type Desktop struct {
 	svc             *service.CadenceService
 	mu              sync.Mutex
+	trayMu          sync.Mutex
+	trayUpdating    bool
+	trayDirty       bool
 	mainWin         *mygo.Window
 	tray            *mygo.Tray
 	hotkeyAvailable bool
+	notifiedDay     string
 	notifiedKeys    map[string]bool
 }
 
@@ -268,6 +274,29 @@ func (d *Desktop) configureTray(show bool) {
 }
 
 func (d *Desktop) refreshTrayMenu() {
+	d.trayMu.Lock()
+	if d.trayUpdating {
+		d.trayDirty = true
+		d.trayMu.Unlock()
+		return
+	}
+	d.trayUpdating = true
+	d.trayMu.Unlock()
+
+	for {
+		d.refreshTrayMenuOnce()
+		d.trayMu.Lock()
+		if !d.trayDirty {
+			d.trayUpdating = false
+			d.trayMu.Unlock()
+			return
+		}
+		d.trayDirty = false
+		d.trayMu.Unlock()
+	}
+}
+
+func (d *Desktop) refreshTrayMenuOnce() {
 	d.mu.Lock()
 	t := d.tray
 	win := d.mainWin
@@ -382,6 +411,12 @@ func (d *Desktop) checkDueReminders() {
 		}
 	}
 	dayStamp := now.Format("2006-01-02")
+	d.mu.Lock()
+	if d.notifiedDay != dayStamp {
+		d.notifiedDay = dayStamp
+		d.notifiedKeys = map[string]bool{}
+	}
+	d.mu.Unlock()
 	for _, c := range snap.Cards {
 		if c.Archived || doneStages[c.StageID] || c.Due == nil {
 			continue
@@ -417,11 +452,18 @@ func (d *Desktop) checkDueReminders() {
 }
 
 func runHTTPServer(args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	addr := fs.String("addr", "127.0.0.1:8787", "HTTP listen address")
-	dbPath := fs.String("db", "", "SQLite database path")
-	webDir := fs.String("web", "dist", "Static frontend directory (optional)")
-	_ = fs.Parse(args)
+	fsFlags := flag.NewFlagSet("serve", flag.ExitOnError)
+	addr := fsFlags.String("addr", "127.0.0.1:8787", "HTTP listen address")
+	dbPath := fsFlags.String("db", "", "SQLite database path")
+	webDir := fsFlags.String("web", "dist", "Static frontend directory (optional)")
+	token := fsFlags.String("token", os.Getenv("CADENCE_API_TOKEN"), "Bearer token required for API requests (env: CADENCE_API_TOKEN)")
+	corsOrigins := fsFlags.String("cors-origins", os.Getenv("CADENCE_CORS_ORIGINS"), "Comma-separated allowed CORS origins (env: CADENCE_CORS_ORIGINS)")
+	allowInsecure := fsFlags.Bool("allow-insecure-no-auth", false, "Allow binding non-loopback address without --token")
+	_ = fsFlags.Parse(args)
+
+	if !api.IsLoopbackListenAddr(*addr) && strings.TrimSpace(*token) == "" && !*allowInsecure {
+		log.Fatalf("refusing to listen on non-loopback address %q without --token (set CADENCE_API_TOKEN or pass --allow-insecure-no-auth)", *addr)
+	}
 
 	db, err := store.Open(*dbPath)
 	if err != nil {
@@ -433,13 +475,22 @@ func runHTTPServer(args []string) {
 		log.Fatalf("open prefs: %v", err)
 	}
 	svc := service.New(db, prefStore)
-	var webFS = os.DirFS(*webDir)
-	if _, err := os.Stat(filepath.Join(*webDir, "index.html")); err != nil {
-		webFS = nil
+	var webFS fs.FS
+	if _, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil {
+		webFS = os.DirFS(*webDir)
 	}
-	srv := api.NewServer(svc, webFS)
-	log.Printf("Cadence HTTP server listening on http://%s (db: %s)", *addr, db.Path())
-	if err := http.ListenAndServe(*addr, srv); err != nil {
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	srv := api.NewServerWithOptions(svc, webFS, api.ServerOptions{
+		Token:          *token,
+		AllowedOrigins: api.ParseOrigins(*corsOrigins),
+	})
+	srv.StartExternalWatcher(ctx)
+
+	log.Printf("Cadence HTTP server listening on http://%s (db: %s, auth: %v)", *addr, db.Path(), strings.TrimSpace(*token) != "")
+	if err := api.ListenAndServe(ctx, *addr, srv); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -541,9 +592,7 @@ func main() {
 				if err == nil && (ver != lastVer || day != lastDay) {
 					lastVer = ver
 					lastDay = day
-					if DataChanged.Emit(win, ver) != nil {
-						return
-					}
+					_ = DataChanged.Emit(win, ver)
 					desktop.refreshTrayMenu()
 				}
 				if tickCount%60 == 0 {

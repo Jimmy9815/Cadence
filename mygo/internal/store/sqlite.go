@@ -33,6 +33,13 @@ type ShipmentLineInput struct {
 	Notes    string  `json:"notes"`
 }
 
+type OrderImportEntry struct {
+	Draft    domain.ProductionOrder
+	Existing *domain.ProductionOrder
+	Mode     OrderImportMode
+	Template *domain.ImportTemplate
+}
+
 // DB wraps a single pinned SQLite connection matching Swift Cadence's exact schema and semantics.
 type DB struct {
 	mu      sync.Mutex
@@ -160,13 +167,6 @@ func (d *DB) inTx(write bool, body func() error) error {
 		return domain.Err(err.Error())
 	}
 	return nil
-}
-
-// WithTx runs a multi-step operation inside a single exclusive transaction under the DB mutex.
-func (d *DB) WithTx(write bool, body func() error) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.inTx(write, body)
 }
 
 func (d *DB) tableColumns(table string) (map[string]bool, error) {
@@ -365,6 +365,10 @@ func (d *DB) insertBoardRow(b domain.Board) error {
 }
 
 func (d *DB) insertBoardWithStages(b domain.Board) error {
+	b.Name = strings.TrimSpace(b.Name)
+	if b.Name == "" {
+		return domain.Err("请输入看板名称")
+	}
 	if err := domain.LimitBoard.Validate(b.Name); err != nil {
 		return err
 	}
@@ -420,12 +424,19 @@ func (d *DB) SetDefaultBoard(boardID string) error {
 func (d *DB) RenameBoard(boardID, name string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if err := domain.LimitBoard.Validate(name); err != nil {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return domain.Err("请输入看板名称")
+	}
+	if err := domain.LimitBoard.Validate(trimmed); err != nil {
 		return err
 	}
-	_, err := d.exec("UPDATE boards SET name=? WHERE id=?", strings.TrimSpace(name), boardID)
+	res, err := d.exec("UPDATE boards SET name=? WHERE id=?", trimmed, boardID)
 	if err != nil {
 		return domain.Err(err.Error())
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return domain.Err("看板不存在")
 	}
 	return nil
 }
@@ -446,6 +457,10 @@ func (d *DB) RemoveBoard(boardID string) error {
 				return domain.Err(err.Error())
 			}
 			prodIDs = append(prodIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return domain.Err(err.Error())
 		}
 		rows.Close()
 		if len(prodIDs) == 1 && prodIDs[0] == boardID {
@@ -484,14 +499,18 @@ func (d *DB) RemoveBoard(boardID string) error {
 }
 
 func (d *DB) saveStageLocked(s domain.Stage) error {
-	if err := domain.LimitStage.Validate(s.Name); err != nil {
+	trimmed := strings.TrimSpace(s.Name)
+	if trimmed == "" {
+		return domain.Err("请输入阶段名称")
+	}
+	if err := domain.LimitStage.Validate(trimmed); err != nil {
 		return err
 	}
 	if s.ID == "" {
 		s.ID = domain.NewID()
 	}
 	_, err := d.exec(`INSERT INTO columns VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name`,
-		s.ID, s.BoardID, strings.TrimSpace(s.Name), s.Order, boolToInt(s.Done))
+		s.ID, s.BoardID, trimmed, s.Order, boolToInt(s.Done))
 	if err != nil {
 		return domain.Err(err.Error())
 	}
@@ -522,6 +541,10 @@ func (d *DB) RemoveStage(stage domain.Stage) error {
 				return domain.Err(err.Error())
 			}
 			doneIDs = append(doneIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return domain.Err(err.Error())
 		}
 		rows.Close()
 		if len(doneIDs) == 1 && doneIDs[0] == stage.ID {
@@ -674,6 +697,10 @@ func (d *DB) saveCardLocked(c domain.Card, now time.Time) error {
 			}
 			prevItems[id] = title
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return domain.Err(err.Error())
+		}
 		rows.Close()
 	}
 
@@ -814,6 +841,10 @@ func (d *DB) syncCardLinksLocked(card domain.Card, now time.Time) error {
 		}
 		existing[id] = true
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Err(err.Error())
+	}
 	rows.Close()
 
 	desired := make(map[string]bool, len(card.LinkedCardIDs))
@@ -879,6 +910,10 @@ func (d *DB) RemoveTag(name string) error {
 			}
 			all = append(all, p)
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return domain.Err(err.Error())
+		}
 		rows.Close()
 		for _, p := range all {
 			var tags []string
@@ -937,6 +972,10 @@ func (d *DB) clearNames(name, column string) error {
 			if strings.TrimSpace(val.String) == target {
 				ids = append(ids, id)
 			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return domain.Err(err.Error())
 		}
 		rows.Close()
 		fields := "brand=''"
@@ -1113,6 +1152,10 @@ func (d *DB) readSnapshotLocked(now time.Time) (domain.Snapshot, error) {
 		periods[b.ID] = b.ArchiveDays
 		snap.Boards = append(snap.Boards, b)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return snap, domain.Err(err.Error())
+	}
 	rows.Close()
 
 	// Stages
@@ -1130,6 +1173,10 @@ func (d *DB) readSnapshotLocked(now time.Time) (domain.Snapshot, error) {
 		}
 		st.Done = done != 0
 		snap.Stages = append(snap.Stages, st)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return snap, domain.Err(err.Error())
 	}
 	rows.Close()
 
@@ -1188,6 +1235,10 @@ func (d *DB) readSnapshotLocked(now time.Time) (domain.Snapshot, error) {
 		cardIndex[c.ID] = len(snap.Cards)
 		snap.Cards = append(snap.Cards, c)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return snap, domain.Err(err.Error())
+	}
 	rows.Close()
 
 	// Card links
@@ -1207,6 +1258,10 @@ func (d *DB) readSnapshotLocked(now time.Time) (domain.Snapshot, error) {
 		if j, ok := cardIndex[b]; ok {
 			snap.Cards[j].LinkedCardIDs = append(snap.Cards[j].LinkedCardIDs, a)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return snap, domain.Err(err.Error())
 	}
 	rows.Close()
 
@@ -1228,6 +1283,10 @@ func (d *DB) readSnapshotLocked(now time.Time) (domain.Snapshot, error) {
 				ID: id, Title: title.String, Done: done != 0,
 			})
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return snap, domain.Err(err.Error())
 	}
 	rows.Close()
 
@@ -1254,6 +1313,10 @@ func (d *DB) readSnapshotLocked(now time.Time) (domain.Snapshot, error) {
 		if i, ok := cardIndex[cardID]; ok {
 			snap.Cards[i].Files = append(snap.Cards[i].Files, f)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return snap, domain.Err(err.Error())
 	}
 	rows.Close()
 
@@ -1296,6 +1359,10 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 		b.Created = fromUnixFloat(created)
 		snap.Batches = append(snap.Batches, b)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Err(err.Error())
+	}
 	rows.Close()
 
 	// Templates
@@ -1312,6 +1379,10 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 		}
 		t.Updated = fromUnixFloat(updated)
 		snap.Templates = append(snap.Templates, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Err(err.Error())
 	}
 	rows.Close()
 
@@ -1334,6 +1405,10 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 		l.Notes = notes.String
 		logsByItem[itemID] = append(logsByItem[itemID], l)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Err(err.Error())
+	}
 	rows.Close()
 
 	// Shipment allocations
@@ -1353,6 +1428,10 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 		a.Mode = mode.String
 		a.Notes = notes.String
 		allocsByItem[itemID] = append(allocsByItem[itemID], a)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Err(err.Error())
 	}
 	rows.Close()
 
@@ -1382,6 +1461,10 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 		it.EnsureSlices()
 		itemsByOrder[orderID] = append(itemsByOrder[orderID], it)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Err(err.Error())
+	}
 	rows.Close()
 
 	// Card-Order links
@@ -1400,6 +1483,10 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 		}
 		l.Created = fromUnixFloat(created)
 		linksByOrder[orderID] = append(linksByOrder[orderID], l)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Err(err.Error())
 	}
 	rows.Close()
 
@@ -1437,6 +1524,10 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 		o.Links = linksByOrder[o.ID]
 		o.EnsureSlices()
 		snap.Orders = append(snap.Orders, o)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Err(err.Error())
 	}
 	rows.Close()
 	return nil
@@ -1757,6 +1848,10 @@ func (d *DB) UndoShipment(batchID string, order domain.ProductionOrder) error {
 				return domain.Err(err.Error())
 			}
 			owners = append(owners, oid)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return domain.Err(err.Error())
 		}
 		rows.Close()
 		_, hasBatch := order.BatchIDs()[batchID]
@@ -2085,6 +2180,32 @@ func (d *DB) ImportOrder(draft domain.ProductionOrder, existing *domain.Producti
 		return err
 	})
 	return resultID, err
+}
+
+// ImportOrders commits multiple order import entries atomically inside a single transaction.
+func (d *DB) ImportOrders(entries []OrderImportEntry, generate bool) (string, error) {
+	if len(entries) == 0 {
+		return "", domain.Err("没有可导入的订单。")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	firstID := ""
+	err := d.inTx(true, func() error {
+		for _, entry := range entries {
+			id, err := d.importOrderLocked(entry.Draft, entry.Existing, entry.Mode, entry.Template, generate)
+			if err != nil {
+				return err
+			}
+			if firstID == "" {
+				firstID = id
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return firstID, nil
 }
 
 func (d *DB) importOrderLocked(draft domain.ProductionOrder, existing *domain.ProductionOrder, mode OrderImportMode, template *domain.ImportTemplate, generate bool) (string, error) {

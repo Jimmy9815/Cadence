@@ -66,7 +66,105 @@ func TestHTTPServerEndpoints(t *testing.T) {
 	// Export backup over HTTP
 	resp, err = http.Get(ts.URL + "/api/v1/backup/export")
 	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("backup export failed: %v", err)
+		t.Fatalf("backup export failed: %v %v", err, resp)
+	}
+	resp.Body.Close()
+
+	// Cross-origin request from untrusted site must be rejected when no token is configured.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/backup/export", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted cross-origin, got %d", resp.StatusCode)
+	}
+	if acao := resp.Header.Get("Access-Control-Allow-Origin"); acao != "" {
+		t.Fatalf("expected empty ACAO header for untrusted origin, got %q", acao)
+	}
+	resp.Body.Close()
+
+	// Loopback dev origin should be permitted against loopback server.
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/v1/version", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" {
+		t.Fatalf("expected 200 + loopback ACAO, got %d %q", resp.StatusCode, resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+	resp.Body.Close()
+}
+
+func TestHTTPServerTokenAuthAndLoopbackCheck(t *testing.T) {
+	if !api.IsLoopbackListenAddr("127.0.0.1:8787") || !api.IsLoopbackListenAddr("localhost:8787") || !api.IsLoopbackListenAddr("[::1]:8787") {
+		t.Fatalf("expected loopback addresses to return true")
+	}
+	if api.IsLoopbackListenAddr("0.0.0.0:8787") || api.IsLoopbackListenAddr(":8787") {
+		t.Fatalf("expected wildcard addresses to return false")
+	}
+
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "auth.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ps, err := prefs.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := api.NewServerWithOptions(service.New(db, ps), nil, api.ServerOptions{
+		Token: "top-secret-token",
+	})
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	// Health stays accessible without token and advertises authRequired.
+	resp, err := http.Get(ts.URL + "/api/v1/health")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("health failed: %v %v", err, resp)
+	}
+	var health map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&health)
+	resp.Body.Close()
+	if health["authRequired"] != true {
+		t.Fatalf("expected authRequired=true, got %+v", health)
+	}
+
+	// Missing token -> 401.
+	resp, err = http.Get(ts.URL + "/api/v1/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// Wrong token -> 401.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/snapshot", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// Correct token -> 200.
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/v1/snapshot", nil)
+	req.Header.Set("Authorization", "Bearer top-secret-token")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with valid token, got %d", resp.StatusCode)
 	}
 	resp.Body.Close()
 }

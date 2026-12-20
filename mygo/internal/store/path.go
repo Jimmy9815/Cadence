@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
 	"io"
 	"os"
@@ -90,6 +91,29 @@ func ResolveDatabasePath(root string) (string, error) {
 			}
 		}
 	}
+	// Verify the snapshot did not change while copying (matching Swift ApplicationSupportPath).
+	for _, suffix := range []string{"", "-wal"} {
+		src := legacy + suffix
+		staged := stagedDB + suffix
+		srcOK, err := pathExists(src)
+		if err != nil {
+			return "", err
+		}
+		stagedOK, err := pathExists(staged)
+		if err != nil {
+			return "", err
+		}
+		if srcOK || stagedOK {
+			if !srcOK || !stagedOK || !filesEqual(src, staged) {
+				return "", domain.Err("旧数据库正在更改或尚未完成恢复，请退出旧版后重试。")
+			}
+		}
+	}
+	if exists, err := pathExists(legacy + "-journal"); err != nil {
+		return "", err
+	} else if exists {
+		return "", domain.Err("旧数据库正在更改或尚未完成恢复，请退出旧版后重试。")
+	}
 	if err := validateSQLiteFile(stagedDB); err != nil {
 		return "", domain.Err("旧数据库副本校验失败，已停止迁移。")
 	}
@@ -100,9 +124,25 @@ func ResolveDatabasePath(root string) (string, error) {
 			if err := os.Rename(src, dst); err != nil {
 				return "", domain.Errf("无法迁移 %s", filepath.Base(dst))
 			}
+		} else if suffix != "" {
+			if ok, _ := pathExists(dst); ok {
+				_ = os.Remove(dst)
+			}
 		}
 	}
 	return target, nil
+}
+
+func filesEqual(a, b string) bool {
+	ab, err := os.ReadFile(a)
+	if err != nil {
+		return false
+	}
+	bb, err := os.ReadFile(b)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(ab, bb)
 }
 
 func pathExists(p string) (bool, error) {

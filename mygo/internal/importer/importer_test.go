@@ -3,6 +3,7 @@ package importer_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"testing"
 	"time"
 
@@ -103,5 +104,55 @@ func TestMergeDuplicateItemsAndOrders(t *testing.T) {
 	}
 	if len(warnings) != 1 {
 		t.Fatalf("expected 1 unit conflict warning, got %v", warnings)
+	}
+}
+
+func TestXLSXExplicitNumericDateAndPhoneticSkip(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	addFile := func(name, content string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(content))
+	}
+	addFile("xl/workbook.xml", `<workbook xmlns:r="urn:rel"><sheets><sheet name="Sheet1" r:id="r1"/></sheets></workbook>`)
+	addFile("xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="r1" Target="./worksheets/sheet1.xml"/></Relationships>`)
+	addFile("xl/sharedStrings.xml", `<sst><si><t>型号</t><rPh sb="0" eb="2"><t>XINGHAO</t></rPh></si><si><t>订购数</t></si><si><t>交期</t></si></sst>`)
+	addFile("xl/styles.xml", `<styleSheet><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>`)
+	addFile("xl/worksheets/sheet1.xml", `<worksheet><sheetData>
+		<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row>
+		<row r="2"><c r="A2" t="inlineStr"><is><t>FX1</t></is></c><c r="B2" t="n"><v>50</v></c><c r="C2" s="1" t="n"><v>45292</v></c></row>
+		</sheetData></worksheet>`)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	sheets, err := importer.ParseBytes("styled.xlsx", buf.Bytes(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sheets[0].Rows[0][0] != "型号" {
+		t.Fatalf("expected phonetic <rPh> skipped, got %q", sheets[0].Rows[0][0])
+	}
+	if sheets[0].Rows[1][2] != "2024-01-01" {
+		t.Fatalf("expected explicit t=n date formatted as 2024-01-01, got %q", sheets[0].Rows[1][2])
+	}
+}
+
+func TestRetryBatchRejectsLengthMismatchWithoutPanic(t *testing.T) {
+	ds := importer.NewDeepSeekService("sk-test", "", "")
+	if _, err := ds.RetryOrderBatch(context.Background(), importer.OrderParseBatch{
+		Chunks:  []string{"only-one"},
+		Results: []importer.OrderChunkResult{{Error: "e1"}, {Error: "e2"}},
+	}, nil); err == nil {
+		t.Fatalf("expected mismatch error for RetryOrderBatch")
+	}
+	if _, err := ds.RetryShipmentBatch(context.Background(), importer.ShipmentParseBatch{
+		Chunks:  []string{"only-one"},
+		Results: []importer.ShipmentChunkResult{{Error: "e1"}, {Error: "e2"}},
+	}, nil); err == nil {
+		t.Fatalf("expected mismatch error for RetryShipmentBatch")
 	}
 }

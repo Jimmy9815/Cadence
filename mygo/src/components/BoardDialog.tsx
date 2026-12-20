@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConfirmModal } from "./Controls";
 import {
@@ -25,7 +25,7 @@ export function BoardDialog({
   const [confirming, setConfirming] = useState(false);
   const [depth, setDepth] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const layer = acquireDialogDepth();
     setDepth(layer.depth);
     return () => releaseDialogDepth(layer.id);

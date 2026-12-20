@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
@@ -373,7 +372,10 @@ func Execute(args []string, db *store.DB) ([]byte, error) {
 			card.Archived = true
 			card.AutoArchived = false
 		}
-		if cmd == "restore" && card.Archived {
+		if cmd == "restore" {
+			if !card.Archived {
+				return encodeCompactJSON(toCardOutput(card))
+			}
 			card.Restore(time.Now())
 		}
 		if targetStage != nil {
@@ -396,14 +398,15 @@ func Execute(args []string, db *store.DB) ([]byte, error) {
 	if v, ok := opts["notes"]; ok {
 		card.Notes = v
 	}
-	if v, ok := opts["links"]; ok || opts["samples"] != "" {
-		if !ok {
-			v = opts["samples"]
-		}
-		if strings.TrimSpace(v) == "none" {
+	vLinks, okLinks := opts["links"]
+	if !okLinks {
+		vLinks, okLinks = opts["samples"]
+	}
+	if okLinks {
+		if strings.TrimSpace(vLinks) == "none" {
 			card.LinkedCardIDs = []string{}
 		} else {
-			parts := strings.Split(v, ",")
+			parts := strings.Split(vLinks, ",")
 			valid := map[string]bool{}
 			for _, c := range snap.Cards {
 				if c.ID != card.ID {
@@ -990,7 +993,6 @@ func executeOrderModule(args []string, db *store.DB) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sort.SliceStable(after.Batches, func(i, j int) bool { return false })
 	for _, o := range after.Orders {
 		if o.ID == order.ID {
 			return encodeCompactJSON(toOrderOutput(o, batchesFor(o, after)))

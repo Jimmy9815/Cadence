@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -263,10 +264,7 @@ func parseCSVBytes(fileName string, data []byte) ([]ImportSheet, error) {
 		raw = string(decoded)
 	}
 	raw = strings.TrimPrefix(raw, "\uFEFF")
-	sample := raw
-	if len(sample) > 8192 {
-		sample = sample[:8192]
-	}
+	sample := truncateUTF8Bytes(raw, 8192)
 	bestDelim := ','
 	bestScore := -1
 	for _, d := range []rune{',', '\t', ';'} {
@@ -416,6 +414,19 @@ func extractHTMLTableRows(htmlBytes []byte) [][]string {
 	return rows
 }
 
+const maxXLSXEntryBytes = 64 << 20 // 64 MiB uncompressed limit per ZIP entry
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 // Pure Go XLSX parser (1:1 parity with Swift ExcelXML & ExcelStyles)
 
 func parseXLSXBytes(data []byte) ([]ImportSheet, error) {
@@ -437,7 +448,14 @@ func parseXLSXBytes(data []byte) ([]ImportSheet, error) {
 			return nil, domain.Err("无法读取工作簿。")
 		}
 		defer rc.Close()
-		return io.ReadAll(rc)
+		out, err := io.ReadAll(io.LimitReader(rc, maxXLSXEntryBytes+1))
+		if err != nil {
+			return nil, domain.Err("无法读取工作簿。")
+		}
+		if len(out) > maxXLSXEntryBytes {
+			return nil, domain.Err("工作表格式错误或数据范围过大。")
+		}
+		return out, nil
 	}
 
 	wbBytes, err := readEntry("xl/workbook.xml")
@@ -483,16 +501,16 @@ func parseXLSXBytes(data []byte) ([]ImportSheet, error) {
 		if !ok {
 			continue
 		}
-		path := target
-		if strings.HasPrefix(path, "/") {
-			path = strings.TrimPrefix(path, "/")
+		var wsPath string
+		if strings.HasPrefix(target, "/") {
+			wsPath = strings.TrimPrefix(path.Clean(target), "/")
 		} else {
-			path = "xl/" + path
+			wsPath = path.Clean("xl/" + target)
 		}
-		if !strings.HasPrefix(path, "xl/worksheets/") {
+		if !strings.HasPrefix(wsPath, "xl/worksheets/") {
 			continue
 		}
-		wsBytes, err := readEntry(path)
+		wsBytes, err := readEntry(wsPath)
 		if err != nil {
 			return nil, err
 		}
@@ -578,6 +596,7 @@ func parseSharedStringsXML(data []byte) ([]string, error) {
 	var stringsOut []string
 	var buf strings.Builder
 	capturing := false
+	inPhonetic := 0
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -588,19 +607,30 @@ func parseSharedStringsXML(data []byte) ([]string, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if t.Name.Local == "si" {
+			switch t.Name.Local {
+			case "si":
 				buf.Reset()
-			} else if t.Name.Local == "t" {
-				capturing = true
+				inPhonetic = 0
+			case "rPh":
+				inPhonetic++
+			case "t":
+				if inPhonetic == 0 {
+					capturing = true
+				}
 			}
 		case xml.EndElement:
-			if t.Name.Local == "t" {
+			switch t.Name.Local {
+			case "rPh":
+				if inPhonetic > 0 {
+					inPhonetic--
+				}
+			case "t":
 				capturing = false
-			} else if t.Name.Local == "si" {
+			case "si":
 				stringsOut = append(stringsOut, strings.TrimSpace(buf.String()))
 			}
 		case xml.CharData:
-			if capturing {
+			if capturing && inPhonetic == 0 {
 				buf.Write(t)
 			}
 		}
@@ -815,7 +845,7 @@ func parseWorksheetXML(data []byte, shared []string, dateStyles map[int]bool, da
 					}
 				}
 				trimmed := strings.TrimSpace(val)
-				if cellType == "" && styleIdx >= 0 && dateStyles[styleIdx] {
+				if (cellType == "" || cellType == "n") && styleIdx >= 0 && dateStyles[styleIdx] {
 					if d := ParseDate(trimmed, date1904); d != nil {
 						trimmed = ISODay(*d)
 					}

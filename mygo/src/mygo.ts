@@ -382,6 +382,7 @@ export interface ShipmentParseBatch {
   defaultOrderID: string;
   fileName: string;
   instruction: string;
+  date1904: boolean;
   results: ShipmentChunkResult[];
   shipment: ParsedShipment;
   warnings: string[];

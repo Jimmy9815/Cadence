@@ -16,6 +16,7 @@ import {
   activeTransportMode,
   cadenceAPI,
   desktopAPI,
+  getRemoteServerToken,
   getRemoteServerURL,
   type ResolvedKey,
 } from "../api/client";
@@ -91,6 +92,8 @@ export function SettingsView() {
   });
   const [customKey, setCustomKey] = useState("");
   const [revealKey, setRevealKey] = useState(false);
+  const [baseURLDraft, setBaseURLDraft] = useState(store.preferences.deepSeekBaseURL);
+  const [modelDraft, setModelDraft] = useState(store.preferences.deepSeekModel);
   const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState("");
 
@@ -98,10 +101,38 @@ export function SettingsView() {
   const [openAtLogin, setOpenAtLogin] = useState(store.desktopInfo.openAtLogin);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [serverInput, setServerInput] = useState(() => getRemoteServerURL());
+  const [tokenInput, setTokenInput] = useState(() => getRemoteServerToken());
+  const [connecting, setConnecting] = useState(false);
 
   useEffect(() => {
     setOpenAtLogin(store.desktopInfo.openAtLogin);
   }, [store.desktopInfo.openAtLogin]);
+
+  useEffect(() => {
+    setBaseURLDraft(store.preferences.deepSeekBaseURL);
+  }, [store.preferences.deepSeekBaseURL]);
+
+  useEffect(() => {
+    setModelDraft(store.preferences.deepSeekModel);
+  }, [store.preferences.deepSeekModel]);
+
+  const commitBaseURL = () => {
+    const trimmed = baseURLDraft.trim();
+    const target = trimmed || "https://api.deepseek.com";
+    setBaseURLDraft(target);
+    if (target !== store.preferences.deepSeekBaseURL) {
+      void store.updatePreferences({ deepSeekBaseURL: target });
+    }
+  };
+
+  const commitModel = () => {
+    const trimmed = modelDraft.trim();
+    const target = trimmed || "deepseek-chat";
+    setModelDraft(target);
+    if (target !== store.preferences.deepSeekModel) {
+      void store.updatePreferences({ deepSeekModel: target });
+    }
+  };
 
   const refreshKeyStatus = async () => {
     try {
@@ -346,34 +377,54 @@ export function SettingsView() {
                       </Badge>
                     </div>
                   </div>
-                  {store.desktopInfo.dbPath && (
+                  {(transport === "http-remote" ? getRemoteServerURL() : store.desktopInfo.dbPath) && (
                     <div className="text-[11.5px] font-mono text-[var(--text-secondary)] truncate selectable">
-                      {store.desktopInfo.dbPath}
+                      {transport === "http-remote" ? getRemoteServerURL() : store.desktopInfo.dbPath}
                     </div>
                   )}
-                  <div className="flex items-center gap-2">
-                    <DialogInput
-                      value={serverInput}
-                      onChange={(e) => setServerInput(e.target.value)}
-                      placeholder="留空使用本机数据库，或填写服务端地址如 https://cadence.example.com"
-                    />
-                    <BoardButton
-                      primary
-                      size="sm"
-                      onClick={() => void store.reconnectTransport(serverInput)}
-                    >
-                      应用
-                    </BoardButton>
-                    {getRemoteServerURL() && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                      <DialogInput
+                        value={serverInput}
+                        onChange={(e) => setServerInput(e.target.value)}
+                        placeholder="留空使用本机数据库，或填写服务端地址如 https://cadence.example.com"
+                      />
                       <BoardButton
+                        primary
                         size="sm"
-                        onClick={() => {
-                          setServerInput("");
-                          void store.reconnectTransport("");
+                        disabled={connecting}
+                        onClick={async () => {
+                          setConnecting(true);
+                          try {
+                            await store.reconnectTransport(serverInput, tokenInput);
+                          } finally {
+                            setConnecting(false);
+                          }
                         }}
                       >
-                        切回本机
+                        {connecting ? "连接中…" : "应用"}
                       </BoardButton>
+                      {getRemoteServerURL() && (
+                        <BoardButton
+                          size="sm"
+                          disabled={connecting}
+                          onClick={() => {
+                            setServerInput("");
+                            setTokenInput("");
+                            void store.reconnectTransport("", "");
+                          }}
+                        >
+                          切回本机
+                        </BoardButton>
+                      )}
+                    </div>
+                    {serverInput.trim() !== "" && (
+                      <DialogInput
+                        type="password"
+                        value={tokenInput}
+                        onChange={(e) => setTokenInput(e.target.value)}
+                        placeholder="访问令牌 Token（若服务端配置了 --token）"
+                      />
                     )}
                   </div>
                 </div>
@@ -443,10 +494,17 @@ export function SettingsView() {
 
                   <SettingRow title="Base URL">
                     <DialogInput
-                      value={store.preferences.deepSeekBaseURL}
+                      value={baseURLDraft}
                       onChange={(e) => {
                         setFeedback("");
-                        void store.updatePreferences({ deepSeekBaseURL: e.target.value });
+                        setBaseURLDraft(e.target.value);
+                      }}
+                      onBlur={commitBaseURL}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          commitBaseURL();
+                          e.currentTarget.blur();
+                        }
                       }}
                       placeholder="https://api.deepseek.com"
                       className="!w-[285px]"
@@ -458,10 +516,17 @@ export function SettingsView() {
                   <SettingRow title="模型">
                     <div className="w-[285px] flex items-center gap-2">
                       <DialogInput
-                        value={store.preferences.deepSeekModel}
+                        value={modelDraft}
                         onChange={(e) => {
                           setFeedback("");
-                          void store.updatePreferences({ deepSeekModel: e.target.value });
+                          setModelDraft(e.target.value);
+                        }}
+                        onBlur={commitModel}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            commitModel();
+                            e.currentTarget.blur();
+                          }
                         }}
                         placeholder="deepseek-chat"
                       />
@@ -476,8 +541,9 @@ export function SettingsView() {
                               <PanelRow
                                 key={model}
                                 title={model}
-                                selected={store.preferences.deepSeekModel === model}
+                                selected={modelDraft === model}
                                 onClick={() => {
+                                  setModelDraft(model);
                                   void store.updatePreferences({ deepSeekModel: model });
                                   close();
                                 }}

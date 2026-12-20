@@ -2,9 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   cadenceAPI,
   desktopAPI,
+  setRemoteServerToken,
   setRemoteServerURL,
   subscribeDataChanges,
   subscribeDesktopEvents,
+  verifyServerConnection,
   type Board,
   type BoardKind,
   type Card,
@@ -140,7 +142,7 @@ interface StoreContextValue {
   // Actions
   refresh: () => Promise<void>;
   updatePreferences: (patch: Partial<Preferences>) => Promise<void>;
-  reconnectTransport: (serverURL: string) => Promise<void>;
+  reconnectTransport: (serverURL: string, token?: string) => Promise<boolean>;
   createBoard: (name: string, kind?: BoardKind) => Promise<boolean>;
   renameBoard: (boardID: string, name: string) => Promise<boolean>;
   setDefaultBoard: (boardID: string) => Promise<boolean>;
@@ -214,6 +216,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [fireworkStage, setFireworkStage] = useState<{ stageID: string; start: number } | null>(null);
   const [transportTick, setTransportTick] = useState(0);
 
+  const prefsRef = useRef<Preferences>(defaultPrefs);
+  prefsRef.current = preferences;
+  const prefsSeqRef = useRef(0);
+  const snapshotSeqRef = useRef(0);
+  const suppressExternalUntilRef = useRef(0);
+
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
     if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
@@ -222,7 +230,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const confirm = useCallback((opts: ConfirmOptions) => {
     return new Promise<"confirm" | "secondary" | "cancel">((resolve) => {
-      setConfirmState({ opts, resolve });
+      setConfirmState((prev) => {
+        prev?.resolve("cancel");
+        return { opts, resolve };
+      });
     });
   }, []);
 
@@ -241,30 +252,50 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }, 2300);
   }, []);
 
-  const applySnapshot = useCallback((snap: Snapshot) => {
-    setData(snap);
-    setSelection((prev) => {
-      if (prev && snap.boards.some((b) => b.id === prev)) return prev;
-      if (snap.defaultBoardID && snap.boards.some((b) => b.id === snap.defaultBoardID)) {
-        return snap.defaultBoardID;
+  const applySnapshotWithSeq = useCallback(
+    (snap: Snapshot, seq?: number) => {
+      if (seq !== undefined) {
+        if (seq < snapshotSeqRef.current) return;
+        snapshotSeqRef.current = seq;
+      } else {
+        snapshotSeqRef.current += 1;
+        suppressExternalUntilRef.current = Date.now() + 450;
       }
-      return snap.boards[0]?.id ?? null;
-    });
-    setSelectedOrderID((prev) => {
-      const active = snap.orders.filter((o) => !o.archived);
-      if (prev && active.some((o) => o.id === prev)) return prev;
-      return active[0]?.id ?? null;
-    });
-  }, []);
+      setData(snap);
+      setSelection((prev) => {
+        if (prev && snap.boards.some((b) => b.id === prev)) return prev;
+        if (snap.defaultBoardID && snap.boards.some((b) => b.id === snap.defaultBoardID)) {
+          return snap.defaultBoardID;
+        }
+        return snap.boards[0]?.id ?? null;
+      });
+      setSelectedOrderID((prev) => {
+        const active = snap.orders.filter((o) => !o.archived);
+        if (prev && active.some((o) => o.id === prev)) return prev;
+        return active[0]?.id ?? null;
+      });
+    },
+    []
+  );
+
+  const applySnapshot = useCallback(
+    (snap: Snapshot) => {
+      applySnapshotWithSeq(snap);
+    },
+    [applySnapshotWithSeq]
+  );
 
   const refresh = useCallback(async () => {
+    const seq = ++snapshotSeqRef.current;
     try {
       const res = await cadenceAPI.getSnapshot();
-      applySnapshot(res.snapshot);
+      applySnapshotWithSeq(res.snapshot, seq);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (seq === snapshotSeqRef.current) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     }
-  }, [applySnapshot]);
+  }, [applySnapshotWithSeq]);
 
   // Initial load
   useEffect(() => {
@@ -302,6 +333,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Live change events (MyGo IPC or SSE)
   useEffect(() => {
     return subscribeDataChanges(() => {
+      if (Date.now() < suppressExternalUntilRef.current) return;
       void refresh();
     });
   }, [refresh, transportTick]);
@@ -342,31 +374,67 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setShowingSettings(true);
   }, []);
 
-  const updatePreferences = useCallback(
-    async (patch: Partial<Preferences>) => {
-      const next = { ...preferences, ...patch };
-      setPreferences(next);
-      try {
-        const saved = await cadenceAPI.savePreferences(next);
+  const updatePreferences = useCallback(async (patch: Partial<Preferences>) => {
+    const prev = prefsRef.current;
+    const next: Preferences = { ...prev, ...patch };
+    prefsRef.current = next;
+    setPreferences(next);
+    const seq = ++prefsSeqRef.current;
+    const needsDesktopSync =
+      patch.globalHotkeyEnabled !== undefined ||
+      patch.showMenuBarExtra !== undefined ||
+      patch.menuBarUpcomingDays !== undefined ||
+      patch.notificationsEnabled !== undefined ||
+      patch.reminderLeadDays !== undefined;
+    try {
+      const saved = await cadenceAPI.savePreferences(next);
+      if (seq === prefsSeqRef.current) {
+        prefsRef.current = saved;
         setPreferences(saved);
+      }
+      if (needsDesktopSync) {
         const info = await desktopAPI.applyDesktopSettings(saved);
-        setDesktopInfo(info);
+        if (seq === prefsSeqRef.current) {
+          setDesktopInfo(info);
+        }
+      }
+    } catch (e) {
+      if (seq === prefsSeqRef.current) {
+        prefsRef.current = prev;
+        setPreferences(prev);
+      }
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  const reconnectTransport = useCallback(
+    async (serverURL: string, token = ""): Promise<boolean> => {
+      const trimmed = serverURL.trim();
+      if (!trimmed) {
+        setRemoteServerURL("");
+        setRemoteServerToken("");
+        setTransportTick((t) => t + 1);
+        showNotice("已切回本机模式");
+        return true;
+      }
+      try {
+        const verified = await verifyServerConnection(trimmed, token);
+        setRemoteServerURL(verified);
+        setRemoteServerToken(token);
+        setTransportTick((t) => t + 1);
+        showNotice(`已连接线上服务：${verified}`);
+        return true;
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
+        return false;
       }
     },
-    [preferences]
+    [showNotice]
   );
 
-  const reconnectTransport = useCallback(async (serverURL: string) => {
-    setRemoteServerURL(serverURL);
-    setTransportTick((t) => t + 1);
-    showNotice(serverURL ? `已连接线上服务：${serverURL}` : "已切回本机模式");
-  }, [showNotice]);
-
   const toggleSidebar = useCallback(() => {
-    void updatePreferences({ sidebarVisible: !preferences.sidebarVisible });
-  }, [preferences.sidebarVisible, updatePreferences]);
+    void updatePreferences({ sidebarVisible: !prefsRef.current.sidebarVisible });
+  }, [updatePreferences]);
 
   const boards = data.boards;
   const board = useMemo(

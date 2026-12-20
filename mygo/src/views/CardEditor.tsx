@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlignLeft,
   Building2,
@@ -135,16 +135,19 @@ export function CardEditor({
   };
 
   // Cmd/Ctrl+S shortcut inside editor
+  const saveActionRef = useRef({ canSave, doSave });
+  saveActionRef.current = { canSave, doSave };
   useEffect(() => {
+    if (previewCard) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (canSave) void doSave(true);
+        if (saveActionRef.current.canSave) void saveActionRef.current.doSave(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [previewCard]);
 
   const addItem = () => {
     const t = nextItem.trim();

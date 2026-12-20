@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Package } from "lucide-react";
+import { Package, XCircle } from "lucide-react";
 import type { OrderItem, ProductionOrder } from "../api/client";
 import { useStore, type OrderDialogState } from "../state/store";
 import { BoardDialog } from "../components/BoardDialog";
@@ -313,6 +313,25 @@ function OrderItemEditor({
             />
           </FieldGroup>
         </div>
+
+        <FieldGroup label="交付日期（选填）">
+          <div className="flex items-center gap-2">
+            <BoardDatePicker
+              value={item.due}
+              onChange={(due) => setItem({ ...item, due })}
+            />
+            {item.due && (
+              <button
+                type="button"
+                onClick={() => setItem({ ...item, due: undefined })}
+                title="清除明细交期"
+                className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <XCircle className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </FieldGroup>
 
         <FieldGroup label="备注">
           <DialogInput
