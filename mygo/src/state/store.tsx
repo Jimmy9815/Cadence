@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { hasActiveConfirmModal } from "../utils/overlayStack";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -49,7 +50,7 @@ export type OrderDialogState =
   | { kind: "shipmentImport"; order: ProductionOrder }
   | { kind: "logs"; orderID: string }
   | { kind: "batches"; orderID: string }
-  | { kind: "archive" };
+  | { kind: "archive"; orderID?: string };
 
 export interface ConfirmOptions {
   title: string;
@@ -93,8 +94,10 @@ interface StoreContextValue {
   loading: boolean;
   error: string | null;
   setError: (msg: string | null) => void;
-  notice: string | null;
-  showNotice: (msg: string) => void;
+  resolvedTheme: "light" | "dark";
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+  showNotice: (msg: string, tone?: "default" | "success" | "info" | "warning" | "error") => void;
 
   section: AppSection;
   setSection: (s: AppSection) => void;
@@ -160,6 +163,7 @@ interface StoreContextValue {
   deleteBoard: (board: Board) => Promise<boolean>;
   setArchiveDays: (boardID: string, days: number) => Promise<boolean>;
   saveStage: (stage: Stage) => Promise<boolean>;
+  reorderStages: (boardID: string, orderedStages: Stage[]) => Promise<boolean>;
   deleteStage: (stage: Stage) => Promise<boolean>;
   saveCardDraft: (card: Card, isNew: boolean, deleting?: boolean) => Promise<boolean>;
   quickCreateCard: (boardID: string, stageID: string, title: string) => Promise<boolean>;
@@ -208,8 +212,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const noticeTimer = useRef<number | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
 
   const [section, setSectionState] = useState<AppSection>("home");
   const [showingSettings, setShowingSettings] = useState(false);
@@ -241,13 +245,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const prefsSeqRef = useRef(0);
   const snapshotSeqRef = useRef(0);
   const [hydratedTick, setHydratedTick] = useState<number | null>(null);
+  const pendingReorders = useRef(0);
   const deferExternalUntilRef = useRef(0);
   const pendingExternalRefreshRef = useRef<number | null>(null);
 
-  const showNotice = useCallback((msg: string) => {
-    setNotice(msg);
-    if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 2600);
+  const showNotice = useCallback<StoreContextValue["showNotice"]>((msg, tone) => {
+    if (!msg.trim()) {
+      toast.dismiss();
+      return;
+    }
+    const kind = tone ?? (/^(已|备份已|更新已)/.test(msg.trim()) ? "success" : "default");
+    if (kind === "default") toast(msg);
+    else toast[kind](msg);
   }, []);
 
   const confirm = useCallback((opts: ConfirmOptions) => {
@@ -363,7 +372,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (hydratedTick !== transportTick) return;
     const onChanged = () => {
       if (pendingExternalRefreshRef.current !== null) return;
-      const delay = deferExternalUntilRef.current - Date.now();
+      const delay = pendingReorders.current ? 450 : deferExternalUntilRef.current - Date.now();
       if (delay <= 0) {
         void refresh();
         return;
@@ -445,6 +454,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const dark =
         preferences.appearance === "dark" ||
         (preferences.appearance === "system" && mq.matches);
+      setResolvedTheme(dark ? "dark" : "light");
       document.documentElement.classList.toggle("dark", dark);
     };
     apply();
@@ -573,7 +583,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const activeOrders = useMemo(() => data.orders.filter((o) => !o.archived), [data.orders]);
-  const archivedOrders = useMemo(() => data.orders.filter((o) => o.archived), [data.orders]);
+  const archiveTarget = orderDialog?.kind === "archive" ? orderDialog.orderID : undefined;
+  const archivedOrders = useMemo(() => {
+    const archived = data.orders.filter((o) => o.archived);
+    if (archiveTarget) archived.sort((a, b) => Number(b.id === archiveTarget) - Number(a.id === archiveTarget));
+    return archived;
+  }, [data.orders, archiveTarget]);
   const selectedOrder = useMemo(
     () => activeOrders.find((o) => o.id === selectedOrderID) ?? activeOrders[0],
     [activeOrders, selectedOrderID]
@@ -680,6 +695,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const saveStage = useCallback(
     (st: Stage) => runMutation(() => cadenceAPI.saveStage(st)),
     [runMutation]
+  );
+
+  const reorderStages = useCallback(
+    async (boardID: string, orderedStages: Stage[]) => {
+      if (orderedStages.some((stage) => stage.boardID !== boardID)) return false;
+      const changes = orderedStages.flatMap((stage, order) =>
+        stage.order === order ? [] : [{ ...stage, order }]
+      );
+      const [first, ...rest] = changes;
+      if (!first) return true;
+      // A save can emit a change event before the remaining stages have been written.
+      pendingReorders.current++;
+      try {
+        const ok = await runMutation(async () => {
+          let latest = await cadenceAPI.saveStage(first);
+          for (const stage of rest) latest = await cadenceAPI.saveStage(stage);
+          return latest;
+        });
+        if (!ok) await refresh();
+        return ok;
+      } finally {
+        pendingReorders.current--;
+      }
+    },
+    [runMutation, refresh]
   );
 
   const deleteStage = useCallback(
@@ -876,7 +916,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     loading,
     error,
     setError,
-    notice,
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    resolvedTheme,
     showNotice,
     section,
     setSection,
@@ -934,6 +976,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     deleteBoard,
     setArchiveDays,
     saveStage,
+    reorderStages,
     deleteStage,
     saveCardDraft,
     quickCreateCard,

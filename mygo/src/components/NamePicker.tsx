@@ -1,6 +1,7 @@
+import { Command } from "cmdk";
 import { useState } from "react";
-import { Plus, Search, X, XCircle } from "lucide-react";
-import { BoardDropdown, DisclosureMark, PanelList, PanelRow } from "./BoardDropdown";
+import { Check, Trash2, Plus, Search, X, XCircle } from "lucide-react";
+import { BoardDropdown, DisclosureMark, PanelRow } from "./BoardDropdown";
 import { allowsOrderName, ORDER_NAME_MAX_BYTES, utf8ByteLength } from "../utils/format";
 
 export function NamePicker({
@@ -98,62 +99,65 @@ function NameMenu({
   const exact =
     matches.find((m) => m === term) ?? matches.find((m) => m.toLowerCase() === term.toLowerCase());
   const creation = !overLimit && term && !exact ? term : null;
-  const submitted = exact ?? creation;
+  if (exact) matches.sort((a, b) => Number(b === exact) - Number(a === exact));
 
   return (
-    <div className="flex flex-col gap-1">
+    <Command
+      className="cadence-cmdk flex flex-col gap-1"
+      label={label}
+      shouldFilter={false}
+      loop
+      onKeyDownCapture={(e) => {
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 ||
+            (e.target as HTMLElement).closest("button")) e.stopPropagation();
+      }}
+    >
       <div className="flex items-center gap-1.5 rounded-[8px] bg-[var(--bg-surface-subtle)] px-2.5 py-2">
         <Search className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
-        <input
+        <Command.Input
           autoFocus
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && submitted) {
-              e.preventDefault();
-              onSelect(submitted);
-            }
-          }}
+          onValueChange={setQuery}
           placeholder={`搜索或新建${label}`}
           className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
         />
       </div>
 
-      {overLimit && (
-        <div className="px-2 text-[11.5px] text-red-500">
-          已用 {byteCount} 字节，最多 {ORDER_NAME_MAX_BYTES} 字节
-        </div>
-      )}
-
-      {matches.length > 0 ? (
-        <PanelList>
-          {matches.map((name) => (
-            <PanelRow
-              key={name}
-              title={name}
-              selected={name === value}
-              onDelete={onDelete ? () => onDelete(name) : undefined}
-              onClick={() => onSelect(name)}
-            />
-          ))}
-        </PanelList>
-      ) : (
-        !creation &&
-        !overLimit && (
-          <div className="px-2 py-2 text-[12px] text-[var(--text-secondary)]">
-            输入名称以新建{label}
-          </div>
-        )
-      )}
-
-      {creation && (
-        <PanelRow
-          title={`新建「${creation}」`}
-          icon={<Plus className="h-3.5 w-3.5" />}
-          tint="var(--accent)"
-          onClick={() => onSelect(creation)}
-        />
-      )}
+      <Command.List className="max-h-[238px] overflow-y-auto">
+        <Command.Empty>
+          {overLimit ? (
+            <span className="text-red-500">已用 {byteCount} 字节，最多 {ORDER_NAME_MAX_BYTES} 字节</span>
+          ) : `输入名称以新建${label}`}
+        </Command.Empty>
+        {creation && (
+          <Command.Item value="create" onSelect={() => onSelect(creation)} className="text-[var(--accent)]">
+            <Plus size={14} />
+            <span className="truncate">新建「{creation}」</span>
+          </Command.Item>
+        )}
+        {matches.map((name) => (
+          <Command.Item
+            key={name}
+            value={`item:${name}`}
+            onSelect={() => onSelect(name)}
+            className="group data-[selected=true]:bg-[var(--bg-surface-hover)]"
+          >
+            <span title={name} className="flex-1 truncate">{name}</span>
+            {name === value && <Check size={14} className="text-[var(--accent)]" />}
+            {onDelete && (
+              <button
+                type="button"
+                title={`从库中删除「${name}」`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => { e.stopPropagation(); onDelete(name); }}
+                className="rounded-[6px] p-1 text-[var(--text-secondary)] opacity-50 group-hover:opacity-100 group-data-[selected=true]:opacity-100 focus:opacity-100 hover:bg-red-500/12 hover:text-red-500"
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
+          </Command.Item>
+        ))}
+      </Command.List>
 
       {value && (
         <>
@@ -166,6 +170,6 @@ function NameMenu({
           />
         </>
       )}
-    </div>
+    </Command>
   );
 }

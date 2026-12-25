@@ -1,4 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useSortableTable } from "../components/SortableTable";
+import { FileDropzone, SPREADSHEET_AND_IMAGE_ACCEPT } from "../components/FileDropzone";
+import { BoardTooltip } from "../components/BoardTooltip";
+import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Download, ImagePlus, Loader2 } from "lucide-react";
 import { isSupportedImageFile } from "./AIQuickAssistant";
 import {
@@ -63,8 +66,6 @@ export function ShipmentImportSheet({
   const [shippedAt, setShippedAt] = useState<string | undefined>(undefined);
   const [notes, setNotes] = useState("");
   const [autoProduce, setAutoProduce] = useState(true);
-  const [targeted, setTargeted] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void cadenceAPI.getDeepSeekKeyStatus().then((st) => setMissingKey(st.source === "none"));
@@ -268,7 +269,6 @@ export function ShipmentImportSheet({
       }
       return;
     }
-    fileInputRef.current?.click();
   };
 
   const applyParsedShipment = (sh: ParsedShipment, preserveHeader = false) => {
@@ -389,6 +389,24 @@ export function ShipmentImportSheet({
       setBusy(false);
     }
   };
+  const statusOf = (row: DraftShipmentRow) => {
+    const item = optionMap.get(row.targetKey)?.item;
+    if (!row.included) return "未选";
+    if ((parseQty(row.amount) ?? 0) <= 0) return "数量无效";
+    if (!item) return "未匹配";
+    if (review.excessive.has(item.id)) return "超欠货";
+    if (review.insufficient.has(item.id)) return "库存不足";
+    return review.mismatches.has(row) ? "单位不一致" : "正常";
+  };
+  const reconciliation = useSortableTable(rows, [
+    { id: "included", header: " ", enableSorting: false },
+    { id: "source", header: "来源 PO · 型号 / 规格", sortFn: "alphanumeric",
+      accessorFn: (r) => [r.source.sourcePO || optionMap.get(r.targetKey)?.po, r.source.sourceCode, r.source.sourceSpec].join(" ") },
+    { id: "target", header: "目标订单明细", enableSorting: false },
+    { id: "amount", header: "出货数量", accessorFn: (r) => parseQty(r.amount) ?? 0, sortFn: "basic" },
+    { id: "unit", header: "入账单位", accessorFn: (r) => optionMap.get(r.targetKey)?.item.unit ?? "", sortFn: "alphanumeric" },
+    { id: "status", header: "状态", accessorFn: statusOf, sortFn: "alphanumeric" },
+  ], (r) => r.source.id);
 
   return (
     <BoardDialog
@@ -398,18 +416,6 @@ export function ShipmentImportSheet({
       widthClass={rows.length === 0 ? "w-[510px]" : "w-[850px]"}
     >
       {({ requestClose }) => (<>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".xlsx,.csv,.xls,.png,.jpg,.jpeg,.webp,.heic"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void loadBrowserFile(f);
-          e.target.value = "";
-        }}
-      />
-
       <div className="p-5 flex flex-col gap-3 max-h-[85vh] overflow-hidden">
         {/* Header */}
         <div className="flex items-center gap-2">
@@ -544,36 +550,33 @@ export function ShipmentImportSheet({
               </div>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={() => void chooseFile()}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setTargeted(true);
-                  }}
-                  onDragLeave={() => setTargeted(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setTargeted(false);
-                    const f = e.dataTransfer.files?.[0];
-                    if (f) void loadBrowserFile(f);
-                  }}
-                  className={`flex flex-col items-center justify-center gap-2.5 h-[160px] w-full rounded-[11px] border border-dashed cursor-pointer transition-colors ${
-                    targeted
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)]/50"
-                      : "border-[var(--accent)]/35 bg-[var(--bg-surface-subtle)]/40 hover:bg-[var(--bg-surface-subtle)]"
-                  }`}
+                <FileDropzone
+                  accept={SPREADSHEET_AND_IMAGE_ACCEPT}
+                  onNativeClick={store.desktopInfo.isDesktop ? () => void chooseFile() : undefined}
+                  onDropFiles={(files) => { if (files[0]) void loadBrowserFile(files[0]); }}
+                  onReject={(msg) => setMessage(msg)}
+                  disabled={busy}
                 >
-                  <div className="h-11 w-11 rounded-full bg-[var(--accent-soft)] flex items-center justify-center text-[var(--accent)]">
-                    <Download className="h-5 w-5" />
-                  </div>
-                  <div className="text-[13.5px] font-semibold truncate max-w-[90%]">
-                    {fileName || "拖入出货明细表，或点击选择文件"}
-                  </div>
-                  <div className="text-[12px] text-[var(--text-secondary)]">
-                    {fileName ? "点击或拖入新文件替换" : "XLSX · CSV · XLS · PNG/JPG 识图"}
-                  </div>
-                </button>
+                  {({ isDragActive: targeted, isDragReject }) => (
+                    <div
+                      className={`flex flex-col items-center justify-center gap-2.5 h-[160px] w-full rounded-[11px] border border-dashed cursor-pointer transition-colors ${
+                        isDragReject ? "border-red-500 bg-red-500/10" : targeted
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)]/50"
+                          : "border-[var(--accent)]/35 bg-[var(--bg-surface-subtle)]/40 hover:bg-[var(--bg-surface-subtle)]"
+                      }`}
+                    >
+                      <div className="h-11 w-11 rounded-full bg-[var(--accent-soft)] flex items-center justify-center text-[var(--accent)]">
+                        <Download className="h-5 w-5" />
+                      </div>
+                      <div className="text-[13.5px] font-semibold truncate max-w-[90%]">
+                        {isDragReject ? "请拖入表格或图片" : fileName || "拖入出货明细表，或点击选择文件"}
+                      </div>
+                      <div className="text-[12px] text-[var(--text-secondary)]">
+                        {fileName ? "点击或拖入新文件替换" : "XLSX · CSV · XLS · PNG/JPG 识图"}
+                      </div>
+                    </div>
+                  )}
+                </FileDropzone>
 
                 {sheets.length > 1 && (
                   <div className="flex flex-col gap-2">
@@ -635,44 +638,26 @@ export function ShipmentImportSheet({
               />
             </div>
 
-            {/* Lines Header */}
-            <div className="grid grid-cols-[24px_175px_1fr_92px_96px_84px] gap-2 px-2 text-[11.5px] text-[var(--text-secondary)]">
-              <span />
-              <span>来源 PO · 型号 / 规格</span>
-              <span>目标订单明细</span>
-              <span>出货数量</span>
-              <span>入账单位</span>
-              <span className="text-center">状态</span>
-            </div>
-
-            {/* Rows */}
-            <div className="flex-1 min-h-[220px] max-h-[300px] overflow-y-auto flex flex-col gap-1.5">
-              {rows.map((row, idx) => {
+            <div className="flex-1 min-h-[220px] max-h-[300px] overflow-auto flex flex-col gap-1.5">
+              <div className="sticky top-0 z-10 grid min-w-[720px] grid-cols-[24px_175px_1fr_92px_96px_84px] gap-2 px-2 py-1 bg-[var(--bg-panel)] text-[11.5px] text-[var(--text-secondary)]">
+                {reconciliation.headers}
+              </div>
+              {reconciliation.rows.map(({ original: row, index: idx }) => {
                 const selectedOpt = optionMap.get(row.targetKey);
                 const item = selectedOpt?.item;
                 const poLabel = row.source.sourcePO || selectedOpt?.po || "未标注 PO";
                 const srcDesc = [row.source.sourceCode, row.source.sourceSpec]
                   .filter(Boolean)
                   .join(" · ");
-                const qty = Math.max(0, parseQty(row.amount) ?? 0);
-
                 const mismatch = review.mismatches.has(row);
-                let statusBadge: React.ReactNode;
-                if (!row.included) statusBadge = <Badge tone="secondary">未选</Badge>;
-                else if (qty <= 0) statusBadge = <Badge tone="red">数量无效</Badge>;
-                else if (item) {
-                  if (review.excessive.has(item.id)) statusBadge = <Badge tone="red">超欠货</Badge>;
-                  else if (review.insufficient.has(item.id))
-                    statusBadge = <Badge tone="orange">库存不足</Badge>;
-                  else statusBadge = mismatch ? null : <Badge tone="green">正常</Badge>;
-                } else {
-                  statusBadge = <Badge tone="orange">未匹配</Badge>;
-                }
+                const status = statusOf(row);
+                const tone = status === "未选" ? "secondary" : status === "正常" ? "green"
+                  : status === "数量无效" || status === "超欠货" ? "red" : "orange";
 
                 return (
                   <div
                     key={row.source.id}
-                    className="grid grid-cols-[24px_175px_1fr_92px_96px_84px] items-center gap-2 rounded-[9px] bg-[var(--bg-surface-subtle)] p-2 text-[12px]"
+                    className="grid min-w-[720px] grid-cols-[24px_175px_1fr_92px_96px_84px] items-center gap-2 rounded-[9px] bg-[var(--bg-surface-subtle)] p-2 text-[12px]"
                   >
                     <BoardCheckbox
                       checked={row.included}
@@ -686,9 +671,11 @@ export function ShipmentImportSheet({
                       <Badge tone="blue" className="w-fit max-w-full truncate">
                         {poLabel}
                       </Badge>
-                      <span className="truncate text-[11.5px]" title={srcDesc}>
-                        {srcDesc || "—"}
-                      </span>
+                      <BoardTooltip content={srcDesc}>
+                        <span className="truncate text-[11.5px]">
+                          {srcDesc || "—"}
+                        </span>
+                      </BoardTooltip>
                     </div>
                     <select
                       value={row.targetKey}
@@ -724,8 +711,8 @@ export function ShipmentImportSheet({
                       {mismatch && <span className="block text-orange-500">来源：{row.source.unit}</span>}
                     </span>
                     <div className="flex flex-col items-center gap-1">
-                      {statusBadge}
-                      {mismatch && <Badge tone="orange">单位不一致</Badge>}
+                      <Badge tone={tone}>{status}</Badge>
+                      {mismatch && status !== "单位不一致" && <Badge tone="orange">单位不一致</Badge>}
                     </div>
                   </div>
                 );

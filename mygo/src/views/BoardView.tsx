@@ -1,5 +1,10 @@
+import { BoardTooltip } from "../components/BoardTooltip";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import {
+  DndContext, DragOverlay, KeyboardSensor, PointerSensor, closestCorners, pointerWithin,
+  useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent,
+} from "@dnd-kit/core";
+import { AnimatedNumber } from "../components/AnimatedNumber";
 import {
   Archive,
   ArrowRightSquare,
@@ -36,6 +41,7 @@ import {
 import { BoardDialog } from "../components/BoardDialog";
 import { BoardButton, CardDueLabel, DialogInput } from "../components/Controls";
 import { GoldenWillow } from "../components/GoldenWillow";
+import { useOverlayEscape } from "../utils/overlayStack";
 import {
   ARCHIVE_PERIODS,
   CARD_SORTS,
@@ -57,16 +63,10 @@ import {
 
 const EMPTY_ORDERS: ProductionOrder[] = [];
 
-interface DragState {
-  card: Card;
-  stage: Stage;
-  offsetX: number;
-  offsetY: number;
-  width: number;
-  x: number;
-  y: number;
-  targetStageID: string | null;
-}
+const laneCollision: CollisionDetection = (args) => {
+  const hits = pointerWithin(args);
+  return hits.length ? hits : closestCorners(args);
+};
 
 export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
   const store = useStore();
@@ -75,23 +75,43 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
   const [brand, setBrand] = useState("");
   const [tag, setTag] = useState("");
   const [containerWidth, setContainerWidth] = useState(1100);
-  const [drag, setDrag] = useState<DragState | null>(null);
+  const [drag, setDrag] = useState<{ card: Card; stage: Stage } | null>(null);
   const [now, setNow] = useState(() => new Date());
 
   const searchRef = useRef<HTMLInputElement>(null);
   const boardContainerRef = useRef<HTMLDivElement>(null);
-  const laneRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const dragRef = useRef<DragState | null>(null);
-  dragRef.current = drag;
   const suppressClickRef = useRef(false);
-  const activeDragCleanupRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    return () => {
-      activeDragCleanupRef.current?.();
-      activeDragCleanupRef.current = null;
-    };
+  const suppressTimerRef = useRef<number | null>(null);
+  useOverlayEscape(Boolean(drag), null);
+  useEffect(() => () => {
+    if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
   }, []);
+  const clearSuppressSoon = () => {
+    if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
+    suppressTimerRef.current = window.setTimeout(() => {
+      suppressClickRef.current = false;
+      suppressTimerRef.current = null;
+    }, 150);
+  };
+  const shouldIgnoreCardClick = () => {
+    if (!suppressClickRef.current) return false;
+    suppressClickRef.current = false;
+    return true;
+  };
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: (event, { currentCoordinates, context }) => {
+        const direction = event.code === "ArrowRight" ? 1 : event.code === "ArrowLeft" ? -1 : 0;
+        if (!direction) return;
+        const lanes = [...context.droppableRects.entries()].sort((a, b) => a[1].left - b[1].left);
+        const index = lanes.findIndex(([id]) => id === context.over?.id);
+        const from = lanes[index]?.[1];
+        const to = lanes[index + direction]?.[1];
+        if (from && to) return { ...currentCoordinates, x: currentCoordinates.x + to.left - from.left };
+      },
+    }),
+  );
 
   // Periodic minute refresh for due countdowns
   useEffect(() => {
@@ -191,104 +211,16 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
 
   const compact = containerWidth < 950;
 
-  // Pointer drag-and-drop across lanes (with Esc cancellation + GoldenWillow firework!)
-  const startPointerDrag = (card: Card, stage: Stage, e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (target.closest("button")) return;
-
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const cardRect = e.currentTarget.getBoundingClientRect();
-    let dragging = false;
-
-    const findLaneAt = (px: number, py: number): string | null => {
-      for (const [stageID, el] of laneRefs.current.entries()) {
-        const r = el.getBoundingClientRect();
-        if (px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) {
-          return stageID;
-        }
-      }
-      return null;
-    };
-
-    const onMove = (me: PointerEvent) => {
-      if (!dragging) {
-        if (Math.hypot(me.clientX - startX, me.clientY - startY) < 5) return;
-        dragging = true;
-        suppressClickRef.current = true;
-      }
-      const nextTarget = findLaneAt(me.clientX, me.clientY);
-      setDrag({
-        card,
-        stage,
-        offsetX: startX - cardRect.left,
-        offsetY: startY - cardRect.top,
-        width: cardRect.width,
-        x: me.clientX - (startX - cardRect.left),
-        y: me.clientY - (startY - cardRect.top),
-        targetStageID: nextTarget,
-      });
-    };
-
-    const cleanup = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", onKey);
-      if (activeDragCleanupRef.current === cleanup) {
-        activeDragCleanupRef.current = null;
-      }
-    };
-
-    const clearSuppressSoon = () => {
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 120);
-    };
-
-    const onCancel = () => {
-      cleanup();
-      if (dragging) {
-        setDrag(null);
-        clearSuppressSoon();
-      }
-    };
-
-    const onKey = (ke: KeyboardEvent) => {
-      if (ke.key === "Escape" && dragging) {
-        onCancel();
-      }
-    };
-
-    const onUp = (ue: PointerEvent) => {
-      cleanup();
-      if (!dragging) return;
-      const destID = findLaneAt(ue.clientX, ue.clientY);
-      setDrag(null);
-      clearSuppressSoon();
-      if (!destID || destID === card.stageID) return;
-      const destStage = store.stages.find((s) => s.id === destID);
-      if (!destStage) return;
-      void store.moveOrArchiveCard(card, { stageID: destID }).then((ok) => {
-        if (ok && !stage.done && destStage.done) {
-          store.triggerFirework(destID);
-        }
-      });
-    };
-
-    activeDragCleanupRef.current?.();
-    activeDragCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", onKey);
-  };
-
-  const shouldIgnoreCardClick = () => {
-    if (!suppressClickRef.current) return false;
-    suppressClickRef.current = false;
-    return true;
+  const finishDrag = ({ over }: DragEndEvent) => {
+    setDrag(null);
+    clearSuppressSoon();
+    if (!drag || !over || over.id === drag.stage.id) return;
+    const dest = store.stages.find((stage) => stage.id === over.id);
+    if (!dest) return;
+    const destID = dest.id;
+    void store.moveOrArchiveCard(drag.card, { stageID: destID }).then((ok) => {
+      if (ok && !drag.stage.done && dest.done) store.triggerFirework(destID);
+    });
   };
 
   const openFilteredArchive = (stageID?: string) => {
@@ -364,19 +296,21 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
           )}
         </div>
 
-        <BoardButton
-          size="sm"
-          onClick={() => store.setArchiveDialog({ query: "", client: "", brand: "", tag: "" })}
-          title="当前看板归档库"
-        >
-          <Archive className="h-3.5 w-3.5" />
-          {!compact && <span>归档库</span>}
-          {store.archivedCards.length > 0 && (
-            <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">
-              {store.archivedCards.length}
-            </span>
-          )}
-        </BoardButton>
+        <BoardTooltip content="当前看板归档库">
+          <BoardButton
+            size="sm"
+            aria-label="归档库"
+            onClick={() => store.setArchiveDialog({ query: "", client: "", brand: "", tag: "" })}
+          >
+            <Archive className="h-3.5 w-3.5" />
+            {!compact && <span>归档库</span>}
+            {store.archivedCards.length > 0 && (
+              <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">
+                <AnimatedNumber value={store.archivedCards.length} />
+              </span>
+            )}
+          </BoardButton>
+        </BoardTooltip>
 
         <BoardButton
           primary
@@ -392,58 +326,55 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
         </BoardButton>
       </div>
 
-      {/* Horizontal Lanes */}
-      <div className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden px-5 pt-2.5 pb-5">
-        <div className="flex items-stretch gap-[14px] h-full min-w-max">
-          {store.stages.map((stage, index) => (
-            <StageLane
-              key={stage.id}
-              stage={stage}
-              index={index}
-              width={laneWidth}
-              cards={cardsByStage.get(stage.id) ?? []}
-              historyCount={historyCountByStage.get(stage.id) ?? 0}
-              linkedOrdersByCardID={linkedOrdersByCardID}
-              boardKind={boardKind}
-              searching={search.trim() !== ""}
-              now={now}
-              targeted={drag?.targetStageID === stage.id && drag.card.stageID !== stage.id}
-              draggingCardID={drag?.card.id ?? null}
-              registerRef={(el) => {
-                if (el) laneRefs.current.set(stage.id, el);
-                else laneRefs.current.delete(stage.id);
-              }}
-              onStartDrag={startPointerDrag}
-              shouldIgnoreClick={shouldIgnoreCardClick}
-              onOpenHistory={() => openFilteredArchive(stage.id)}
-            />
-          ))}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={laneCollision}
+        onDragStart={({ active }) => {
+          suppressClickRef.current = true;
+          const card = filtered.find((c) => c.id === active.id);
+          const stage = store.stages.find((st) => st.id === card?.stageID);
+          if (card && stage) setDrag({ card, stage });
+        }}
+        onDragCancel={() => {
+          setDrag(null);
+          clearSuppressSoon();
+        }}
+        onDragEnd={finishDrag}
+      >
+        <div className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden px-5 pt-2.5 pb-5">
+          <div className="flex items-stretch gap-[14px] h-full min-w-max">
+            {store.stages.map((stage, index) => (
+              <StageLane
+                key={stage.id}
+                stage={stage}
+                index={index}
+                width={laneWidth}
+                cards={cardsByStage.get(stage.id) ?? []}
+                historyCount={historyCountByStage.get(stage.id) ?? 0}
+                linkedOrdersByCardID={linkedOrdersByCardID}
+                boardKind={boardKind}
+                searching={search.trim() !== ""}
+                now={now}
+                shouldIgnoreClick={shouldIgnoreCardClick}
+                onOpenHistory={() => openFilteredArchive(stage.id)}
+              />
+            ))}
+          </div>
         </div>
-      </div>
 
-      {/* Floating Drag Ghost Preview */}
-      {drag &&
-        createPortal(
-          <div
-            style={{
-              position: "fixed",
-              left: drag.x,
-              top: drag.y,
-              width: drag.width,
-              zIndex: 160,
-              pointerEvents: "none",
-              transform: "scale(1.015)",
-            }}
-          >
-            <CardFace
-              card={drag.card}
-              stage={drag.stage}
-              linkedOrders={linkedOrdersByCardID.get(drag.card.id) ?? EMPTY_ORDERS}
-              boardKind={boardKind}
-            />
-          </div>,
-          document.body
-        )}
+        <DragOverlay zIndex={160} dropAnimation={null}>
+          {drag && (
+            <div className="pointer-events-none scale-[1.015] rounded-[12px] shadow-xl">
+              <CardFace
+                card={drag.card}
+                stage={drag.stage}
+                linkedOrders={linkedOrdersByCardID.get(drag.card.id) ?? EMPTY_ORDERS}
+                boardKind={boardKind}
+              />
+            </div>
+          )}
+        </DragOverlay>
+      </DndContext>
     </div>
   );
 }
@@ -516,10 +447,6 @@ function StageLane({
   boardKind,
   searching,
   now,
-  targeted,
-  draggingCardID,
-  registerRef,
-  onStartDrag,
   shouldIgnoreClick,
   onOpenHistory,
 }: {
@@ -532,14 +459,12 @@ function StageLane({
   boardKind: string;
   searching: boolean;
   now: Date;
-  targeted: boolean;
-  draggingCardID: string | null;
-  registerRef: (el: HTMLDivElement | null) => void;
-  onStartDrag: (card: Card, stage: Stage, e: React.PointerEvent<HTMLDivElement>) => void;
   shouldIgnoreClick: () => boolean;
   onOpenHistory: () => void;
 }) {
   const store = useStore();
+  const { setNodeRef, isOver, active } = useDroppable({ id: stage.id });
+  const targeted = isOver && active?.data.current?.stageID !== stage.id;
   const [earlierExpanded, setEarlierExpanded] = useState(false);
   const tint = stageColor(stage, index);
   const sortKey = (store.preferences.stageSorts?.[stage.id] as CardSortKey | undefined) ?? "created";
@@ -561,7 +486,7 @@ function StageLane({
 
   return (
     <div
-      ref={registerRef}
+      ref={setNodeRef}
       style={{
         width,
         background: targeted ? `${tint}28` : `${tint}0e`,
@@ -573,20 +498,22 @@ function StageLane({
       <div className="flex items-center gap-2 px-1 shrink-0">
         <span className="h-[9px] w-[9px] rounded-full shrink-0" style={{ background: tint }} />
         <h3 className="text-[14px] font-semibold truncate">{stage.name}</h3>
-        <span className="text-[12.5px] tabular-nums text-[var(--text-secondary)]">{cards.length}</span>
+        <span className="text-[12.5px] tabular-nums text-[var(--text-secondary)]"><AnimatedNumber value={cards.length} /></span>
         <div className="flex-1" />
 
         {/* Sort menu */}
         <BoardDropdown
+          ariaLabel="卡片排序"
           width={208}
           align="right"
           trigger={
-            <span
-              title="卡片排序"
-              className="h-6 w-6 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <ArrowUpDown className="h-3.5 w-3.5" />
-            </span>
+            <BoardTooltip content="卡片排序">
+              <span
+                className="h-6 w-6 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" />
+              </span>
+            </BoardTooltip>
           }
         >
           {(close) => (
@@ -608,55 +535,58 @@ function StageLane({
         </BoardDropdown>
 
         {/* Stage actions menu */}
-        <BoardDropdown
-          ariaLabel="阶段更多操作"
-          title="阶段更多操作"
-          width={168}
-          align="right"
-          trigger={
-            <span
-              className="h-6 w-6 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-            </span>
-          }
-        >
-          {(close) => {
-            const protectedDone = store.isOnlyDoneStage(stage);
-            return (
-              <>
-                <PanelRow
-                  title="重命名"
-                  icon={<Pencil className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    close();
-                    store.setNamingDialog({ kind: "stage", boardID: stage.boardID, stage });
-                  }}
-                />
-                <PanelRow
-                  title="删除阶段"
-                  icon={<Trash2 className="h-3.5 w-3.5" />}
-                  danger
-                  disabled={protectedDone}
-                  onClick={() => {
-                    close();
-                    void store.deleteStage(stage);
-                  }}
-                />
-              </>
-            );
-          }}
-        </BoardDropdown>
+        <BoardTooltip content="阶段更多操作">
+          <BoardDropdown
+            ariaLabel="阶段更多操作"
+            width={168}
+            align="right"
+            trigger={
+              <span
+                className="h-6 w-6 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </span>
+            }
+          >
+            {(close) => {
+              const protectedDone = store.isOnlyDoneStage(stage);
+              return (
+                <>
+                  <PanelRow
+                    title="重命名"
+                    icon={<Pencil className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      close();
+                      store.setNamingDialog({ kind: "stage", boardID: stage.boardID, stage });
+                    }}
+                  />
+                  <PanelRow
+                    title="删除阶段"
+                    icon={<Trash2 className="h-3.5 w-3.5" />}
+                    danger
+                    disabled={protectedDone}
+                    onClick={() => {
+                      close();
+                      void store.deleteStage(stage);
+                    }}
+                  />
+                </>
+              );
+            }}
+          </BoardDropdown>
+        </BoardTooltip>
 
         {!stage.done && (
-          <button
-            type="button"
-            onClick={() => store.setEditorCard(newEmptyCard(stage.boardID, stage.id))}
-            title="在此阶段新建卡片"
-            className="h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
+          <BoardTooltip content="在此阶段新建卡片">
+            <button
+              type="button"
+              onClick={() => store.setEditorCard(newEmptyCard(stage.boardID, stage.id))}
+              aria-label="在此阶段新建卡片"
+              className="h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </BoardTooltip>
         )}
       </div>
 
@@ -720,8 +650,6 @@ function StageLane({
             stage={stage}
             linkedOrders={linkedOrdersByCardID.get(card.id) ?? EMPTY_ORDERS}
             boardKind={boardKind}
-            hidden={draggingCardID === card.id}
-            onStartDrag={onStartDrag}
             shouldIgnoreClick={shouldIgnoreClick}
           />
         ))}
@@ -740,7 +668,7 @@ function StageLane({
                     <span>更早完成</span>
                     <span className="flex-1" />
                     <span className="text-[var(--text-secondary)] tabular-nums">
-                      {earlier.length} 张
+                      <AnimatedNumber value={earlier.length} /> 张
                     </span>
                     {earlierExpanded ? (
                       <ChevronUp className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
@@ -760,7 +688,7 @@ function StageLane({
                 <span>历史归档</span>
                 <span className="flex-1" />
                 <span className="text-[var(--text-secondary)] tabular-nums">
-                  {historyCount} 张
+                  <AnimatedNumber value={historyCount} /> 张
                 </span>
                 <ChevronRight className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
               </button>
@@ -775,8 +703,6 @@ function StageLane({
                     stage={stage}
                     linkedOrders={linkedOrdersByCardID.get(card.id) ?? EMPTY_ORDERS}
                     boardKind={boardKind}
-                    hidden={draggingCardID === card.id}
-                    onStartDrag={onStartDrag}
                     shouldIgnoreClick={shouldIgnoreClick}
                   />
                 ))}
@@ -797,20 +723,19 @@ function DraggableCard({
   stage,
   linkedOrders,
   boardKind,
-  hidden,
-  onStartDrag,
   shouldIgnoreClick,
 }: {
   card: Card;
   stage: Stage;
   linkedOrders: ProductionOrder[];
   boardKind: string;
-  hidden: boolean;
-  onStartDrag: (card: Card, stage: Stage, e: React.PointerEvent<HTMLDivElement>) => void;
   shouldIgnoreClick: () => boolean;
 }) {
   const store = useStore();
   const [ctxPoint, setCtxPoint] = useState<{ x: number; y: number } | null>(null);
+  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({
+    id: card.id, data: { stageID: stage.id },
+  });
   const [showMoveSub, setShowMoveSub] = useState(false);
 
   const projectFolder = card.files.find((f) => f.project);
@@ -821,17 +746,24 @@ function DraggableCard({
   return (
     <>
       <div
-        onPointerDown={(e) => onStartDrag(card, stage, e)}
-        onClick={() => {
-          if (shouldIgnoreClick()) return;
-          store.setEditorCard(card);
+        ref={setNodeRef}
+        {...attributes}
+        {...listeners}
+        onPointerDown={(e) => {
+          if (!(e.target as Element).closest("button")) listeners?.onPointerDown?.(e);
         }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter" && !isDragging) store.setEditorCard(card);
+          else listeners?.onKeyDown?.(e);
+        }}
+        onClick={() => { if (!isDragging && !shouldIgnoreClick()) store.setEditorCard(card); }}
         onContextMenu={(e) => {
           e.preventDefault();
           setShowMoveSub(false);
           setCtxPoint({ x: e.clientX, y: e.clientY });
         }}
-        style={{ opacity: hidden ? 0 : 1 }}
+        style={{ opacity: isDragging ? 0 : 1 }}
         className="cursor-pointer select-none"
       >
         <CardFace card={card} stage={stage} linkedOrders={linkedOrders} boardKind={boardKind} />
@@ -1037,13 +969,14 @@ function CardFace({
             <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)]">
               <div className="flex items-center gap-2 min-w-0">
                 {card.linkedCardIDs.length > 0 && (
-                  <span
-                    title={`已关联 ${card.linkedCardIDs.length} 张跨看板卡片`}
-                    className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--accent-soft)] px-1.5 py-[2px] text-[11px] font-medium text-[var(--accent)] tabular-nums shrink-0"
-                  >
-                    <Link2 className="h-2.5 w-2.5" />
-                    关联 {card.linkedCardIDs.length}
-                  </span>
+                  <BoardTooltip content={`已关联 ${card.linkedCardIDs.length} 张跨看板卡片`}>
+                    <span
+                      className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--accent-soft)] px-1.5 py-[2px] text-[11px] font-medium text-[var(--accent)] tabular-nums shrink-0"
+                    >
+                      <Link2 className="h-2.5 w-2.5" />
+                      关联 {card.linkedCardIDs.length}
+                    </span>
+                  </BoardTooltip>
                 )}
                 {showChecklistInFooter && (
                   <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
@@ -1058,9 +991,11 @@ function CardFace({
                   </span>
                 )}
                 {card.files.some((f) => f.project) && (
-                  <span title="已绑定项目文件夹">
-                    <Folder className="h-3 w-3" />
-                  </span>
+                  <BoardTooltip content="已绑定项目文件夹">
+                    <span>
+                      <Folder className="h-3 w-3" />
+                    </span>
+                  </BoardTooltip>
                 )}
               </div>
 

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 interface OverlayEntry {
   id: number;
-  onEscape: () => void;
+  onEscape: (() => void) | null;
 }
 
 let nextOverlayID = 1;
@@ -12,7 +12,7 @@ let listenerAttached = false;
 function handleGlobalKeyDown(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.isComposing) return;
   const top = escapeStack[escapeStack.length - 1];
-  if (!top) return;
+  if (!top?.onEscape) return;
   e.preventDefault();
   e.stopPropagation();
   e.stopImmediatePropagation();
@@ -29,20 +29,21 @@ function ensureGlobalListener() {
  * Registers an active overlay (modal, confirm dialog, dropdown, context menu, search popover)
  * on a LIFO Escape stack so pressing Escape only ever dismisses the topmost layer.
  */
-export function useOverlayEscape(active: boolean, onEscape: () => void) {
+export function useOverlayEscape(active: boolean, onEscape: (() => void) | null) {
   const cbRef = useRef(onEscape);
   cbRef.current = onEscape;
 
+  const passThrough = onEscape === null;
   useEffect(() => {
     if (!active) return;
     ensureGlobalListener();
     const id = nextOverlayID++;
-    escapeStack.push({ id, onEscape: () => cbRef.current() });
+    escapeStack.push({ id, onEscape: passThrough ? null : () => cbRef.current?.() });
     return () => {
       const idx = escapeStack.findIndex((item) => item.id === id);
       if (idx >= 0) escapeStack.splice(idx, 1);
     };
-  }, [active]);
+  }, [active, passThrough]);
 }
 
 const dialogLayers: number[] = [];

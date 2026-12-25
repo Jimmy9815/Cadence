@@ -1,3 +1,6 @@
+import { SortableList, SortableRow } from "../components/SortableList";
+import { Command } from "cmdk";
+import { BoardTooltip } from "../components/BoardTooltip";
 import { hasActiveConfirmModal } from "../utils/overlayStack";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -468,14 +471,16 @@ export function CardEditor({
                 />
                 {!currentStage?.done && card.due && <DueBadge date={card.due} />}
                 {card.due && (
-                  <button
-                    type="button"
-                    onClick={() => setCard((c) => ({ ...c, due: undefined }))}
-                    title="清除日期"
-                    className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <XCircle className="h-4 w-4" />
-                  </button>
+                  <BoardTooltip content="清除日期">
+                    <button
+                      type="button"
+                      onClick={() => setCard((c) => ({ ...c, due: undefined }))}
+                      aria-label="清除日期"
+                      className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <XCircle className="h-4 w-4" />
+                    </button>
+                  </BoardTooltip>
                 )}
               </div>
             </FieldRow>
@@ -512,44 +517,48 @@ export function CardEditor({
               )}
             </div>
 
-            {card.items.map((item) => (
-              <div key={item.id} className="flex items-center gap-2">
-                <BoardCheckbox
-                  checked={item.done}
-                  onChange={(done) =>
-                    setCard((c) => ({
-                      ...c,
-                      items: c.items.map((x) => (x.id === item.id ? { ...x, done } : x)),
-                    }))
-                  }
-                />
-                <input
-                  value={item.title}
-                  onChange={(e) =>
-                    setCard((c) => ({
-                      ...c,
-                      items: c.items.map((x) =>
-                        x.id === item.id ? { ...x, title: e.target.value } : x
-                      ),
-                    }))
-                  }
-                  className={`flex-1 bg-transparent text-[13px] outline-none ${
-                    item.done ? "line-through text-[var(--text-secondary)]" : ""
-                  }`}
-                />
-                <LimitWarning limit={TEXT_LIMITS.item} text={item.title} />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCard((c) => ({ ...c, items: c.items.filter((x) => x.id !== item.id) }))
-                  }
-                  title="删除事项"
-                  className="text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
-                >
-                  <MinusCircle className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
+            <SortableList items={card.items} onReorder={(items) => setCard((c) => ({ ...c, items }))}>
+              {card.items.map((item) => (
+                <SortableRow key={item.id} id={item.id} label={item.title}>
+                  <BoardCheckbox
+                    checked={item.done}
+                    onChange={(done) =>
+                      setCard((c) => ({
+                        ...c,
+                        items: c.items.map((x) => (x.id === item.id ? { ...x, done } : x)),
+                      }))
+                    }
+                  />
+                  <input
+                    value={item.title}
+                    onChange={(e) =>
+                      setCard((c) => ({
+                        ...c,
+                        items: c.items.map((x) =>
+                          x.id === item.id ? { ...x, title: e.target.value } : x
+                        ),
+                      }))
+                    }
+                    className={`flex-1 min-w-0 bg-transparent text-[13px] outline-none ${
+                      item.done ? "line-through text-[var(--text-secondary)]" : ""
+                    }`}
+                  />
+                  <LimitWarning limit={TEXT_LIMITS.item} text={item.title} />
+                  <BoardTooltip content="删除事项">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCard((c) => ({ ...c, items: c.items.filter((x) => x.id !== item.id) }))
+                      }
+                      aria-label="删除事项"
+                      className="text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
+                    >
+                      <MinusCircle className="h-4 w-4" />
+                    </button>
+                  </BoardTooltip>
+                </SortableRow>
+              ))}
+            </SortableList>
 
             <div className="flex items-center gap-2 rounded-[9px] bg-[var(--bg-surface-subtle)] px-3 h-[36px]">
               <Plus className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
@@ -563,7 +572,7 @@ export function CardEditor({
                   }
                 }}
                 placeholder="新增事项"
-                className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--text-tertiary)]"
+                className="flex-1 min-w-0 bg-transparent text-[13px] outline-none placeholder:text-[var(--text-tertiary)]"
               />
               <LimitWarning limit={TEXT_LIMITS.item} text={nextItem} />
               <button
@@ -648,22 +657,26 @@ export function CardEditor({
                     {file.project ? "✓ 项目文件夹" : "设为项目文件夹"}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => desktopAPI.previewPath(file.path).catch((e) => setProblem(e.message))}
-                  title="预览"
-                  className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => desktopAPI.revealPath(file.path).catch((e) => setProblem(e.message))}
-                  title="在访达中显示"
-                  className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                </button>
+                <BoardTooltip content="预览">
+                  <button
+                    type="button"
+                    onClick={() => desktopAPI.previewPath(file.path).catch((e) => setProblem(e.message))}
+                    aria-label="预览"
+                    className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                  </button>
+                </BoardTooltip>
+                <BoardTooltip content="在访达中显示">
+                  <button
+                    type="button"
+                    onClick={() => desktopAPI.revealPath(file.path).catch((e) => setProblem(e.message))}
+                    aria-label="在访达中显示"
+                    className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                  </button>
+                </BoardTooltip>
                 <button
                   type="button"
                   onClick={() => desktopAPI.openPath(file.path).catch((e) => setProblem(e.message))}
@@ -671,16 +684,18 @@ export function CardEditor({
                 >
                   打开
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCard((c) => ({ ...c, files: c.files.filter((f) => f.id !== file.id) }))
-                  }
-                  title="移除链接"
-                  className="p-1 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
-                >
-                  <XCircle className="h-3.5 w-3.5" />
-                </button>
+                <BoardTooltip content="移除链接">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCard((c) => ({ ...c, files: c.files.filter((f) => f.id !== file.id) }))
+                    }
+                    aria-label="移除链接"
+                    className="p-1 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                  </button>
+                </BoardTooltip>
               </div>
             ))}
           </div>
@@ -817,13 +832,21 @@ function CardLinksSection({
           }
         >
           {(close) => (
-            <div className="flex flex-col gap-2 p-1">
+            <Command
+              shouldFilter={false}
+              loop
+              label="关联卡片"
+              className="flex flex-col gap-2 p-1"
+              onKeyDownCapture={(e) => {
+                if ((e.target as Element).closest("select,button") && !e.metaKey && !e.ctrlKey) e.stopPropagation();
+              }}
+            >
               <div className="flex items-center gap-1.5 rounded-[8px] bg-[var(--bg-surface-subtle)] px-2.5 py-2">
                 <Search className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-                <input
+                <Command.Input
                   autoFocus
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onValueChange={setQuery}
                   placeholder="搜索卡片、客户、品牌或备注（含归档）"
                   className="w-full bg-transparent text-[12.5px] outline-none"
                 />
@@ -872,7 +895,7 @@ function CardLinksSection({
                 </span>
               </div>
 
-              <div className="max-h-[210px] overflow-y-auto flex flex-col gap-1">
+              <Command.List className="max-h-[210px] overflow-y-auto flex flex-col gap-1">
                 {filteredCandidates.length === 0 ? (
                   <div className="py-8 text-center text-[12px] text-[var(--text-secondary)]">
                     {query.trim() ? "暂无匹配卡片" : "暂无可关联的卡片"}
@@ -890,11 +913,11 @@ function CardLinksSection({
                       .filter((v) => v.trim())
                       .join(" · ");
                     return (
-                      <button
+                      <Command.Item
                         key={cand.id}
-                        type="button"
-                        onClick={() => toggle(cand.id)}
-                        className={`flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left border cursor-pointer transition-colors ${
+                        value={cand.id}
+                        onSelect={() => toggle(cand.id)}
+                        className={`flex items-center gap-2.5 data-[selected=true]:bg-[var(--accent-soft)] data-[selected=true]:ring-1 data-[selected=true]:ring-inset data-[selected=true]:ring-[var(--accent)]/40 rounded-[8px] px-2.5 py-2 text-left border cursor-pointer transition-colors ${
                           sel
                             ? "bg-[var(--accent-soft)] border-[var(--accent)]/30"
                             : "border-transparent hover:bg-[var(--bg-surface-hover)]"
@@ -930,11 +953,11 @@ function CardLinksSection({
                             </div>
                           )}
                         </div>
-                      </button>
+                      </Command.Item>
                     );
                   })
                 )}
-              </div>
+              </Command.List>
 
               <div className="h-[1px] bg-[var(--hairline)]" />
               <div className="flex items-center justify-between px-1">
@@ -960,7 +983,7 @@ function CardLinksSection({
                   完成
                 </BoardButton>
               </div>
-            </div>
+            </Command>
           )}
         </BoardDropdown>
       </div>
@@ -1003,14 +1026,16 @@ function CardLinksSection({
                     </div>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => toggle(cand.id)}
-                  title="取消关联"
-                  className="h-6 w-6 flex items-center justify-center rounded-full text-[var(--text-secondary)] opacity-60 group-hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+                <BoardTooltip content="取消关联">
+                  <button
+                    type="button"
+                    onClick={() => toggle(cand.id)}
+                    aria-label="取消关联"
+                    className="h-6 w-6 flex items-center justify-center rounded-full text-[var(--text-secondary)] opacity-60 group-hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </BoardTooltip>
               </div>
             );
           })}

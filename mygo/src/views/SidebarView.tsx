@@ -1,5 +1,8 @@
+import { AnimatedNumber, AnimatedPercent } from "../components/AnimatedNumber";
+import { BoardTooltip } from "../components/BoardTooltip";
 import React, { useMemo, useState } from "react";
 import {
+  Search,
   Archive,
   ChevronDown,
   ClipboardList,
@@ -20,7 +23,7 @@ import { useStore } from "../state/store";
 import type { Board, ProductionOrder } from "../api/client";
 import { BoardDropdown, FloatingContextMenu, PanelRow } from "../components/BoardDropdown";
 import { OrderRing } from "../components/Controls";
-import { daysLeft, isMacPlatform, orderMetrics, orderPercent } from "../utils/format";
+import { daysLeft, isMacPlatform, orderMetrics } from "../utils/format";
 import { effectiveOrderDue } from "../utils/homeMetrics";
 
 export function SidebarView({ visible }: { visible: boolean }) {
@@ -72,18 +75,29 @@ export function SidebarView({ visible }: { visible: boolean }) {
           className="titlebar-drag flex h-[32px] items-center justify-end pr-2.5 shrink-0"
           style={{ paddingLeft: store.desktopInfo.os === "darwin" ? 76 : 12 }}
         >
-          <button
-            type="button"
-            onClick={store.toggleSidebar}
-            title={isMacPlatform(store.desktopInfo.os) ? "收起侧边栏 (⌥⌘S)" : "收起侧边栏 (Ctrl+Alt+S)"}
-            className="titlebar-no-drag h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
-          >
-            <PanelLeftClose className="h-3.5 w-3.5" />
-          </button>
+          <BoardTooltip content={isMacPlatform(store.desktopInfo.os) ? "收起侧边栏 (⌥⌘S)" : "收起侧边栏 (Ctrl+Alt+S)"}>
+            <button
+              type="button"
+              onClick={store.toggleSidebar}
+              aria-label={isMacPlatform(store.desktopInfo.os) ? "收起侧边栏 (⌥⌘S)" : "收起侧边栏 (Ctrl+Alt+S)"}
+              className="titlebar-no-drag h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          </BoardTooltip>
         </div>
 
         {/* Scrollable Workspace navigation */}
         <div className="flex-1 overflow-y-auto no-scrollbar px-2.5 pt-2 pb-3 flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => store.setCommandPaletteOpen(true)}
+            className="mb-2 flex h-8 items-center gap-2 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span className="flex-1 text-left truncate">快速跳转…</span>
+            <kbd className="text-[11px]">{isMacPlatform(store.desktopInfo.os) ? "⌘K" : "Ctrl+K"}</kbd>
+          </button>
           <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--text-secondary)]/85">
             工作区
           </div>
@@ -103,7 +117,7 @@ export function SidebarView({ visible }: { visible: boolean }) {
                       : "bg-orange-500/15 text-orange-500"
                   }`}
                 >
-                  {homeAlertCount}
+                  <AnimatedNumber value={homeAlertCount} />
                 </span>
               ) : undefined
             }
@@ -131,17 +145,19 @@ export function SidebarView({ visible }: { visible: boolean }) {
                   }`}
                 />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setBoardsExpanded(true);
-                  store.setNamingDialog({ kind: "board", board: null });
-                }}
-                title="新建看板"
-                className="h-[22px] w-[22px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+              <BoardTooltip content="新建看板">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBoardsExpanded(true);
+                    store.setNamingDialog({ kind: "board", board: null });
+                  }}
+                  aria-label="新建看板"
+                  className="h-[22px] w-[22px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </BoardTooltip>
             </div>
 
             {boardsExpanded && (
@@ -208,21 +224,23 @@ export function SidebarView({ visible }: { visible: boolean }) {
               <div className="flex-1" />
               {store.activeOrders.length > 0 && (
                 <span className="text-[11px] tabular-nums text-[var(--text-secondary)] pr-0.5">
-                  {store.activeOrders.length}
+                  <AnimatedNumber value={store.activeOrders.length} />
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setOrdersExpanded(true);
-                  store.setSection("orders");
-                  store.setOrderDialog({ kind: "upload" });
-                }}
-                title="导入订单"
-                className="h-[22px] w-[22px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+              <BoardTooltip content="导入订单">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrdersExpanded(true);
+                    store.setSection("orders");
+                    store.setOrderDialog({ kind: "upload" });
+                  }}
+                  aria-label="导入订单"
+                  className="h-[22px] w-[22px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </BoardTooltip>
             </div>
 
             {ordersExpanded && (
@@ -418,21 +436,22 @@ function BoardTabRow({
 
         <div className="relative w-6 h-5 flex items-center justify-center shrink-0">
           {!active ? (
-            <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">{count}</span>
+            <span className="text-[11px] tabular-nums text-[var(--text-secondary)]"><AnimatedNumber value={count} /></span>
           ) : (
-            <BoardDropdown
-              ariaLabel="看板更多操作"
-              title="看板更多操作"
-              width={176}
-              onOpenChange={setMenuOpen}
-              trigger={
-                <span className="h-5 w-5 flex items-center justify-center text-[var(--text-secondary)]">
-                  <MoreHorizontal className="h-3.5 w-3.5" />
-                </span>
-              }
-            >
-              {renderMenu}
-            </BoardDropdown>
+            <BoardTooltip content="看板更多操作">
+              <BoardDropdown
+                ariaLabel="看板更多操作"
+                width={176}
+                onOpenChange={setMenuOpen}
+                trigger={
+                  <span className="h-5 w-5 flex items-center justify-center text-[var(--text-secondary)]">
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </span>
+                }
+              >
+                {renderMenu}
+              </BoardDropdown>
+            </BoardTooltip>
           )}
         </div>
       </div>
@@ -514,23 +533,24 @@ function OrderTabRow({
         <div className="relative w-7 h-5 flex items-center justify-end shrink-0">
           {!active ? (
             <span className="text-[10.5px] font-medium tabular-nums" style={{ color: progressColor }}>
-              {orderPercent(metrics.produced, metrics.total)}
+              <AnimatedPercent value={metrics.produced} total={metrics.total} />
             </span>
           ) : (
-            <BoardDropdown
-              ariaLabel="订单更多操作"
-              title="订单更多操作"
-              width={168}
-              align="right"
-              onOpenChange={setMenuOpen}
-              trigger={
-                <span className="h-5 w-5 flex items-center justify-center text-[var(--text-secondary)]">
-                  <MoreHorizontal className="h-3.5 w-3.5" />
-                </span>
-              }
-            >
-              {renderMenu}
-            </BoardDropdown>
+            <BoardTooltip content="订单更多操作">
+              <BoardDropdown
+                ariaLabel="订单更多操作"
+                width={168}
+                align="right"
+                onOpenChange={setMenuOpen}
+                trigger={
+                  <span className="h-5 w-5 flex items-center justify-center text-[var(--text-secondary)]">
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </span>
+                }
+              >
+                {renderMenu}
+              </BoardDropdown>
+            </BoardTooltip>
           )}
         </div>
       </div>

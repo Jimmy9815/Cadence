@@ -1,5 +1,8 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useCallback, useLayoutEffect, useState } from "react";
+import {
+  FloatingPortal, autoUpdate, flip, offset, shift, size, useClick,
+  useFloating, useInteractions, useRole,
+} from "@floating-ui/react";
 import { Check, ChevronDown, Trash2 } from "lucide-react";
 import { useOverlayEscape } from "../utils/overlayStack";
 
@@ -109,6 +112,69 @@ export function PanelRow({
   );
 }
 
+function menuMiddleware(gap: number) {
+  return [
+    offset(gap), flip({ padding: 10 }), shift({ padding: 10 }),
+    size({
+      padding: 10,
+      apply({ availableHeight, elements }) {
+        elements.floating.style.maxHeight = `${Math.max(120, Math.min(440, Math.floor(availableHeight)))}px`;
+      },
+    }),
+  ];
+}
+
+function useOutsidePress(
+  open: boolean, close: () => void,
+  floating: React.RefObject<HTMLElement | null>,
+  reference?: React.RefObject<unknown>,
+) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const outside = (event: MouseEvent) => {
+      const target = event.target;
+      return target instanceof Element && !floating.current?.contains(target)
+        && !(reference?.current instanceof Element && reference.current.contains(target))
+        && !target.closest('[data-confirm-modal="true"]');
+    };
+    const blockDrag = (event: PointerEvent) => {
+      if (outside(event)) event.stopPropagation();
+    };
+    const dismiss = (event: MouseEvent) => {
+      if (!outside(event)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      // The synthetic click follows mousedown even if the menu has already unmounted.
+      const cleanup = () => {
+        document.removeEventListener("click", consume, true);
+        document.removeEventListener("pointerdown", cleanup, true);
+        window.removeEventListener("blur", cleanup);
+      };
+      const consume = (click: MouseEvent) => {
+        cleanup();
+        if ((click.detail || click.target === event.target) && outside(click)) {
+          click.preventDefault();
+          click.stopPropagation();
+        }
+      };
+      if (event.button === 0) {
+        document.addEventListener("click", consume, true);
+        document.addEventListener("pointerdown", cleanup, true);
+        window.addEventListener("blur", cleanup);
+      }
+      close();
+    };
+    document.addEventListener("pointerdown", blockDrag, true);
+    document.addEventListener("mousedown", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", blockDrag, true);
+      document.removeEventListener("mousedown", dismiss, true);
+    };
+  }, [open, close, floating, reference]);
+}
+
+const panelClass = "overflow-y-auto rounded-[13px] bg-[var(--bg-panel)] p-[7px] border border-[var(--hairline-strong)] flex flex-col gap-[3px]";
+
 interface BoardDropdownProps {
   width?: number;
   align?: "left" | "right";
@@ -137,10 +203,6 @@ export function BoardDropdown({
   className = "",
 }: BoardDropdownProps) {
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
-
   const setOpenState = useCallback(
     (next: boolean) => {
       setOpen(next);
@@ -153,64 +215,21 @@ export function BoardDropdown({
 
   useOverlayEscape(open, close);
 
-  useLayoutEffect(() => {
-    if (!open || !triggerRef.current) return;
-    const updatePos = () => {
-      const rect = triggerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const panelEl = panelRef.current;
-      const panelW = panelEl?.offsetWidth || width || 224;
-      const panelH = panelEl?.offsetHeight || 260;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const spaceBelow = vh - 10 - (rect.bottom + 6);
-      const spaceAbove = rect.top - 16;
-      const below = panelH <= spaceBelow || spaceBelow >= spaceAbove;
-      const maxHeight = Math.max(120, below ? spaceBelow : spaceAbove);
-      const actualH = Math.min(panelH, maxHeight);
-      const rawX = align === "right" ? rect.right - panelW : rect.left;
-      const left = Math.max(10, Math.min(rawX, vw - panelW - 10));
-      const top = below ? rect.bottom + 6 : Math.max(10, rect.top - 6 - actualH);
-      setPos({ top, left, maxHeight });
-    };
-    updatePos();
-    const raf = requestAnimationFrame(updatePos);
-    let ro: ResizeObserver | null = null;
-    if (panelRef.current && typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(updatePos);
-      ro.observe(panelRef.current);
-    }
-    window.addEventListener("resize", updatePos);
-    window.addEventListener("scroll", updatePos, true);
-    return () => {
-      cancelAnimationFrame(raf);
-      ro?.disconnect();
-      window.removeEventListener("resize", updatePos);
-      window.removeEventListener("scroll", updatePos, true);
-    };
-  }, [open, align, width]);
+  const { refs, floatingStyles, context } = useFloating({
+    open, onOpenChange: setOpenState,
+    placement: align === "right" ? "bottom-end" : "bottom-start",
+    strategy: "fixed", whileElementsMounted: autoUpdate, middleware: menuMiddleware(6),
+  });
+  const { getReferenceProps, getFloatingProps } = useInteractions([
+    useClick(context, { enabled: !disabled }),
+    useRole(context, { role: "menu" }),
+  ]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (panelRef.current?.contains(target)) return;
-      if (triggerRef.current?.contains(target)) return;
-      if (target.closest?.('[data-confirm-modal="true"]')) return;
-      e.stopPropagation();
-      close();
-    };
-    window.addEventListener("mousedown", onPointerDown, true);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown, true);
-    };
-  }, [open, close]);
-
+  useOutsidePress(open, close, refs.floating, refs.reference);
   const stretch = fullWidth || className.includes("w-full");
 
   return (
-    <div ref={triggerRef} className={`${stretch ? "flex w-full" : "inline-flex"} ${className}`}>
+    <div className={`${stretch ? "flex w-full" : "inline-flex"} ${className}`}>
       <div
         role="button"
         aria-label={ariaLabel}
@@ -218,17 +237,8 @@ export function BoardDropdown({
         aria-expanded={open}
         aria-disabled={disabled}
         tabIndex={disabled ? -1 : 0}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (disabled) return;
-          setOpenState(!open);
-        }}
-        onKeyDown={(e) => {
-          if ((e.key === "Enter" || e.key === " ") && !disabled) {
-            e.preventDefault();
-            setOpenState(!open);
-          }
-        }}
+        ref={refs.setReference}
+        {...getReferenceProps({ onClick: (e) => e.stopPropagation() })}
         className={`${
           stretch ? "flex w-full" : "inline-flex"
         } items-center rounded-[7px] ${triggerClassName} transition-colors cursor-pointer ${
@@ -237,27 +247,21 @@ export function BoardDropdown({
       >
         {trigger}
       </div>
-      {open &&
-        createPortal(
+      {open && (
+        <FloatingPortal>
           <div
-            ref={panelRef}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: "fixed",
-              top: pos?.top ?? -9999,
-              left: pos?.left ?? -9999,
-              width: width ? `${width}px` : undefined,
-              maxHeight: pos?.maxHeight ?? 420,
-              boxShadow: "var(--shadow-dropdown)",
-              zIndex: 160,
-            }}
-            className="overflow-y-auto rounded-[13px] bg-[var(--bg-panel)] p-[7px] border border-[var(--hairline-strong)] flex flex-col gap-[3px]"
+            ref={refs.setFloating}
+            {...getFloatingProps({
+              onMouseDown: (e) => e.stopPropagation(),
+              onClick: (e) => e.stopPropagation(),
+            })}
+            style={{ ...floatingStyles, width: width ? `${width}px` : undefined, boxShadow: "var(--shadow-dropdown)", zIndex: 160 }}
+            className={panelClass}
           >
             {children(close)}
-          </div>,
-          document.body
-        )}
+          </div>
+        </FloatingPortal>
+      )}
     </div>
   );
 }
@@ -273,71 +277,40 @@ export function FloatingContextMenu({
   onClose: () => void;
   children: (close: () => void) => React.ReactNode;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-
   useOverlayEscape(Boolean(point), onClose);
+  const { refs, context, floatingStyles } = useFloating({
+    open: Boolean(point),
+    onOpenChange: (open) => { if (!open) onClose(); },
+    placement: "bottom-start", strategy: "fixed",
+    whileElementsMounted: autoUpdate, middleware: menuMiddleware(2),
+  });
+  const { getFloatingProps } = useInteractions([
+    useRole(context, { role: "menu" }),
+  ]);
 
   useLayoutEffect(() => {
     if (!point) return;
-    const clamp = () => {
-      const h = ref.current?.offsetHeight || 220;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const left = Math.max(10, Math.min(point.x, vw - width - 10));
-      const top = Math.max(10, Math.min(point.y, vh - h - 10));
-      setPos({ left, top });
-    };
-    clamp();
-    const raf = requestAnimationFrame(clamp);
-    let ro: ResizeObserver | null = null;
-    if (ref.current && typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(clamp);
-      ro.observe(ref.current);
-    }
-    window.addEventListener("resize", clamp);
-    return () => {
-      cancelAnimationFrame(raf);
-      ro?.disconnect();
-      window.removeEventListener("resize", clamp);
-    };
-  }, [point, width]);
+    const { x, y } = point;
+    refs.setPositionReference({
+      getBoundingClientRect: () => ({ width: 0, height: 0, x, y, top: y, left: x, right: x, bottom: y }),
+    });
+  }, [point, refs]);
 
-  useEffect(() => {
-    if (!point) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (ref.current?.contains(target)) return;
-      if (target.closest?.('[data-confirm-modal="true"]')) return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("mousedown", onDown, true);
-    return () => {
-      window.removeEventListener("mousedown", onDown, true);
-    };
-  }, [point, onClose]);
-
+  useOutsidePress(Boolean(point), onClose, refs.floating);
   if (!point) return null;
-
-  return createPortal(
-    <div
-      ref={ref}
-      onMouseDown={(e) => e.stopPropagation()}
-      style={{
-        position: "fixed",
-        left: pos?.left ?? point.x,
-        top: pos?.top ?? point.y,
-        width,
-        maxHeight: "calc(100vh - 20px)",
-        boxShadow: "var(--shadow-dropdown)",
-        zIndex: 180,
-      }}
-      className="overflow-y-auto rounded-[13px] bg-[var(--bg-panel)] p-[7px] border border-[var(--hairline-strong)] flex flex-col gap-[3px]"
-    >
-      {children(onClose)}
-    </div>,
-    document.body
+  return (
+    <FloatingPortal>
+      <div
+        ref={refs.setFloating}
+        {...getFloatingProps({
+          onMouseDown: (e) => e.stopPropagation(),
+          onClick: (e) => e.stopPropagation(),
+        })}
+        style={{ ...floatingStyles, width, boxShadow: "var(--shadow-dropdown)", zIndex: 180 }}
+        className={panelClass}
+      >
+        {children(onClose)}
+      </div>
+    </FloatingPortal>
   );
 }

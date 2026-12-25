@@ -1,3 +1,6 @@
+import { useSortableTable } from "../components/SortableTable";
+import { FileDropzone, SPREADSHEET_AND_IMAGE_ACCEPT } from "../components/FileDropzone";
+import { BoardTooltip } from "../components/BoardTooltip";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, Download, ImagePlus, Loader2 } from "lucide-react";
 import { isSupportedImageFile } from "./AIQuickAssistant";
@@ -25,7 +28,7 @@ import {
 } from "../components/Controls";
 import { OrderHeaderFields } from "./OrderDialogs";
 import { OrderModelCell, OrderSpecCell } from "./OrderWorkspaceView";
-import { formatDateTime, formatQty, itemDisplaySize, newUUID, orderMetrics } from "../utils/format";
+import { formatDateTime, formatQty, itemDisplaySize, itemDisplayModel, itemDisplayCode, newUUID, orderMetrics } from "../utils/format";
 
 const MAPPING_FIELDS = [
   "型号",
@@ -94,7 +97,6 @@ export function OrderImportSheet({
   const [failedBatch, setFailedBatch] = useState<OrderParseBatch | null>(null);
   const [savedAI, setSavedAI] = useState<SavedAIState | null>(null);
   const [editingSizeIDs, setEditingSizeIDs] = useState<Set<string>>(new Set());
-  const [targeted, setTargeted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewSeqRef = useRef(0);
   const [previewing, setPreviewing] = useState(false);
@@ -525,6 +527,17 @@ export function OrderImportSheet({
     ? currentDraft.items.filter((it) => itemDisplaySize(it) === "").length
     : 0;
 
+  const previewItems = useMemo(() => currentDraft?.items ?? [], [currentDraft?.items]);
+  const previewColumns = useMemo(() => [
+    { id: "model", header: "型号 / 料号", accessorFn: (it: ProductionOrder["items"][number]) => [itemDisplayModel(it), itemDisplayCode(it)].join(" "), sortFn: "alphanumeric" as const },
+    { id: "size", header: "规格", accessorFn: itemDisplaySize, sortFn: "alphanumeric" as const },
+    { id: "ordered", header: "订购数", accessorFn: (it: ProductionOrder["items"][number]) => it.ordered, sortFn: "basic" as const },
+    { id: "unit", header: "单位", accessorFn: (it: ProductionOrder["items"][number]) => it.unit, sortFn: "alphanumeric" as const },
+    { id: "notes", header: "备注", accessorFn: (it: ProductionOrder["items"][number]) => it.notes, sortFn: "alphanumeric" as const },
+  ], []);
+  const getPreviewRowId = useMemo(() => (it: ProductionOrder["items"][number]) => it.id, []);
+  const preview = useSortableTable(previewItems, previewColumns, getPreviewRowId);
+
   return (
     <BoardDialog
       changed={drafts.length > 0 || pasted.trim() !== "" || instruction.trim() !== "" || sheets.length > 0}
@@ -675,48 +688,45 @@ export function OrderImportSheet({
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={() => void chooseFile()}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setTargeted(true);
-                  }}
-                  onDragLeave={() => setTargeted(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setTargeted(false);
-                    const f = e.dataTransfer.files?.[0];
-                    if (f) void loadBrowserFile(f);
-                  }}
-                  className={`flex flex-col items-center justify-center gap-3 h-[184px] w-full rounded-[11px] border border-dashed transition-colors cursor-pointer ${
-                    targeted
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)]/50"
-                      : "border-[var(--accent)]/35 bg-[var(--bg-surface-subtle)]/50 hover:bg-[var(--bg-surface-subtle)]"
-                  }`}
+                <FileDropzone
+                  accept={SPREADSHEET_AND_IMAGE_ACCEPT}
+                  onNativeClick={store.desktopInfo.isDesktop ? () => void chooseFile() : undefined}
+                  onDropFiles={(files) => { if (files[0]) void loadBrowserFile(files[0]); }}
+                  onReject={(msg) => setMessage(msg)}
+                  disabled={busy}
                 >
-                  <div className="h-12 w-12 rounded-full bg-[var(--accent-soft)] flex items-center justify-center text-[var(--accent)]">
-                    <Download className="h-5 w-5" />
-                  </div>
-                  <div className="text-center">
-                    <div className="text-[13.5px] font-semibold">
-                      {targeted ? "松开立即解析表格" : "拖入订单表格，或点击选择文件"}
+                  {({ isDragActive: targeted, isDragReject }) => (
+                    <div
+                      className={`flex flex-col items-center justify-center gap-3 h-[184px] w-full rounded-[11px] border border-dashed transition-colors cursor-pointer ${
+                        isDragReject ? "border-red-500 bg-red-500/10" : targeted
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)]/50"
+                          : "border-[var(--accent)]/35 bg-[var(--bg-surface-subtle)]/50 hover:bg-[var(--bg-surface-subtle)]"
+                      }`}
+                    >
+                      <div className="h-12 w-12 rounded-full bg-[var(--accent-soft)] flex items-center justify-center text-[var(--accent)]">
+                        <Download className="h-5 w-5" />
+                      </div>
+                      <div className="text-center">
+                        <div className="text-[13.5px] font-semibold">
+                          {isDragReject ? "请拖入表格或图片" : targeted ? "松开立即解析文件" : "拖入订单表格，或点击选择文件"}
+                        </div>
+                        <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                          自动识别表头、型号、规格与订购数量
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {["XLSX", "CSV", "XLS", "PNG/JPG 识图"].map((ext) => (
+                          <span
+                            key={ext}
+                            className="rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]"
+                          >
+                            {ext}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                    <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                      自动识别表头、型号、规格与订购数量
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {["XLSX", "CSV", "XLS", "PNG/JPG 识图"].map((ext) => (
-                      <span
-                        key={ext}
-                        className="rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]"
-                      >
-                        {ext}
-                      </span>
-                    ))}
-                  </div>
-                </button>
+                  )}
+                </FileDropzone>
 
                 <div className="flex items-center justify-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
                   <span>暂无表格？</span>
@@ -1014,42 +1024,40 @@ export function OrderImportSheet({
                 )}
 
                 {/* Items Preview Table */}
-                <div className="rounded-[9px] border border-[var(--hairline)] overflow-hidden">
-                  <div className="grid grid-cols-[1.2fr_1.1fr_96px_60px_150px] gap-2 px-3 h-[30px] items-center bg-[var(--bg-surface-subtle)] text-[11.5px] font-medium text-[var(--text-secondary)]">
-                    <div>型号 / 料号</div>
-                    <div>规格</div>
-                    <div className="text-right">订购数</div>
-                    <div>单位</div>
-                    <div>备注</div>
+                <div className="rounded-[9px] border border-[var(--hairline)] overflow-x-auto">
+                  <div className="grid min-w-[680px] grid-cols-[1.2fr_1.1fr_96px_60px_150px] gap-2 px-3 h-[30px] items-center bg-[var(--bg-surface-subtle)] text-[11.5px] font-medium text-[var(--text-secondary)]">
+                    {preview.headers}
                   </div>
                   {currentDraft.items.length === 0 ? (
                     <div className="py-6 text-center text-[12.5px] text-orange-500">
                       未识别到有效明细，请通过「调整列映射」核对表头与列
                     </div>
                   ) : (
-                    currentDraft.items.map((item, idx) => {
+                    preview.rows.map(({ original: item }, idx) => {
                       const isEditingSize = editingSizeIDs.has(item.id);
                       const hasSize = itemDisplaySize(item) !== "";
                       return (
                         <div
                           key={item.id}
-                          className={`grid grid-cols-[1.2fr_1.1fr_96px_60px_150px] gap-2 px-3 py-2 items-center text-[12.5px] ${
+                          className={`grid min-w-[680px] grid-cols-[1.2fr_1.1fr_96px_60px_150px] gap-2 px-3 py-2 items-center text-[12.5px] ${
                             idx > 0 ? "border-t border-[var(--hairline)]" : ""
                           }`}
                         >
                           <OrderModelCell item={item} />
                           <div>
                             {hasSize && !isEditingSize ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditingSizeIDs((s) => new Set(s).add(item.id))
-                                }
-                                title="点击修改尺码/规格"
-                                className="cursor-pointer"
-                              >
-                                <OrderSpecCell item={item} />
-                              </button>
+                              <BoardTooltip content="点击修改尺码/规格">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingSizeIDs((s) => new Set(s).add(item.id))
+                                  }
+                                  aria-label="点击修改尺码/规格"
+                                  className="cursor-pointer"
+                                >
+                                  <OrderSpecCell item={item} />
+                                </button>
+                              </BoardTooltip>
                             ) : (
                               <div className="flex items-center gap-1">
                                 <input

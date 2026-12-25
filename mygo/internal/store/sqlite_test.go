@@ -393,6 +393,30 @@ func TestLibraryRemovalInvalidatesDraft(t *testing.T) {
 	}
 }
 
+func TestStageReorderPersists(t *testing.T) {
+	db, _ := openTempDB(t)
+	before, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := before.Stages[0], before.Stages[1]
+	first.Order, second.Order = second.Order, first.Order
+	for _, stage := range []domain.Stage{second, first} {
+		if err := db.SaveStage(stage); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []domain.Stage{second, first} {
+		if got := after.Stages[i]; got.ID != want.ID || got.Order != want.Order {
+			t.Fatalf("stage %d: got %+v, want %+v", i, got, want)
+		}
+	}
+}
+
 func TestStageDoneToggleAndLastDoneProtection(t *testing.T) {
 	db, _ := openTempDB(t)
 	snap, err := db.Snapshot()

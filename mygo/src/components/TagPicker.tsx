@@ -1,6 +1,7 @@
+import { Command } from "cmdk";
 import { useState } from "react";
-import { Plus, Search, X } from "lucide-react";
-import { BoardDropdown, DisclosureMark, PanelList, PanelRow } from "./BoardDropdown";
+import { Check, Trash2, Plus, Search, X } from "lucide-react";
+import { BoardDropdown, DisclosureMark, PanelRow } from "./BoardDropdown";
 import { exceedsLimit, parseTags, TEXT_LIMITS } from "../utils/format";
 
 function containsTag(name: string, tags: string[]): boolean {
@@ -97,6 +98,7 @@ function TagMenu({
       matches = existing.filter((n) => !term || n.toLowerCase().includes(term.toLowerCase()));
       const exact =
         matches.find((m) => m === term) ?? matches.find((m) => m.toLowerCase() === term.toLowerCase());
+      if (exact) matches.sort((a, b) => Number(b === exact) - Number(a === exact));
       const cand = exact ?? (term || null);
       if (cand && !containsTag(cand, selection)) {
         additions = [cand];
@@ -124,19 +126,22 @@ function TagMenu({
   };
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <Command
+      className="cadence-cmdk flex flex-col gap-1"
+      label="标签"
+      shouldFilter={false}
+      loop
+      onKeyDownCapture={(e) => {
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 ||
+            (e.target as HTMLElement).closest("button")) e.stopPropagation();
+      }}
+    >
       <div className="flex items-center gap-1.5 rounded-[8px] bg-[var(--bg-surface-subtle)] px-2.5 py-2">
         <Search className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
-        <input
+        <Command.Input
           autoFocus
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              doAdd();
-            }
-          }}
+          onValueChange={setQuery}
           placeholder="搜索或新建（逗号分隔批量）"
           className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
         />
@@ -163,44 +168,45 @@ function TagMenu({
         </div>
       )}
 
-      {invalid ? (
-        <div className="px-2 py-1 text-[11.5px] text-red-500">
-          {TEXT_LIMITS.tag.label}最多 {TEXT_LIMITS.tag.maximum} 字
-        </div>
-      ) : matches.length > 0 ? (
-        <PanelList>
-          {matches.map((name) => (
-            <PanelRow
-              key={name}
-              title={name}
-              selected={containsTag(name, selection)}
-              onDelete={onDelete ? () => onDelete(name) : undefined}
-              onClick={() => onChange(toggleTag(name, selection))}
-            />
-          ))}
-        </PanelList>
-      ) : (
-        additions.length === 0 && (
-          <div className="px-2 py-2 text-[12px] text-[var(--text-secondary)]">
-            {query.trim() ? "无可添加的标签" : "输入名称以新建标签"}
-          </div>
-        )
-      )}
-
-      {additions.length > 0 && !matches.includes(additions[0]!) && (
-        <PanelRow
-          title={
-            additions.length > 1
+      <Command.List className="max-h-[238px] overflow-y-auto">
+        <Command.Empty>
+          {invalid ? (
+            <span className="text-red-500">{TEXT_LIMITS.tag.label}最多 {TEXT_LIMITS.tag.maximum} 字</span>
+          ) : query.trim() ? "无可添加的标签" : "输入名称以新建标签"}
+        </Command.Empty>
+        {additions.length > 0 && !matches.includes(additions[0]!) && (
+          <Command.Item value="create" onSelect={doAdd} className="text-[var(--accent)]">
+            <Plus size={14} />
+            <span className="truncate">{additions.length > 1
               ? `添加 ${additions.length} 个标签`
               : names.includes(additions[0]!)
               ? `添加「${additions[0]}」`
-              : `新建「${additions[0]}」`
-          }
-          icon={<Plus className="h-3.5 w-3.5" />}
-          tint="var(--accent)"
-          onClick={doAdd}
-        />
-      )}
+              : `新建「${additions[0]}」`}</span>
+          </Command.Item>
+        )}
+        {matches.map((name) => (
+          <Command.Item
+            key={name}
+            value={`item:${name}`}
+            onSelect={() => onChange(toggleTag(name, selection))}
+            className="group data-[selected=true]:bg-[var(--bg-surface-hover)]"
+          >
+            <span title={name} className="flex-1 truncate">{name}</span>
+            {containsTag(name, selection) && <Check size={14} className="text-[var(--accent)]" />}
+            {onDelete && (
+              <button
+                type="button"
+                title={`从库中删除「${name}」`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => { e.stopPropagation(); onDelete(name); }}
+                className="rounded-[6px] p-1 text-[var(--text-secondary)] opacity-50 group-hover:opacity-100 group-data-[selected=true]:opacity-100 focus:opacity-100 hover:bg-red-500/12 hover:text-red-500"
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
+          </Command.Item>
+        ))}
+      </Command.List>
 
       <div className="h-[1px] bg-[var(--hairline)]" />
 
@@ -227,6 +233,6 @@ function TagMenu({
           完成
         </button>
       </div>
-    </div>
+    </Command>
   );
 }

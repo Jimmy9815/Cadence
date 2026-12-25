@@ -1,5 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { BoardTooltip } from "../components/BoardTooltip";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Command } from "cmdk";
+import { autoUpdate, flip, FloatingPortal, offset, shift, useDismiss, useFloating, useInteractions } from "@floating-ui/react";
+import { AnimatedNumber, AnimatedQty, AnimatedPercent } from "../components/AnimatedNumber";
 import {
   AlertTriangle,
   Archive,
@@ -73,11 +76,6 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
   const [now, setNow] = useState(() => new Date());
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchPopoverPos, setSearchPopoverPos] = useState<{
-    top: number;
-    left: number;
-    width: number;
-  } | null>(null);
 
   const [attentionTab, setAttentionTab] = useState<AttentionTab>("all");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
@@ -86,8 +84,6 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
   const [activitiesExpanded, setActivitiesExpanded] = useState(false);
   const [checklistsExpanded, setChecklistsExpanded] = useState(false);
 
-  const searchWrapRef = useRef<HTMLDivElement>(null);
-  const searchPopoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const attentionSectionRef = useRef<HTMLElement>(null);
   const boardsSectionRef = useRef<HTMLElement>(null);
@@ -111,51 +107,20 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
     if (showingDialog && searchOpen) setSearchOpen(false);
   }, [showingDialog, searchOpen]);
 
-  const updateSearchPopoverPos = useCallback(() => {
-    const el = searchWrapRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const desiredWidth = Math.min(392, window.innerWidth - 32);
-    let left = rect.right - desiredWidth;
-    if (left < 16) left = Math.max(16, rect.left);
-    if (left + desiredWidth > window.innerWidth - 16) {
-      left = Math.max(16, window.innerWidth - desiredWidth - 16);
-    }
-    setSearchPopoverPos({
-      top: rect.bottom + 6,
-      left,
-      width: desiredWidth,
-    });
-  }, []);
+  const { refs, floatingStyles, context } = useFloating({
+    open: searchOpen, onOpenChange: setSearchOpen, placement: "bottom-end",
+    strategy: "fixed", whileElementsMounted: autoUpdate,
+    middleware: [offset(6), flip({ padding: 16 }), shift({ padding: 16 })],
+  });
+  const { getReferenceProps, getFloatingProps } = useInteractions([
+    useDismiss(context, { escapeKey: false }),
+  ]);
 
   useOverlayEscape(searchOpen, () => {
     setSearchOpen(false);
     searchInputRef.current?.blur();
   });
 
-  // Dismiss & reposition search popover on outside click / resize
-  useEffect(() => {
-    if (!searchOpen) return;
-    updateSearchPopoverPos();
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        searchWrapRef.current?.contains(target) ||
-        searchPopoverRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setSearchOpen(false);
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("resize", updateSearchPopoverPos);
-    window.addEventListener("scroll", updateSearchPopoverPos, true);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("resize", updateSearchPopoverPos);
-      window.removeEventListener("scroll", updateSearchPopoverPos, true);
-    };
-  }, [searchOpen, updateSearchPopoverPos]);
 
   const upcomingDays = store.preferences.menuBarUpcomingDays || 7;
   const home = useMemo(
@@ -288,7 +253,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                 <>
                   {home.kpis.overdueCount > 0 && (
                     <span className="font-semibold text-red-500">
-                      {home.kpis.overdueCount} 项逾期
+                      <AnimatedNumber value={home.kpis.overdueCount} /> 项逾期
                     </span>
                   )}
                   {home.kpis.overdueCount > 0 && home.kpis.dueTodayCount > 0 && (
@@ -296,17 +261,17 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                   )}
                   {home.kpis.dueTodayCount > 0 && (
                     <span className="font-semibold text-orange-500">
-                      {home.kpis.dueTodayCount} 项今日到期
+                      <AnimatedNumber value={home.kpis.dueTodayCount} /> 项今日到期
                     </span>
                   )}
                   <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
                   <span className="font-medium text-[var(--text-primary)]">
-                    {home.kpis.activeIncompleteCards}
+                    <AnimatedNumber value={home.kpis.activeIncompleteCards} />
                   </span>{" "}
                   张在途
                   <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
                   <span className="font-medium text-[var(--text-primary)]">
-                    {home.kpis.activeOrdersCount}
+                    <AnimatedNumber value={home.kpis.activeOrdersCount} />
                   </span>{" "}
                   笔在制订单
                 </>
@@ -320,7 +285,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                   </span>
                   <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
                   <span>
-                    {home.kpis.activeIncompleteCards} 张在途 · {home.kpis.activeOrdersCount} 笔在制订单
+                    <AnimatedNumber value={home.kpis.activeIncompleteCards} /> 张在途 · <AnimatedNumber value={home.kpis.activeOrdersCount} /> 笔在制订单
                   </span>
                 </>
               )}
@@ -330,8 +295,8 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
           {/* Right Toolbar: Global Search + Quick Actions */}
           <div className="flex flex-wrap items-center gap-2">
             {/* Global Quick Search */}
-            <div ref={searchWrapRef} className="relative">
-              <div
+            <Command shouldFilter={false} loop label="快速搜索" className="relative">
+              <div ref={refs.setReference} {...getReferenceProps()}
                 className={`flex items-center gap-1.5 h-[30px] rounded-[8px] bg-[var(--bg-surface)] border transition-all px-2.5 ${
                   searchOpen
                     ? "w-[296px] border-[var(--accent)]/70 shadow-xs"
@@ -339,17 +304,14 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                 }`}
               >
                 <Search className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
-                <input
+                <Command.Input
                   ref={searchInputRef}
                   value={search}
-                  onFocus={() => {
+                  onClick={() => setSearchOpen(true)}
+                  onFocus={() => setSearchOpen(true)}
+                  onValueChange={(value) => {
+                    setSearch(value);
                     setSearchOpen(true);
-                    updateSearchPopoverPos();
-                  }}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setSearchOpen(true);
-                    updateSearchPopoverPos();
                   }}
                   placeholder="搜索卡片、PO、客户或料号"
                   className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
@@ -357,7 +319,12 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                 {search ? (
                   <button
                     type="button"
-                    onClick={() => setSearch("")}
+                    aria-label="清除搜索"
+                    onKeyDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      setSearch("");
+                      searchInputRef.current?.focus();
+                    }}
                     className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
                   >
                     <XCircle className="h-3.5 w-3.5" />
@@ -370,20 +337,13 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
               </div>
 
               {/* Instant Search Results Popover (Viewport-clamped Portal) */}
-              {!showingDialog && searchOpen &&
-                hasSearchQuery &&
-                searchPopoverPos &&
-                createPortal(
-                  <div
-                    ref={searchPopoverRef}
-                    style={{
-                      position: "fixed",
-                      top: searchPopoverPos.top,
-                      left: searchPopoverPos.left,
-                      width: searchPopoverPos.width,
-                      boxShadow: "var(--shadow-dropdown)",
-                    }}
-                    className="z-[180] max-h-[420px] overflow-y-auto rounded-[12px] bg-[var(--bg-panel)] border border-[var(--hairline-strong)] p-2 flex flex-col gap-2"
+              {!showingDialog && searchOpen && hasSearchQuery && (
+                <FloatingPortal>
+                  <Command.List
+                    ref={refs.setFloating}
+                    {...getFloatingProps()}
+                    style={{ ...floatingStyles, width: "min(392px, calc(100vw - 32px))", boxShadow: "var(--shadow-dropdown)" }}
+                    className="z-[180] max-h-[min(420px,45vh)] overflow-y-auto rounded-[12px] bg-[var(--bg-panel)] border border-[var(--hairline-strong)] p-2"
                   >
                     {totalSearchHits === 0 ? (
                       <div className="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
@@ -398,14 +358,14 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                               <span className="tabular-nums">{searchHits.cards.length}</span>
                             </div>
                             {searchHits.cards.map(({ card, board, stage, stageTint }) => (
-                              <button
+                              <Command.Item
                                 key={card.id}
-                                type="button"
-                                onClick={() => {
+                                value={`card-${card.id}`}
+                                onSelect={() => {
                                   setSearchOpen(false);
                                   store.setEditorCard(card);
                                 }}
-                                className="flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                                className="data-[selected=true]:bg-[var(--accent-soft)] flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
                               >
                                 <span
                                   className="h-2 w-2 rounded-full shrink-0"
@@ -422,7 +382,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                                   </div>
                                 </div>
                                 {card.due && !stage.done && <CardDueLabel date={card.due} />}
-                              </button>
+                              </Command.Item>
                             ))}
                           </div>
                         )}
@@ -438,14 +398,14 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                               <span className="tabular-nums">{searchHits.orders.length}</span>
                             </div>
                             {searchHits.orders.map(({ order, metrics, matchedItemSnippet }) => (
-                              <button
+                              <Command.Item
                                 key={order.id}
-                                type="button"
-                                onClick={() => {
+                                value={`order-${order.id}`}
+                                onSelect={() => {
                                   setSearchOpen(false);
                                   store.selectOrder(order.id);
                                 }}
-                                className="flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                                className="data-[selected=true]:bg-[var(--accent-soft)] flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
                               >
                                 <OrderRing
                                   value={metrics.produced}
@@ -468,45 +428,47 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                                 <span className="text-[11px] font-medium tabular-nums text-[var(--text-secondary)] shrink-0">
                                   出货 {orderPercent(metrics.shipped, metrics.total)}
                                 </span>
-                              </button>
+                              </Command.Item>
                             ))}
                           </div>
                         )}
                       </>
                     )}
-                  </div>,
-                  document.body
-                )}
-            </div>
+                  </Command.List>
+                </FloatingPortal>
+              )}
+            </Command>
 
             {/* Quick Action: AI Assistant */}
-            <BoardButton
-              size="sm"
-              title={`AI 快捷报产与建卡 (${isMacPlatform(store.desktopInfo.os) ? "⇧⌘A" : "Ctrl+Shift+A"})`}
-              onClick={() => store.setAIAssistantOpen(true)}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>AI 助手</span>
-            </BoardButton>
+            <BoardTooltip content={`AI 快捷报产与建卡 (${isMacPlatform(store.desktopInfo.os) ? "⇧⌘A" : "Ctrl+Shift+A"})`}>
+              <BoardButton
+                size="sm"
+                onClick={() => store.setAIAssistantOpen(true)}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>AI 助手</span>
+              </BoardButton>
+            </BoardTooltip>
 
             {/* Quick Action: Shipment Import */}
-            <BoardButton
-              size="sm"
-              disabled={!primaryShipmentOrder}
-              title={
+            <BoardTooltip content={
                 primaryShipmentOrder
                   ? "导入出货明细并自动匹配 PO"
                   : "暂无在制订单"
-              }
-              onClick={() => {
-                if (primaryShipmentOrder) {
-                  store.setOrderDialog({ kind: "shipmentImport", order: primaryShipmentOrder });
-                }
-              }}
-            >
-              <Truck className="h-3.5 w-3.5" />
-              <span>导入出货</span>
-            </BoardButton>
+              }>
+              <BoardButton
+                size="sm"
+                disabled={!primaryShipmentOrder}
+                onClick={() => {
+                  if (primaryShipmentOrder) {
+                    store.setOrderDialog({ kind: "shipmentImport", order: primaryShipmentOrder });
+                  }
+                }}
+              >
+                <Truck className="h-3.5 w-3.5" />
+                <span>导入出货</span>
+              </BoardButton>
+            </BoardTooltip>
 
             {/* Quick Action: Import Production Order */}
             <BoardButton
@@ -534,38 +496,39 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                 <span>新建卡片</span>
               </BoardButton>
               {store.boards.length > 1 && (
-                <BoardDropdown
-                  ariaLabel="选择目标看板新建卡片"
-                  title="选择目标看板新建卡片"
-                  triggerClassName="rounded-l-none! rounded-r-[7px]!"
-                  width={186}
-                  align="right"
-                  trigger={
-                    <span className="inline-flex h-[28px] w-[24px] items-center justify-center rounded-r-[7px] bg-[var(--accent)] text-white border-l border-white/20 hover:brightness-105 cursor-pointer">
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </span>
-                  }
-                >
-                  {(close) => (
-                    <>
-                      <div className="px-2 py-1 text-[11px] text-[var(--text-secondary)]">
-                        目标看板
-                      </div>
-                      {store.boards.map((b) => (
-                        <PanelRow
-                          key={b.id}
-                          title={b.name}
-                          icon={<BoardKindIcon kind={b.kind} className="h-3.5 w-3.5" />}
-                          selected={b.id === defaultBoard?.id}
-                          onClick={() => {
-                            close();
-                            createCardInBoard(b);
-                          }}
-                        />
-                      ))}
-                    </>
-                  )}
-                </BoardDropdown>
+                <BoardTooltip content="选择目标看板新建卡片">
+                  <BoardDropdown
+                    ariaLabel="选择目标看板新建卡片"
+                    triggerClassName="rounded-l-none! rounded-r-[7px]!"
+                    width={186}
+                    align="right"
+                    trigger={
+                      <span className="inline-flex h-[28px] w-[24px] items-center justify-center rounded-r-[7px] bg-[var(--accent)] text-white border-l border-white/20 hover:brightness-105 cursor-pointer">
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </span>
+                    }
+                  >
+                    {(close) => (
+                      <>
+                        <div className="px-2 py-1 text-[11px] text-[var(--text-secondary)]">
+                          目标看板
+                        </div>
+                        {store.boards.map((b) => (
+                          <PanelRow
+                            key={b.id}
+                            title={b.name}
+                            icon={<BoardKindIcon kind={b.kind} className="h-3.5 w-3.5" />}
+                            selected={b.id === defaultBoard?.id}
+                            onClick={() => {
+                              close();
+                              createCardInBoard(b);
+                            }}
+                          />
+                        ))}
+                      </>
+                    )}
+                  </BoardDropdown>
+                </BoardTooltip>
               )}
             </div>
           </div>
@@ -600,7 +563,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                 className="text-[26px] font-bold tabular-nums leading-none tracking-tight"
                 style={{ color: riskColor }}
               >
-                {riskCount}
+                <AnimatedNumber value={riskCount} />
               </span>
               <span className="text-[12px] text-[var(--text-secondary)]">
                 {riskCount > 0 ? "项待处置" : "交期正常"}
@@ -614,7 +577,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     : "bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]"
                 }`}
               >
-                逾期 {home.kpis.overdueCount}
+                逾期 <AnimatedNumber value={home.kpis.overdueCount} />
               </span>
               <span
                 className={`rounded-full px-2 py-0.5 font-medium ${
@@ -623,10 +586,10 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     : "bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]"
                 }`}
               >
-                今日 {home.kpis.dueTodayCount}
+                今日 <AnimatedNumber value={home.kpis.dueTodayCount} />
               </span>
               <span className="text-[var(--text-secondary)] pl-0.5">
-                {upcomingDays} 天内 {home.kpis.upcomingCount}
+                {upcomingDays} 天内 <AnimatedNumber value={home.kpis.upcomingCount} />
               </span>
             </div>
           </KpiCard>
@@ -643,7 +606,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
           >
             <div className="flex items-baseline gap-2">
               <span className="text-[26px] font-bold tabular-nums leading-none tracking-tight">
-                {home.kpis.activeIncompleteCards}
+                <AnimatedNumber value={home.kpis.activeIncompleteCards} />
               </span>
               <span className="text-[12px] text-[var(--text-secondary)]">张</span>
             </div>
@@ -655,11 +618,11 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     : ""
                 }
               >
-                高优先级 {home.kpis.urgentOrHighCards}
+                高优先级 <AnimatedNumber value={home.kpis.urgentOrHighCards} />
               </span>
               <span className="text-[var(--text-tertiary)]">·</span>
               <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                近 7 天完成 {home.kpis.completedLast7Days}
+                近 7 天完成 <AnimatedNumber value={home.kpis.completedLast7Days} />
               </span>
             </div>
           </KpiCard>
@@ -689,24 +652,24 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                   strokeWidth={5}
                 />
                 <span className="absolute text-[10.5px] font-bold tabular-nums text-[var(--text-primary)]">
-                  {orderPercent(home.kpis.totalShipped, home.kpis.totalOrdered)}
+                  <AnimatedPercent value={home.kpis.totalShipped} total={home.kpis.totalOrdered} />
                 </span>
               </div>
               <div className="min-w-0 flex-1 flex flex-col gap-1">
                 <div className="flex items-baseline gap-1.5">
                   <span className="text-[22px] font-bold tabular-nums leading-none">
-                    {home.kpis.activeOrdersCount}
+                    <AnimatedNumber value={home.kpis.activeOrdersCount} />
                   </span>
                   <span className="text-[12px] text-[var(--text-secondary)]">笔在制</span>
                 </div>
                 <div className="flex items-center gap-2 text-[11.5px] tabular-nums">
                   <span className="inline-flex items-center gap-1 text-blue-500 font-medium">
                     <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
-                    制作 {orderPercent(home.kpis.totalProduced, home.kpis.totalOrdered)}
+                    制作 <AnimatedPercent value={home.kpis.totalProduced} total={home.kpis.totalOrdered} />
                   </span>
                   <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    出货 {orderPercent(home.kpis.totalShipped, home.kpis.totalOrdered)}
+                    出货 <AnimatedPercent value={home.kpis.totalShipped} total={home.kpis.totalOrdered} />
                   </span>
                 </div>
               </div>
@@ -735,14 +698,14 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     : "text-[var(--text-primary)]"
                 }`}
               >
-                {formatQty(home.kpis.totalStock)}
+                <AnimatedQty value={home.kpis.totalStock} />
               </span>
               <span className="text-[12px] text-[var(--text-secondary)]">在库</span>
             </div>
             <div className="flex items-center justify-between text-[11.5px] tabular-nums text-[var(--text-secondary)]">
               <span>待产</span>
               <span className="font-semibold text-[var(--text-primary)]">
-                {formatQty(home.kpis.totalPendingProduction)}
+                <AnimatedQty value={home.kpis.totalPendingProduction} />
               </span>
             </div>
           </KpiCard>
@@ -973,7 +936,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
             <div className="flex items-center gap-2">
               <h2 className="text-[14.5px] font-semibold">看板总览</h2>
               <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)] rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5">
-                {home.boards.length} 个
+                <AnimatedNumber value={home.boards.length} /> 个
               </span>
             </div>
             <BoardButton
@@ -1009,7 +972,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
             <div className="flex items-center gap-2">
               <h2 className="text-[14.5px] font-semibold">量产订单</h2>
               <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)] rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5">
-                {home.orders.length} 笔
+                <AnimatedNumber value={home.orders.length} /> 笔
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1186,7 +1149,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                 <h2 className="text-[14px] font-semibold">跟进清单</h2>
               </div>
               <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)]">
-                {home.checklists.reduce((sum, g) => sum + g.unchecked.length, 0)} 项未完成
+                <AnimatedNumber value={home.checklists.reduce((sum, g) => sum + g.unchecked.length, 0)} /> 项未完成
               </span>
             </div>
 
@@ -1708,14 +1671,16 @@ function BoardSummaryCard({
         </div>
 
         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-          <button
-            type="button"
-            onClick={onQuickAdd}
-            title={`在「${board.name}」新建卡片`}
-            className="h-7 w-7 rounded-[7px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] opacity-70 group-hover:opacity-100 cursor-pointer transition-all"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+          <BoardTooltip content={`在「${board.name}」新建卡片`}>
+            <button
+              type="button"
+              onClick={onQuickAdd}
+              aria-label={`在「${board.name}」新建卡片`}
+              className="h-7 w-7 rounded-[7px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] opacity-70 group-hover:opacity-100 cursor-pointer transition-all"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </BoardTooltip>
         </div>
       </div>
 
@@ -1726,15 +1691,15 @@ function BoardSummaryCard({
             stages
               .filter((s) => s.count > 0)
               .map((s) => (
-                <div
-                  key={s.stage.id}
-                  title={`${s.stage.name}：${s.count} 张`}
-                  className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-300"
-                  style={{
-                    width: `${(s.count / totalActive) * 100}%`,
-                    background: s.color,
-                  }}
-                />
+                <BoardTooltip key={s.stage.id} content={`${s.stage.name}：${s.count} 张`}>
+                  <div
+                    className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-300"
+                    style={{
+                      width: `${(s.count / totalActive) * 100}%`,
+                      background: s.color,
+                    }}
+                  />
+                </BoardTooltip>
               ))
           ) : (
             <div className="h-full w-full bg-transparent" />

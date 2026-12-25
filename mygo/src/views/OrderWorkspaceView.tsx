@@ -1,3 +1,8 @@
+import { useSortableTable } from "../components/SortableTable";
+import { Command } from "cmdk";
+import { AnimatedNumber, AnimatedQty, AnimatedPercent } from "../components/AnimatedNumber";
+import { FileDropzone, SPREADSHEET_ACCEPT } from "../components/FileDropzone";
+import { BoardTooltip } from "../components/BoardTooltip";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -56,7 +61,6 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
   const [submittedID, setSubmittedID] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [headerPinned, setHeaderPinned] = useState(false);
-  const [dropTargeted, setDropTargeted] = useState(false);
 
   const lastSearchFocusTickRef = useRef(searchFocusTick);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -95,66 +99,75 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
       .sort((a, b) => rank(a) - rank(b));
   }, [order, search, shipping]);
 
+  const tableColumns = useMemo(() => {
+    const qtyOf = (item: OrderItem) => (shipping ? itemShipped(item) : item.produced);
+    return [
+      { id: "model", header: "型号 / 料号", accessorFn: (it: OrderItem) => [itemDisplayModel(it), itemDisplayCode(it)].join(" "), sortFn: "alphanumeric" as const },
+      { id: "size", header: "规格", accessorFn: itemDisplaySize, sortFn: "alphanumeric" as const },
+      { id: "qty", header: shipping ? "已出货 / 订单" : "已制作 / 订单", accessorFn: qtyOf, sortFn: "basic" as const },
+      { id: "pending", header: shipping ? "欠货" : "待产", accessorFn: (it: OrderItem) => remainingQty(it.ordered, qtyOf(it)), sortFn: "basic" as const },
+      { id: "progress", header: "进度", accessorFn: (it: OrderItem) => (it.ordered ? qtyOf(it) / it.ordered : 0), sortFn: "basic" as const },
+      { id: "actions", header: shipping ? "在库 / 操作" : "操作", enableSorting: false },
+    ];
+  }, [shipping]);
+  const getItemRowId = useMemo(() => (it: OrderItem) => it.id, []);
+  const table = useSortableTable(filteredItems, tableColumns, getItemRowId);
+
   if (!order) {
     return (
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDropTargeted(true);
-        }}
-        onDragLeave={() => setDropTargeted(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDropTargeted(false);
-          const f = e.dataTransfer.files?.[0];
-          store.setOrderDialog({ kind: "upload", initialFile: f });
-        }}
+      <FileDropzone
+        accept={SPREADSHEET_ACCEPT}
+        noClick
+        onDropFiles={([file]) => { if (file) store.setOrderDialog({ kind: "upload", initialFile: file }); }}
+        onReject={(message) => store.showNotice(message, "warning")}
         className="flex-1 flex flex-col items-center justify-center p-6 gap-5 bg-[var(--bg-window)]"
       >
-        <div
-          style={{ boxShadow: "var(--shadow-panel)" }}
-          className={`w-full max-w-[440px] rounded-[12px] bg-[var(--bg-surface)] px-9 py-8 flex flex-col items-center text-center gap-3.5 border transition-colors ${
-            dropTargeted
-              ? "border-dashed border-[var(--accent)] bg-[var(--accent-soft)]/40"
-              : "border-[var(--hairline)]"
-          }`}
-        >
-          <div className="h-14 w-14 rounded-full bg-[var(--accent-soft)] flex items-center justify-center text-[var(--accent)]">
-            <ClipboardList className="h-6 w-6" />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <h2 className="text-[16px] font-semibold">
-              {dropTargeted ? "松开导入采购单" : "暂无在制订单"}
-            </h2>
-            <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-              导入 Excel / CSV 采购单，自动解析明细并追踪制作与出货进度
+        {({ isDragActive: dropTargeted, isDragReject }) => (<>
+          <div
+            style={{ boxShadow: "var(--shadow-panel)" }}
+            className={`w-full max-w-[440px] rounded-[12px] bg-[var(--bg-surface)] px-9 py-8 flex flex-col items-center text-center gap-3.5 border transition-colors ${
+              isDragReject ? "border-red-500" : dropTargeted
+                ? "border-dashed border-[var(--accent)] bg-[var(--accent-soft)]/40"
+                : "border-[var(--hairline)]"
+            }`}
+          >
+            <div className="h-14 w-14 rounded-full bg-[var(--accent-soft)] flex items-center justify-center text-[var(--accent)]">
+              <ClipboardList className="h-6 w-6" />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <h2 className="text-[16px] font-semibold">
+                {isDragReject ? "请拖入表格文件" : dropTargeted ? "松开导入采购单" : "暂无在制订单"}
+              </h2>
+              <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+                导入 Excel / CSV 采购单，自动解析明细并追踪制作与出货进度
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 pt-1">
+              <BoardButton primary onClick={() => store.setOrderDialog({ kind: "upload" })}>
+                <Download className="h-3.5 w-3.5" />
+                <span>导入订单</span>
+              </BoardButton>
+              <BoardButton onClick={() => store.setOrderDialog({ kind: "header", order: null })}>
+                手动新建订单
+              </BoardButton>
+            </div>
+            <p className="text-[11.5px] text-[var(--text-tertiary)]">
+              可将 .xlsx / .csv / .xls 文件拖入此处
             </p>
           </div>
-          <div className="flex items-center gap-2.5 pt-1">
-            <BoardButton primary onClick={() => store.setOrderDialog({ kind: "upload" })}>
-              <Download className="h-3.5 w-3.5" />
-              <span>导入订单</span>
-            </BoardButton>
-            <BoardButton onClick={() => store.setOrderDialog({ kind: "header", order: null })}>
-              手动新建订单
-            </BoardButton>
-          </div>
-          <p className="text-[11.5px] text-[var(--text-tertiary)]">
-            可将 .xlsx / .csv / .xls 文件拖入此处
-          </p>
-        </div>
 
-        {store.archivedOrders.length > 0 && (
-          <button
-            type="button"
-            onClick={() => store.setOrderDialog({ kind: "archive" })}
-            className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--accent)] hover:underline cursor-pointer"
-          >
-            <Archive className="h-3.5 w-3.5" />
-            <span>查看已归档订单 ({store.archivedOrders.length})</span>
-          </button>
-        )}
-      </div>
+          {store.archivedOrders.length > 0 && (
+            <button
+              type="button"
+              onClick={() => store.setOrderDialog({ kind: "archive" })}
+              className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              <span>查看已归档订单 ({store.archivedOrders.length})</span>
+            </button>
+          )}
+        </>)}
+      </FileDropzone>
     );
   }
 
@@ -213,14 +226,16 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
             <h2 className="text-[16px] font-bold truncate tabular-nums" title={order.po}>
               {order.po}
             </h2>
-            <button
-              type="button"
-              onClick={() => store.setOrderDialog({ kind: "header", order })}
-              className="inline-flex items-center gap-1 rounded-[6px] bg-blue-500/8 hover:bg-blue-500/16 px-2 py-0.5 text-[12px] font-medium text-blue-500 cursor-pointer transition-colors shrink-0"
-            >
-              <Pencil className="h-3 w-3" />
-              <span>编辑</span>
-            </button>
+            <BoardTooltip content="编辑订单信息">
+              <button
+                type="button"
+                onClick={() => store.setOrderDialog({ kind: "header", order })}
+                className="inline-flex items-center gap-1 rounded-[6px] bg-blue-500/8 hover:bg-blue-500/16 px-2 py-0.5 text-[12px] font-medium text-blue-500 cursor-pointer transition-colors shrink-0"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>编辑</span>
+              </button>
+            </BoardTooltip>
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap text-[12px]">
@@ -236,7 +251,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
               <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
               <span className="text-[var(--text-secondary)]">制作</span>
               <span className="font-semibold tabular-nums">
-                {orderPercent(metrics.produced, metrics.total)}
+                <AnimatedPercent value={metrics.produced} total={metrics.total} />
               </span>
             </span>
             <span className="text-[var(--text-tertiary)]">·</span>
@@ -247,7 +262,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
               />
               <span className="text-[var(--text-secondary)]">出货</span>
               <span className="font-semibold tabular-nums">
-                {orderPercent(metrics.shipped, metrics.total)}
+                <AnimatedPercent value={metrics.shipped} total={metrics.total} />
               </span>
             </span>
           </div>
@@ -266,52 +281,53 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
           )}
         </div>
 
-        <BoardDropdown
-          ariaLabel="订单更多操作"
-          title="订单更多操作"
-          width={184}
-          align="right"
-          trigger={
-            <span className="h-7 w-7 flex items-center justify-center rounded-[7px] bg-[var(--bg-surface-subtle)]">
-              <MoreHorizontal className="h-4 w-4" />
-            </span>
-          }
-        >
-          {(close) => (
-            <>
-              <PanelRow
-                title="编辑订单信息"
-                icon={<Pencil className="h-3.5 w-3.5" />}
-                onClick={() => {
-                  close();
-                  store.setOrderDialog({ kind: "header", order });
-                }}
-              />
-              <PanelRow
-                title={
-                  store.archivedOrders.length === 0
-                    ? "订单归档库"
-                    : `订单归档库 (${store.archivedOrders.length})`
-                }
-                icon={<Archive className="h-3.5 w-3.5" />}
-                onClick={() => {
-                  close();
-                  store.setOrderDialog({ kind: "archive" });
-                }}
-              />
-              <div className="h-[1px] bg-[var(--hairline)] my-0.5" />
-              <PanelRow
-                title="归档本单"
-                icon={<Archive className="h-3.5 w-3.5" />}
-                tint="#f97316"
-                onClick={() => {
-                  close();
-                  void store.archiveOrder(order, false);
-                }}
-              />
-            </>
-          )}
-        </BoardDropdown>
+        <BoardTooltip content="订单更多操作">
+          <BoardDropdown
+            ariaLabel="订单更多操作"
+            width={184}
+            align="right"
+            trigger={
+              <span className="h-7 w-7 flex items-center justify-center rounded-[7px] bg-[var(--bg-surface-subtle)]">
+                <MoreHorizontal className="h-4 w-4" />
+              </span>
+            }
+          >
+            {(close) => (
+              <>
+                <PanelRow
+                  title="编辑订单信息"
+                  icon={<Pencil className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    close();
+                    store.setOrderDialog({ kind: "header", order });
+                  }}
+                />
+                <PanelRow
+                  title={
+                    store.archivedOrders.length === 0
+                      ? "订单归档库"
+                      : `订单归档库 (${store.archivedOrders.length})`
+                  }
+                  icon={<Archive className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    close();
+                    store.setOrderDialog({ kind: "archive" });
+                  }}
+                />
+                <div className="h-[1px] bg-[var(--hairline)] my-0.5" />
+                <PanelRow
+                  title="归档本单"
+                  icon={<Archive className="h-3.5 w-3.5" />}
+                  tint="#f97316"
+                  onClick={() => {
+                    close();
+                    void store.archiveOrder(order, false);
+                  }}
+                />
+              </>
+            )}
+          </BoardDropdown>
+        </BoardTooltip>
       </div>
 
       {/* Main Scroll Area */}
@@ -395,7 +411,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <BoardButton
                     size="sm"
                     primary={order.items.length === 0}
@@ -447,12 +463,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
               {/* Column Header Row */}
               <div ref={columnHeaderRef} className="overflow-hidden">
                 <div className={`${detailGrid} h-[32px] text-[11.5px] font-medium text-[var(--text-secondary)] bg-black/[0.022] dark:bg-white/[0.025] border-b border-[var(--hairline)]`}>
-                  <div>型号 / 料号</div>
-                  <div>规格</div>
-                  <div>{shipping ? "已出货 / 订单" : "已制作 / 订单"}</div>
-                  <div>{shipping ? "欠货" : "待产"}</div>
-                  <div>进度</div>
-                  <div className="text-right">{shipping ? "在库 / 操作" : "操作"}</div>
+                  {table.headers}
                 </div>
               </div>
             </div>
@@ -480,7 +491,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                   )}
                 </div>
               ) : (
-                filteredItems.map((item, idx) => {
+                table.rows.map(({ original: item }, idx) => {
                   const qty = shipping ? itemShipped(item) : item.produced;
                   const completed = isQtyFulfilled(qty, item.ordered);
                   const remaining = remainingQty(item.ordered, qty);
@@ -612,13 +623,14 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
 
 function MetadataChip({ label, value }: { label: string; value: string }) {
   return (
-    <span
-      title={value}
-      className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface-subtle)] px-2 py-0.5 max-w-[180px]"
-    >
-      <span className="text-[var(--text-secondary)] shrink-0">{label} ·</span>
-      <span className="truncate">{value}</span>
-    </span>
+    <BoardTooltip content={`${label} · ${value}`}>
+      <span
+        className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface-subtle)] px-2 py-0.5 max-w-[180px]"
+      >
+        <span className="text-[var(--text-secondary)] shrink-0">{label} ·</span>
+        <span className="truncate">{value}</span>
+      </span>
+    </BoardTooltip>
   );
 }
 
@@ -649,7 +661,7 @@ function ProgressSummaryCard({
           className="absolute text-[14px] font-bold tabular-nums"
           style={{ color }}
         >
-          {orderPercent(value, total)}
+          <AnimatedPercent value={value} total={total} />
         </span>
       </div>
 
@@ -657,18 +669,18 @@ function ProgressSummaryCard({
         <div className="flex items-center gap-2">
           <span className="text-[13.5px] font-semibold">{shipping ? "出货进度" : "制作进度"}</span>
           <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">
-            {doneCount}/{order.items.length} 项{shipping ? "出齐" : "完成"}
+            <AnimatedNumber value={doneCount} />/<AnimatedNumber value={order.items.length} /> 项{shipping ? "出齐" : "完成"}
           </span>
         </div>
 
         <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-[12px]">
           <span className="text-[var(--text-secondary)]">{shipping ? "已出货" : "已制作"}</span>
           <span className="text-right font-semibold tabular-nums" style={{ color }}>
-            {formatQty(value)}
+            <AnimatedQty value={value} />
           </span>
           <span className="text-[var(--text-secondary)]">{shipping ? "欠货" : "待产"}</span>
           <span className="text-right font-semibold tabular-nums">
-            {formatQty(remainingQty(total, value))}
+            <AnimatedQty value={remainingQty(total, value)} />
           </span>
           {shipping ? (
             <>
@@ -678,14 +690,14 @@ function ProgressSummaryCard({
                   hasPositiveQty(stock) ? "text-orange-500" : "text-[var(--text-secondary)]"
                 }`}
               >
-                {formatQty(stock)}
+                <AnimatedQty value={stock} />
               </span>
             </>
           ) : (
             <>
               <span className="text-[var(--text-secondary)]">订单</span>
               <span className="text-right font-semibold tabular-nums text-[var(--text-secondary)]">
-                {formatQty(total)}
+                <AnimatedQty value={total} />
               </span>
             </>
           )}
@@ -749,15 +761,15 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
       }
     >
       {(close) => (
-        <div className="flex flex-col gap-2 p-1">
-          <input
+        <Command shouldFilter={false} loop label="关联量产卡片" className="flex flex-col gap-2 p-1">
+          <Command.Input
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onValueChange={setQuery}
             placeholder="搜索标题、客户或品牌"
             className="h-[29px] rounded-[7px] bg-[var(--bg-surface-subtle)] px-2.5 text-[12.5px] outline-none"
           />
-          <div className="max-h-[210px] overflow-y-auto flex flex-col gap-1">
+          <Command.List className="max-h-[210px] overflow-y-auto flex flex-col gap-1">
             {filteredAvailable.length === 0 ? (
               <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">
                 {available.length === 0 ? "暂无可关联卡片" : "未找到匹配卡片"}
@@ -766,26 +778,26 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
               filteredAvailable.map((c) => {
                 const stName = store.data.stages.find((s) => s.id === c.stageID)?.name ?? "未知阶段";
                 return (
-                  <button
+                  <Command.Item
                     key={c.id}
-                    type="button"
-                    onClick={() => {
+                    value={c.id}
+                    onSelect={() => {
                       close();
                       setQuery("");
                       void store.linkCardToOrder(c.id, order.id, false);
                     }}
-                    className="rounded-[7px] px-2.5 py-1.5 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="data-[selected=true]:bg-[var(--accent-soft)] data-[selected=true]:ring-1 data-[selected=true]:ring-inset data-[selected=true]:ring-[var(--accent)]/40 rounded-[7px] px-2.5 py-1.5 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   >
                     <div className="text-[12.5px] font-medium truncate">{c.title}</div>
                     <div className="text-[11px] text-[var(--text-secondary)] truncate">
                       {[c.client || "未指定客户", c.brand || "未指定品牌", stName].join(" · ")}
                     </div>
-                  </button>
+                  </Command.Item>
                 );
               })
             )}
-          </div>
-        </div>
+          </Command.List>
+        </Command>
       )}
     </BoardDropdown>
   );
@@ -831,14 +843,16 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
                 <ArrowUpRight className="h-3 w-3 text-[var(--accent)] shrink-0" />
                 <span className="text-[12px] font-medium truncate">{c.title}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => void store.linkCardToOrder(c.id, order.id, true)}
-                title="移除关联"
-                className="opacity-45 group-hover:opacity-100 focus-visible:opacity-100 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer transition-opacity"
-              >
-                <X className="h-3 w-3" />
-              </button>
+              <BoardTooltip content="移除关联">
+                <button
+                  type="button"
+                  onClick={() => void store.linkCardToOrder(c.id, order.id, true)}
+                  aria-label="移除关联"
+                  className="opacity-45 group-hover:opacity-100 focus-visible:opacity-100 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer transition-opacity"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </BoardTooltip>
             </div>
           ))}
 
@@ -960,14 +974,16 @@ function QuickProductionBar({
           确认
         </BoardButton>
 
-        <button
-          type="button"
-          onClick={onClose}
-          title="收起"
-          className="h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <BoardTooltip content="收起">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="收起"
+            className="h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </BoardTooltip>
       </div>
       {error && (value !== "" || submitted) && (
         <span className="text-[11.5px] text-red-500 pr-24">{error}</span>
@@ -1021,14 +1037,16 @@ export function OrderSpecCell({
   );
   if (onConfirmMissingSize) {
     return (
-      <button
-        type="button"
-        onClick={onConfirmMissingSize}
-        title="未识别尺码或规格，点击补充或设为全段共用"
-        className="cursor-pointer hover:brightness-95"
-      >
-        {badge}
-      </button>
+      <BoardTooltip content="未识别尺码或规格，点击补充或设为全段共用">
+        <button
+          type="button"
+          onClick={onConfirmMissingSize}
+          aria-label="未识别尺码或规格，点击补充或设为全段共用"
+          className="cursor-pointer hover:brightness-95"
+        >
+          {badge}
+        </button>
+      </BoardTooltip>
     );
   }
   return badge;

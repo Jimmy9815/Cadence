@@ -525,7 +525,7 @@ func (d *DB) saveStageLocked(s domain.Stage) error {
 		}
 	}
 	_, err := d.exec(`INSERT INTO columns VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-		name=excluded.name,is_done_column=excluded.is_done_column`,
+		name=excluded.name,sort_order=excluded.sort_order,is_done_column=excluded.is_done_column`,
 		s.ID, s.BoardID, trimmed, s.Order, boolToInt(s.Done))
 	if err != nil {
 		return domain.Err(err.Error())

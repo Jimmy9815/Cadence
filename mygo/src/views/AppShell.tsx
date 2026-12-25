@@ -1,5 +1,8 @@
+import { Toaster } from "sonner";
+import { BoardTooltip, TooltipProvider } from "../components/BoardTooltip";
+import { CommandPalette } from "../components/CommandPalette";
 import React, { useEffect, useState } from "react";
-import { Cloud, PanelLeftOpen, Plus, X } from "lucide-react";
+import { Cloud, PanelLeftOpen, Plus } from "lucide-react";
 import { activeTransportMode } from "../api/client";
 import { useStore, type NamingState } from "../state/store";
 import { SidebarView } from "./SidebarView";
@@ -20,12 +23,16 @@ import {
 import { exceedsLimit, isMacPlatform, newEmptyCard, newUUID, TEXT_LIMITS } from "../utils/format";
 
 export function AppShell() {
+  return <TooltipProvider><Workspace /></TooltipProvider>;
+}
+
+function Workspace() {
   const store = useStore();
   const [homeSearchTick, setHomeSearchTick] = useState(0);
   const [boardSearchTick, setBoardSearchTick] = useState(0);
   const [orderSearchTick, setOrderSearchTick] = useState(0);
 
-  const showingDialog = Boolean(
+  const otherDialog = Boolean(
     store.editorCard ||
       store.namingDialog ||
       store.archiveDialog ||
@@ -35,6 +42,8 @@ export function AppShell() {
       store.confirmState ||
       store.error
   );
+
+  const showingDialog = otherDialog || store.commandPaletteOpen;
 
   useEffect(() => {
     if (store.archiveDialog && (store.showingSettings || store.section !== "boards")) {
@@ -48,6 +57,13 @@ export function AppShell() {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
+
+      if (key === "k" && !e.altKey && !e.shiftKey && !otherDialog &&
+          !document.querySelector('[aria-modal="true"]:not([data-command-palette])')) {
+        e.preventDefault();
+        if (!e.repeat) store.setCommandPaletteOpen(!store.commandPaletteOpen);
+        return;
+      }
 
       // Opt+Cmd+S: toggle sidebar
       if (e.altKey && key === "s" && !showingDialog) {
@@ -101,7 +117,7 @@ export function AppShell() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showingDialog, store]);
+  }, [showingDialog, otherDialog, store]);
 
   const workspaceTitle = store.showingSettings
     ? "设置"
@@ -132,14 +148,16 @@ export function AppShell() {
           }}
         >
           {!store.sidebarVisible && (
-            <button
-              type="button"
-              onClick={store.toggleSidebar}
-              title={isMacPlatform(store.desktopInfo.os) ? "展开侧边栏 (⌥⌘S)" : "展开侧边栏 (Ctrl+Alt+S)"}
-              className="titlebar-no-drag h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            >
-              <PanelLeftOpen className="h-3.5 w-3.5" />
-            </button>
+            <BoardTooltip content={isMacPlatform(store.desktopInfo.os) ? "展开侧边栏 (⌥⌘S)" : "展开侧边栏 (Ctrl+Alt+S)"}>
+              <button
+                type="button"
+                onClick={store.toggleSidebar}
+                aria-label={isMacPlatform(store.desktopInfo.os) ? "展开侧边栏 (⌥⌘S)" : "展开侧边栏 (Ctrl+Alt+S)"}
+                className="titlebar-no-drag h-6 w-6 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              </button>
+            </BoardTooltip>
           )}
           {(!store.sidebarVisible || store.showingSettings) && (
             <span className="text-[13px] font-semibold truncate">{workspaceTitle}</span>
@@ -229,19 +247,14 @@ export function AppShell() {
         />
       )}
 
-      {/* Subtle Toast Notice */}
-      {store.notice && (
-        <div className="fixed bottom-5 right-5 z-[220] flex items-center gap-2 rounded-[10px] bg-[var(--bg-panel)] border border-[var(--hairline-strong)] px-3.5 py-2 text-[12.5px] shadow-lg">
-          <span>{store.notice}</span>
-          <button
-            type="button"
-            onClick={() => store.showNotice("")}
-            className="text-[var(--text-secondary)] cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+      <CommandPalette />
+      <Toaster
+        position="bottom-right"
+        theme={store.resolvedTheme}
+        closeButton
+        duration={3000}
+        toastOptions={{ className: "cadence-toast", style: { boxShadow: "var(--shadow-dropdown)" } }}
+      />
     </div>
   );
 }

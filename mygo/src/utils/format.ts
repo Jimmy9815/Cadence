@@ -55,7 +55,7 @@ export function newUUID(): string {
 
 const isoDayOnlyRe = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-function parseDateValue(value: string): Date {
+export function parseDateValue(value: string): Date {
   const m = isoDayOnlyRe.exec(value.trim());
   if (m) {
     return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);

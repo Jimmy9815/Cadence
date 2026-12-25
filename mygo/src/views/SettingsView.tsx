@@ -1,3 +1,6 @@
+import type { Stage } from "../api/client";
+import { SortableList, SortableRow } from "../components/SortableList";
+import { BoardTooltip } from "../components/BoardTooltip";
 import React, { useEffect, useState } from "react";
 import {
   Bell,
@@ -247,6 +250,20 @@ export function SettingsView() {
     store.boards.find((b) => b.id === store.settingsBoardID) ??
     store.boards.find((b) => b.id === store.selectedBoardID) ??
     store.boards[0];
+
+  const [pendingStages, setPendingStages] = useState<Stage[] | null>(null);
+  const stages = pendingStages && pendingStages[0]?.boardID === activeBoard?.id
+    ? pendingStages
+    : store.data.stages.filter((st) => st.boardID === activeBoard?.id).sort((a, b) => a.order - b.order);
+  const reorder = async (nextStages: Stage[]) => {
+    if (!activeBoard || pendingStages) return;
+    setPendingStages(nextStages);
+    try {
+      if (await store.reorderStages(activeBoard.id, nextStages)) store.showNotice("已更新阶段顺序");
+    } finally {
+      setPendingStages(null);
+    }
+  };
 
   const transport = activeTransportMode();
 
@@ -608,13 +625,16 @@ export function SettingsView() {
                           }}
                           placeholder="输入新 Key"
                         />
-                        <button
-                          type="button"
-                          onClick={() => setRevealKey((v) => !v)}
-                          className="h-7 w-7 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                        >
-                          {revealKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                        </button>
+                        <BoardTooltip content={revealKey ? "隐藏 API Key" : "显示 API Key"}>
+                          <button
+                            type="button"
+                            aria-label={revealKey ? "隐藏 API Key" : "显示 API Key"}
+                            onClick={() => setRevealKey((v) => !v)}
+                            className="h-7 w-7 flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                          >
+                            {revealKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </BoardTooltip>
                       </div>
                       <div className="flex items-center gap-2">
                         <BoardButton
@@ -750,7 +770,7 @@ export function SettingsView() {
             <>
               <SectionCard
                 title="阶段管理"
-                subtitle="管理各看板阶段，支持新增、重命名与删除空阶段"
+                subtitle="管理各看板阶段，支持拖拽排序、新增、重命名与删除空阶段"
               >
                 <div className="flex items-center justify-between gap-2">
                   <BoardDropdown
@@ -785,15 +805,14 @@ export function SettingsView() {
                   </BoardButton>
                 </div>
 
-                {store.data.stages
-                  .filter((st) => st.boardID === activeBoard.id)
-                  .map((stage, idx, arr) => {
+                <SortableList items={stages} onReorder={reorder}>
+                  {stages.map((stage, idx, arr) => {
                     const count = store.data.cards.filter((c) => c.stageID === stage.id).length;
                     const protectedDone = store.isOnlyDoneStage(stage);
                     return (
                       <React.Fragment key={stage.id}>
                         <RowDivider />
-                        <div className="flex items-center gap-2 min-h-[28px]">
+                        <SortableRow id={stage.id} label={stage.name} disabled={!!pendingStages}>
                           <span
                             className="h-[7px] w-[7px] rounded-full shrink-0"
                             style={{ background: stageColor(stage, idx) }}
@@ -801,22 +820,23 @@ export function SettingsView() {
                           <span className="text-[13px] font-medium truncate">{stage.name}</span>
                           {stage.done && <Badge tone="green">完成阶段</Badge>}
                           <div className="flex-1" />
-                          <span
-                            className="text-[12px] tabular-nums text-[var(--text-secondary)]"
-                            title="含归档卡片"
-                          >
-                            {count} 张
-                          </span>
-                          <span title={protectedDone ? "至少保留一个完成阶段" : undefined}>
+                          <BoardTooltip content="含归档卡片">
+                            <span
+                              className="text-[12px] tabular-nums text-[var(--text-secondary)]"
+                            >
+                              {count} 张
+                            </span>
+                          </BoardTooltip>
+                          <BoardTooltip content={protectedDone ? "至少保留一个完成阶段" : stage.done ? "取消完成" : "设为完成"}>
                             <BoardButton
                               size="xs"
-                              disabled={protectedDone}
+                              disabled={!!pendingStages || protectedDone}
                               aria-description={protectedDone ? "至少保留一个完成阶段" : undefined}
                               onClick={() => void store.saveStage({ ...stage, done: !stage.done })}
                             >
                               {stage.done ? "取消完成" : "设为完成"}
                             </BoardButton>
-                          </span>
+                          </BoardTooltip>
                           <BoardButton
                             size="xs"
                             onClick={() =>
@@ -829,23 +849,25 @@ export function SettingsView() {
                           >
                             重命名
                           </BoardButton>
-                          <BoardButton
-                            size="xs"
-                            danger
-                            disabled={protectedDone || count > 0 || arr.length <= 1}
-                            title={
+                          <BoardTooltip content={
                               protectedDone
                                 ? "至少保留一个完成阶段"
                                 : "仅可删除无卡片阶段，且至少保留一个阶段"
-                            }
-                            onClick={() => void store.deleteStage(stage)}
-                          >
-                            删除
-                          </BoardButton>
-                        </div>
+                            }>
+                            <BoardButton
+                              size="xs"
+                              danger
+                              disabled={!!pendingStages || protectedDone || count > 0 || arr.length <= 1}
+                              onClick={() => void store.deleteStage(stage)}
+                            >
+                              删除
+                            </BoardButton>
+                          </BoardTooltip>
+                        </SortableRow>
                       </React.Fragment>
                     );
                   })}
+                </SortableList>
               </SectionCard>
 
               <SectionCard

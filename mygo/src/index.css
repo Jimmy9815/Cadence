@@ -117,3 +117,73 @@ select option {
   background-color: var(--bg-panel);
   color: var(--text-primary);
 }
+
+.cadence-cmdk [cmdk-item] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  min-height: 32px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 13px;
+  outline: none;
+}
+.cadence-cmdk [cmdk-item][data-selected="true"] {
+  background: var(--bg-surface-hover);
+}
+.cadence-cmdk [cmdk-group-heading] {
+  padding: 9px 9px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.cadence-cmdk [cmdk-empty] {
+  padding: 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.cadence-cmdk [cmdk-item] small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.rdp-cadence button {
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+.rdp-cadence nav button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+}
+.rdp-cadence button:hover { background: var(--bg-surface-hover); }
+.rdp-cadence .outside { color: var(--text-tertiary); }
+.rdp-cadence .today button {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.rdp-cadence .chosen button {
+  background: var(--accent);
+  color: white;
+  font-weight: 600;
+}
+
+[data-sonner-toaster][data-sonner-theme] {
+  --normal-bg: var(--bg-panel);
+  --normal-border: var(--hairline-strong);
+  --normal-text: var(--text-primary);
+  font-family: inherit;
+}
+[data-sonner-toaster] [data-sonner-toast].cadence-toast {
+  border-radius: 11px;
+  padding: 11px 15px;
+  font-size: 12.5px;
+}
