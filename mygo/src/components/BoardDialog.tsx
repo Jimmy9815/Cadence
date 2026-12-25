@@ -56,6 +56,8 @@ export function BoardDialog({
         onMouseDown={requestClose}
       >
         <div
+          role="dialog"
+          aria-modal="true"
           onMouseDown={(e) => e.stopPropagation()}
           style={{ boxShadow: "var(--shadow-dialog)" }}
           className={`max-h-[90vh] max-w-[95vw] overflow-hidden rounded-[14px] bg-[var(--bg-panel)] border border-[var(--hairline-strong)] flex flex-col ${widthClass}`}

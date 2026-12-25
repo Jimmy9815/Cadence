@@ -334,6 +334,8 @@ export function ConfirmModal({
       onMouseDown={() => onResolve("cancel")}
     >
       <div
+        role="alertdialog"
+        aria-modal="true"
         className="w-[380px] max-w-[92vw] rounded-[14px] bg-[var(--bg-panel)] p-5 border border-[var(--hairline-strong)]"
         style={{ boxShadow: "var(--shadow-dialog)" }}
         onMouseDown={(e) => e.stopPropagation()}
