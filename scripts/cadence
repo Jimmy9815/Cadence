@@ -1,4 +1,8 @@
 #!/bin/bash
 set -eu
 dir=$(cd "$(dirname "$0")" && pwd)
+if [[ "${1:-}" == "mcp" ]]; then
+    shift
+    exec "$dir/Cadence.app/Contents/MacOS/Cadence" mcp "$@"
+fi
 exec "$dir/Cadence.app/Contents/MacOS/Cadence" cli "$@"

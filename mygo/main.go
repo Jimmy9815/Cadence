@@ -19,6 +19,7 @@ import (
 	"cadence/internal/api"
 	"cadence/internal/cli"
 	"cadence/internal/domain"
+	"cadence/internal/mcp"
 	"cadence/internal/prefs"
 	"cadence/internal/service"
 	"cadence/internal/store"
@@ -521,6 +522,11 @@ func main() {
 		switch strings.ToLower(os.Args[1]) {
 		case "cli":
 			cli.RunOS(os.Args[2:])
+			return
+		case "mcp":
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			os.Exit(mcp.RunCLI(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 			return
 		case "serve":
 			runHTTPServer(os.Args[2:])
