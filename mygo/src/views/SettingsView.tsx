@@ -107,7 +107,9 @@ export function SettingsView() {
 
   useEffect(() => {
     setOpenAtLogin(store.desktopInfo.openAtLogin);
-  }, [store.desktopInfo.openAtLogin]);
+    setServerInput(getRemoteServerURL());
+    setTokenInput(getRemoteServerToken());
+  }, [store.desktopInfo.openAtLogin, store.desktopInfo.remoteURL]);
 
   useEffect(() => {
     setBaseURLDraft(store.preferences.deepSeekBaseURL);
@@ -430,6 +432,11 @@ export function SettingsView() {
                         onChange={(e) => setTokenInput(e.target.value)}
                         placeholder="访问令牌 Token（若服务端配置了 --token）"
                       />
+                    )}
+                    {store.desktopInfo.isDesktop && store.desktopInfo.secretsSecured && (
+                      <div className="text-[11.5px] text-[var(--text-secondary)]">
+                        访问令牌与 DeepSeek API Key 均通过系统钥匙串加密保存
+                      </div>
                     )}
                   </div>
                 </div>

@@ -27,6 +27,7 @@ import {
   type PreviewResult,
   type ProduceRequest,
   type ProductionOrder,
+  type RemoteConfig,
   type ResolvedKey,
   type RestoreBackupRequest,
   type SaveCardRequest,
@@ -80,6 +81,7 @@ export type {
   ProduceRequest,
   ProductionLog,
   ProductionOrder,
+  RemoteConfig,
   ResolvedKey,
   RestoreBackupRequest,
   SaveCardRequest,
@@ -168,7 +170,85 @@ export function isMyGoRuntime(): boolean {
   return isMyGo();
 }
 
+// On desktop (MyGo runtime), remote URL & token are persisted securely in Go prefs + OS Keychain,
+// kept only in memory on the frontend so plaintext tokens are never left in WebView localStorage.
+let desktopHydrated = false;
+let desktopRemoteURL = "";
+let desktopRemoteToken = "";
+
+function readLegacyStorage(key: string): string {
+  try {
+    return localStorage.getItem(key)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function clearLegacyRemoteStorage(): void {
+  try {
+    localStorage.removeItem(REMOTE_URL_KEY);
+    localStorage.removeItem(REMOTE_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Hydrates remote transport state on desktop from Go prefs + OS Keychain,
+ * performing a transparent one-time migration from legacy WebView localStorage if present.
+ */
+export async function hydrateDesktopTransport(): Promise<void> {
+  if (!isMyGoRuntime()) return;
+  try {
+    const cfg = await MyGoDesktop.getRemoteConfig();
+    if (cfg.url) {
+      desktopRemoteURL = cfg.url.trim().replace(/\/+$/, "");
+      desktopRemoteToken = cfg.token?.trim() ?? "";
+      desktopHydrated = true;
+      clearLegacyRemoteStorage();
+      return;
+    }
+    const legacyURL = readLegacyStorage(REMOTE_URL_KEY);
+    const legacyToken = readLegacyStorage(REMOTE_TOKEN_KEY);
+    if (legacyURL) {
+      try {
+        const migrated = await MyGoDesktop.configureRemote(legacyURL, legacyToken);
+        desktopRemoteURL = migrated.url.trim().replace(/\/+$/, "");
+        desktopRemoteToken = migrated.token?.trim() ?? "";
+        clearLegacyRemoteStorage();
+      } catch {
+        desktopRemoteURL = legacyURL.replace(/\/+$/, "");
+        desktopRemoteToken = legacyToken;
+      }
+    } else {
+      desktopRemoteURL = "";
+      desktopRemoteToken = "";
+    }
+    desktopHydrated = true;
+  } catch {
+    // Keep legacy fallback if desktop IPC is unavailable
+  }
+}
+
+export async function configureDesktopTransport(url: string, token: string): Promise<void> {
+  const cleanURL = url.trim().replace(/\/+$/, "");
+  const cleanToken = token.trim();
+  if (isMyGoRuntime()) {
+    const saved = await MyGoDesktop.configureRemote(cleanURL, cleanToken);
+    desktopRemoteURL = saved.url.trim().replace(/\/+$/, "");
+    desktopRemoteToken = saved.token?.trim() ?? "";
+    desktopHydrated = true;
+    clearLegacyRemoteStorage();
+    return;
+  }
+  setRemoteServerURL(cleanURL);
+  setRemoteServerToken(cleanToken);
+}
+
 export function getRemoteServerURL(): string {
+  if (isMyGoRuntime() && desktopHydrated) {
+    return desktopRemoteURL;
+  }
   try {
     const saved = localStorage.getItem(REMOTE_URL_KEY)?.trim() ?? "";
     if (saved) return saved.replace(/\/+$/, "");
@@ -181,6 +261,12 @@ export function getRemoteServerURL(): string {
 
 export function setRemoteServerURL(url: string): void {
   const clean = url.trim().replace(/\/+$/, "");
+  if (isMyGoRuntime()) {
+    desktopRemoteURL = clean;
+    desktopHydrated = true;
+    clearLegacyRemoteStorage();
+    return;
+  }
   try {
     if (clean) localStorage.setItem(REMOTE_URL_KEY, clean);
     else localStorage.removeItem(REMOTE_URL_KEY);
@@ -190,6 +276,9 @@ export function setRemoteServerURL(url: string): void {
 }
 
 export function getRemoteServerToken(): string {
+  if (isMyGoRuntime() && desktopHydrated) {
+    return desktopRemoteToken;
+  }
   try {
     return localStorage.getItem(REMOTE_TOKEN_KEY)?.trim() ?? "";
   } catch {
@@ -199,6 +288,12 @@ export function getRemoteServerToken(): string {
 
 export function setRemoteServerToken(token: string): void {
   const clean = token.trim();
+  if (isMyGoRuntime()) {
+    desktopRemoteToken = clean;
+    desktopHydrated = true;
+    clearLegacyRemoteStorage();
+    return;
+  }
   try {
     if (clean) localStorage.setItem(REMOTE_TOKEN_KEY, clean);
     else localStorage.removeItem(REMOTE_TOKEN_KEY);
@@ -292,6 +387,9 @@ async function httpReq<T>(method: string, path: string, body?: unknown): Promise
         ? (data as { error: string }).error
         : null) || `请求失败 (${res.status})`;
     throw new Error(errMsg);
+  }
+  if (method !== "GET" && isMyGoRuntime()) {
+    void MyGoDesktop.notifyRemoteChanged().catch(() => {});
   }
   return data as T;
 }
@@ -540,6 +638,8 @@ export const desktopAPI = {
         hotkeyAvailable: false,
         openAtLogin: false,
         dbPath: getRemoteServerURL() || window.location.origin,
+        remoteURL: getRemoteServerURL(),
+        secretsSecured: false,
       };
     }
     return MyGoDesktop.info();
@@ -661,7 +761,12 @@ export function subscribeDataChanges(onChanged: () => void): () => void {
       const query = token ? `?token=${encodeURIComponent(token)}` : "";
       const es = new EventSource(`${apiBase()}/api/v1/events${query}`);
       es.addEventListener("ready", () => stopFallbackPolling());
-      es.addEventListener("changed", () => onChanged());
+      es.addEventListener("changed", () => {
+        onChanged();
+        if (isMyGoRuntime()) {
+          void MyGoDesktop.notifyRemoteChanged().catch(() => {});
+        }
+      });
       es.onerror = () => ensureFallbackPolling();
       cleanups.push(() => {
         stopFallbackPolling();

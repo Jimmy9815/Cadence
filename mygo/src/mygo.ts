@@ -132,6 +132,8 @@ export interface DesktopInfo {
   hotkeyAvailable: boolean;
   openAtLogin: boolean;
   dbPath: string;
+  remoteURL: string;
+  secretsSecured: boolean;
 }
 
 export interface DetectMappingRequest {
@@ -309,6 +311,14 @@ export interface ProductionOrder {
   links: CardOrderLink[];
 }
 
+/** RemoteConfig holds the persisted desktop remote connection state exposed to the frontend. */
+export interface RemoteConfig {
+  url: string;
+  token: string;
+  connected: boolean;
+  lastError?: string;
+}
+
 export interface ResolvedKey {
   source: KeySource;
   masked: string;
@@ -477,8 +487,11 @@ export const Cadence = {
 
 export const Desktop = {
   applyDesktopSettings: bind<[Preferences], DesktopInfo>("Desktop.ApplyDesktopSettings", (p: Preferences) => [p]),
+  configureRemote: bind<[string, string], RemoteConfig>("Desktop.ConfigureRemote", (url: string, token: string) => [url, token]),
   exportBackupDialog: bind<[], string>("Desktop.ExportBackupDialog", () => []),
+  getRemoteConfig: bind<[], RemoteConfig>("Desktop.GetRemoteConfig", () => []),
   info: bind<[], DesktopInfo>("Desktop.Info", () => []),
+  notifyRemoteChanged: bind<[], void>("Desktop.NotifyRemoteChanged", () => []),
   openExternal: bind<[string], void>("Desktop.OpenExternal", (url: string) => [url]),
   openPath: bind<[string], void>("Desktop.OpenPath", (path: string) => [path]),
   pickAttachments: bind<[boolean], PickedAttachment[]>("Desktop.PickAttachments", (directories: boolean) => [directories]),

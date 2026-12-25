@@ -1,9 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   cadenceAPI,
+  configureDesktopTransport,
   desktopAPI,
-  setRemoteServerToken,
-  setRemoteServerURL,
+  hydrateDesktopTransport,
   subscribeDataChanges,
   subscribeDesktopEvents,
   verifyServerConnection,
@@ -188,6 +188,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     hotkeyAvailable: false,
     openAtLogin: false,
     dbPath: "",
+    remoteURL: "",
+    secretsSecured: false,
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -305,6 +307,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       setLoading(true);
       try {
+        await hydrateDesktopTransport();
+        if (cancelled) return;
         const [snapRes, p, info] = await Promise.all([
           cadenceAPI.getSnapshot(),
           cadenceAPI.getPreferences(),
@@ -428,16 +432,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     async (serverURL: string, token = ""): Promise<boolean> => {
       const trimmed = serverURL.trim();
       if (!trimmed) {
-        setRemoteServerURL("");
-        setRemoteServerToken("");
-        setTransportTick((t) => t + 1);
-        showNotice("已切回本机模式");
-        return true;
+        try {
+          await configureDesktopTransport("", "");
+          setTransportTick((t) => t + 1);
+          showNotice("已切回本机模式");
+          return true;
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+          return false;
+        }
       }
       try {
         const verified = await verifyServerConnection(trimmed, token);
-        setRemoteServerURL(verified);
-        setRemoteServerToken(token);
+        await configureDesktopTransport(verified, token);
         setTransportTick((t) => t + 1);
         showNotice(`已连接线上服务：${verified}`);
         return true;

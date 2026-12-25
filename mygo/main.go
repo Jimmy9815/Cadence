@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -45,6 +44,8 @@ type DesktopInfo struct {
 	HotkeyAvailable bool   `json:"hotkeyAvailable"`
 	OpenAtLogin     bool   `json:"openAtLogin"`
 	DBPath          string `json:"dbPath"`
+	RemoteURL       string `json:"remoteURL"`
+	SecretsSecured  bool   `json:"secretsSecured"`
 }
 
 type PickedAttachment struct {
@@ -57,6 +58,7 @@ type PickedAttachment struct {
 
 type Desktop struct {
 	svc             *service.CadenceService
+	source          *DesktopDataSource
 	mu              sync.Mutex
 	trayMu          sync.Mutex
 	trayUpdating    bool
@@ -72,6 +74,10 @@ func (d *Desktop) Info() DesktopInfo {
 	d.mu.Lock()
 	hotkey := d.hotkeyAvailable
 	d.mu.Unlock()
+	remoteURL := ""
+	if d.source != nil {
+		remoteURL = d.source.Config().URL
+	}
 	return DesktopInfo{
 		OS:              runtime.GOOS,
 		Arch:            runtime.GOARCH,
@@ -80,7 +86,38 @@ func (d *Desktop) Info() DesktopInfo {
 		HotkeyAvailable: hotkey,
 		OpenAtLogin:     mygo.App.OpenAtLogin(),
 		DBPath:          d.svc.DB.Path(),
+		RemoteURL:       remoteURL,
+		SecretsSecured:  d.svc.Prefs.HasSecretStore(),
 	}
+}
+
+func (d *Desktop) GetRemoteConfig() RemoteConfig {
+	if d.source == nil {
+		return RemoteConfig{}
+	}
+	return d.source.Config()
+}
+
+func (d *Desktop) ConfigureRemote(url, token string) (RemoteConfig, error) {
+	if d.source == nil {
+		return RemoteConfig{}, domain.Err("数据源未初始化")
+	}
+	cfg, err := d.source.Configure(url, token)
+	if err != nil {
+		return cfg, err
+	}
+	go func() {
+		d.refreshTrayMenu()
+		d.checkDueReminders()
+	}()
+	return cfg, nil
+}
+
+func (d *Desktop) NotifyRemoteChanged() {
+	if d.source == nil || !d.source.IsRemote() {
+		return
+	}
+	go d.refreshTrayMenu()
 }
 
 func (d *Desktop) SetOpenAtLogin(enabled bool) (bool, error) {
@@ -306,29 +343,9 @@ func (d *Desktop) refreshTrayMenuOnce() {
 		return
 	}
 	p := d.svc.GetPreferences()
-	snap, err := d.svc.DB.Snapshot()
-	if err != nil {
-		return
-	}
-	doneStages := map[string]bool{}
-	for _, st := range snap.Stages {
-		if st.Done {
-			doneStages[st.ID] = true
-		}
-	}
-	now := time.Now()
-	var upcoming []domain.Card
-	for _, c := range snap.Cards {
-		if c.Archived || doneStages[c.StageID] || c.Due == nil {
-			continue
-		}
-		if domain.DaysLeft(*c.Due, now) <= p.MenuBarUpcomingDays {
-			upcoming = append(upcoming, c)
-		}
-	}
-	sort.Slice(upcoming, func(i, j int) bool {
-		return upcoming[i].Due.Before(*upcoming[j].Due)
-	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	snap, isRemote, err := d.source.ActiveSnapshot(ctx)
 
 	items := []*mygo.MenuItem{
 		{
@@ -339,36 +356,51 @@ func (d *Desktop) refreshTrayMenuOnce() {
 			},
 		},
 		mygo.Separator(),
-		{Label: fmt.Sprintf("临期提醒 · %d 天内（%d）", p.MenuBarUpcomingDays, len(upcoming)), Disabled: true},
 	}
-	if len(upcoming) == 0 {
-		items = append(items, &mygo.MenuItem{Label: "暂无临期事项", Disabled: true})
-	} else {
-		limit := len(upcoming)
-		if limit > 8 {
-			limit = 8
+
+	if err != nil {
+		label := "读取本机数据失败"
+		if isRemote {
+			label = "线上同步连接异常（点击打开查看）"
 		}
-		for _, c := range upcoming[:limit] {
-			cardID := c.ID
-			days := domain.DaysLeft(*c.Due, now)
-			badge := fmt.Sprintf("剩 %d 天", days)
-			if days < 0 {
-				badge = fmt.Sprintf("逾期 %d 天", -days)
-			} else if days == 0 {
-				badge = "今天到期"
+		items = append(items, &mygo.MenuItem{Label: label, Disabled: true})
+	} else {
+		now := time.Now()
+		upcoming := collectUpcomingCards(snap, p.MenuBarUpcomingDays, now)
+		header := fmt.Sprintf("临期提醒 · %d 天内（%d）", p.MenuBarUpcomingDays, len(upcoming))
+		if isRemote {
+			header = fmt.Sprintf("线上同步 · 临期提醒 · %d 天内（%d）", p.MenuBarUpcomingDays, len(upcoming))
+		}
+		items = append(items, &mygo.MenuItem{Label: header, Disabled: true})
+		if len(upcoming) == 0 {
+			items = append(items, &mygo.MenuItem{Label: "暂无临期事项", Disabled: true})
+		} else {
+			limit := len(upcoming)
+			if limit > 8 {
+				limit = 8
 			}
-			items = append(items, &mygo.MenuItem{
-				Label: c.Title,
-				Badge: badge,
-				Click: func(*mygo.MenuItem, *mygo.Window) {
-					if win != nil {
-						mygo.App.Show()
-						win.Show()
-						win.Focus()
-						_ = OpenCardEvent.Emit(win, cardID)
-					}
-				},
-			})
+			for _, c := range upcoming[:limit] {
+				cardID := c.ID
+				days := domain.DaysLeft(*c.Due, now)
+				badge := fmt.Sprintf("剩 %d 天", days)
+				if days < 0 {
+					badge = fmt.Sprintf("逾期 %d 天", -days)
+				} else if days == 0 {
+					badge = "今天到期"
+				}
+				items = append(items, &mygo.MenuItem{
+					Label: c.Title,
+					Badge: badge,
+					Click: func(*mygo.MenuItem, *mygo.Window) {
+						if win != nil {
+							mygo.App.Show()
+							win.Show()
+							win.Focus()
+							_ = OpenCardEvent.Emit(win, cardID)
+						}
+					},
+				})
+			}
 		}
 	}
 	items = append(items,
@@ -399,19 +431,16 @@ func (d *Desktop) checkDueReminders() {
 		return
 	}
 	now := time.Now()
-	// Deliver reminders at or after 09:00 local time for cards due today or within leadDays.
+	// Deliver reminders at or after 09:00 local time for cards/orders due today or within leadDays.
 	if now.Hour() < 9 {
 		return
 	}
-	snap, err := d.svc.DB.Snapshot()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	snap, _, err := d.source.ActiveSnapshot(ctx)
 	if err != nil {
+		// In remote mode, never fall back to local DB or emit stale local notifications.
 		return
-	}
-	doneStages := map[string]bool{}
-	for _, st := range snap.Stages {
-		if st.Done {
-			doneStages[st.ID] = true
-		}
 	}
 	dayStamp := now.Format("2006-01-02")
 	d.mu.Lock()
@@ -420,67 +449,24 @@ func (d *Desktop) checkDueReminders() {
 		d.notifiedKeys = map[string]bool{}
 	}
 	d.mu.Unlock()
-	for _, c := range snap.Cards {
-		if c.Archived || doneStages[c.StageID] || c.Due == nil {
-			continue
-		}
-		days := domain.DaysLeft(*c.Due, now)
-		if days != 0 && (p.ReminderLeadDays <= 0 || days != p.ReminderLeadDays) {
-			continue
-		}
-		key := fmt.Sprintf("%s|%s|%d", c.ID, dayStamp, days)
+
+	for _, item := range collectDueNotifications(snap, d.source.SourceKey(), p.ReminderLeadDays, now) {
 		d.mu.Lock()
 		if d.notifiedKeys == nil {
 			d.notifiedKeys = map[string]bool{}
 		}
-		already := d.notifiedKeys[key]
+		already := d.notifiedKeys[item.Key]
 		if !already {
-			d.notifiedKeys[key] = true
+			d.notifiedKeys[item.Key] = true
 		}
 		d.mu.Unlock()
 		if already {
 			continue
 		}
-		title := "卡片今日到期"
-		if days > 0 {
-			title = fmt.Sprintf("卡片还有 %d 天到期", days)
-		}
 		n := mygo.NewNotification(mygo.NotificationOptions{
-			ID:    "due-" + c.ID,
-			Title: title,
-			Body:  c.Title,
-		})
-		n.Show()
-	}
-	for _, o := range snap.Orders {
-		if o.Archived || o.Due == nil || o.Total() <= 0 || o.IsFullyShipped() {
-			continue
-		}
-		days := domain.DaysLeft(*o.Due, now)
-		if days != 0 && (p.ReminderLeadDays <= 0 || days != p.ReminderLeadDays) {
-			continue
-		}
-		key := fmt.Sprintf("order|%s|%s|%d", o.ID, dayStamp, days)
-		d.mu.Lock()
-		if d.notifiedKeys == nil {
-			d.notifiedKeys = map[string]bool{}
-		}
-		already := d.notifiedKeys[key]
-		if !already {
-			d.notifiedKeys[key] = true
-		}
-		d.mu.Unlock()
-		if already {
-			continue
-		}
-		title := "订单今日到期"
-		if days > 0 {
-			title = fmt.Sprintf("订单还有 %d 天到期", days)
-		}
-		n := mygo.NewNotification(mygo.NotificationOptions{
-			ID:    "due-order-" + o.ID,
-			Title: title,
-			Body:  o.PO,
+			ID:    item.ID,
+			Title: item.Title,
+			Body:  item.Body,
 		})
 		n.Show()
 	}
@@ -552,9 +538,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("open prefs: %v", err)
 	}
+	secretsSvc := mygo.Secrets.Service("com.jimmylau.Cadence")
+	prefStore.SetSecretStore(mygoSecretStore{
+		getFn:    secretsSvc.Get,
+		setFn:    func(k string, v []byte) error { return secretsSvc.Set(k, v) },
+		deleteFn: secretsSvc.Delete,
+		notFound: mygo.ErrSecretNotFound,
+	})
 
 	svc := service.New(db, prefStore)
-	desktop := &Desktop{svc: svc, notifiedKeys: map[string]bool{}}
+	source := NewDesktopDataSource(db, prefStore)
+	desktop := &Desktop{svc: svc, source: source, notifiedKeys: map[string]bool{}}
 
 	mygo.BindAs("Cadence", svc)
 	mygo.BindAs("Desktop", desktop)
@@ -606,28 +600,49 @@ func main() {
 		desktop.refreshTrayMenu()
 		desktop.checkDueReminders()
 
-		// React to internal writes
+		// React to internal local writes (ignore when desktop is connected to remote server)
 		service.OnChange(svc, func() {
+			if desktop.source.IsRemote() {
+				return
+			}
 			ver, _ := db.DataVersion()
 			_ = DataChanged.Emit(win, ver)
 			desktop.refreshTrayMenu()
 		})
 
-		// Watch external SQLite writes (e.g. from Agent CLI) every 1s & reminders every 60s
+		// Watch active data source (local SQLite every 1s, remote server every 10s) & due reminders every 60s
 		go func() {
-			lastVer, _ := db.DataVersion()
+			lastSourceKey := desktop.source.SourceKey()
+			lastVer, _, _ := desktop.source.ActiveDataVersion(nil)
 			lastDay := time.Now().Format("2006-01-02")
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
 			tickCount := 0
 			for range ticker.C {
 				tickCount++
-				ver, err := db.DataVersion()
+				curKey := desktop.source.SourceKey()
+				isRemote := desktop.source.IsRemote()
 				day := time.Now().Format("2006-01-02")
+				if curKey != lastSourceKey {
+					lastSourceKey = curKey
+					lastVer, _, _ = desktop.source.ActiveDataVersion(nil)
+					lastDay = day
+					desktop.refreshTrayMenu()
+					continue
+				}
+				if isRemote && tickCount%10 != 0 && day == lastDay {
+					if tickCount%60 == 0 {
+						desktop.checkDueReminders()
+					}
+					continue
+				}
+				ver, _, err := desktop.source.ActiveDataVersion(nil)
 				if err == nil && (ver != lastVer || day != lastDay) {
 					lastVer = ver
 					lastDay = day
-					_ = DataChanged.Emit(win, ver)
+					if !isRemote {
+						_ = DataChanged.Emit(win, ver)
+					}
 					desktop.refreshTrayMenu()
 				}
 				if tickCount%60 == 0 {
@@ -643,6 +658,10 @@ func main() {
 			}
 		})
 		mygo.App.OnDidBecomeActive(func() {
+			if desktop.source.IsRemote() {
+				go desktop.refreshTrayMenu()
+				return
+			}
 			if ver, err := db.DataVersion(); err == nil {
 				_ = DataChanged.Emit(win, ver)
 			}
