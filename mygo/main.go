@@ -36,6 +36,7 @@ var (
 	OpenQuickCapture  = mygo.NewEvent[bool]("openQuickCapture")
 	OpenSettingsEvent = mygo.NewEvent[string]("openSettings")
 	OpenCardEvent     = mygo.NewEvent[string]("openCard")
+	UpdateProgress    = mygo.NewEvent[UpdateProgressPayload]("updateProgress")
 )
 
 type DesktopInfo struct {
@@ -61,6 +62,7 @@ type PickedAttachment struct {
 type Desktop struct {
 	svc             *service.CadenceService
 	source          *DesktopDataSource
+	updater         *DesktopUpdater
 	mu              sync.Mutex
 	trayMu          sync.Mutex
 	trayUpdating    bool
@@ -120,6 +122,50 @@ func (d *Desktop) NotifyRemoteChanged() {
 		return
 	}
 	go d.refreshTrayMenu()
+}
+
+func (d *Desktop) GetUpdateStatus() UpdateCheckResult {
+	if d.updater == nil {
+		return UpdateCheckResult{CurrentVersion: currentAppVersion, Message: "更新模块未初始化"}
+	}
+	return d.updater.Status()
+}
+
+func (d *Desktop) CheckForUpdates(ctx context.Context) (UpdateCheckResult, error) {
+	if d.updater == nil {
+		return UpdateCheckResult{CurrentVersion: currentAppVersion}, domain.Err("更新模块未初始化")
+	}
+	return d.updater.Check(ctx)
+}
+
+func (d *Desktop) InstallUpdate(ctx context.Context) error {
+	if d.updater == nil {
+		return domain.Err("更新模块未初始化")
+	}
+	d.mu.Lock()
+	win := d.mainWin
+	d.mu.Unlock()
+	return d.updater.Install(ctx, func(downloaded, total int64) {
+		if win == nil {
+			return
+		}
+		pct := 0
+		if total > 0 {
+			pct = int(downloaded * 100 / total)
+			if pct > 100 {
+				pct = 100
+			}
+		}
+		_ = UpdateProgress.Emit(win, UpdateProgressPayload{
+			Downloaded: downloaded,
+			Total:      total,
+			Percent:    pct,
+		})
+	})
+}
+
+func (d *Desktop) RelaunchApp() {
+	mygo.App.Relaunch()
 }
 
 func (d *Desktop) SetOpenAtLogin(enabled bool) (bool, error) {
@@ -584,7 +630,12 @@ func main() {
 
 	svc := service.New(db, prefStore)
 	source := NewDesktopDataSource(db, prefStore)
-	desktop := &Desktop{svc: svc, source: source, notifiedKeys: map[string]bool{}}
+	desktop := &Desktop{
+		svc:          svc,
+		source:       source,
+		updater:      NewDesktopUpdater(),
+		notifiedKeys: map[string]bool{},
+	}
 
 	mygo.BindAs("Cadence", svc)
 	mygo.BindAs("Desktop", desktop)

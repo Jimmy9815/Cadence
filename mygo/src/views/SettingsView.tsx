@@ -2,15 +2,19 @@ import React, { useEffect, useState } from "react";
 import {
   Bell,
   Circle,
+  Copy,
+  Download,
   Eye,
   EyeOff,
   LayoutGrid,
   Moon,
   Plus,
+  RefreshCw,
   Server,
   Settings,
   Sparkles,
   Sun,
+  Terminal,
 } from "lucide-react";
 import {
   activeTransportMode,
@@ -18,7 +22,10 @@ import {
   desktopAPI,
   getRemoteServerToken,
   getRemoteServerURL,
+  subscribeUpdateProgress,
   type ResolvedKey,
+  type UpdateCheckResult,
+  type UpdateProgressPayload,
 } from "../api/client";
 import { useStore, type SettingsPage } from "../state/store";
 import { SidebarNavRow } from "./SidebarView";
@@ -104,6 +111,67 @@ export function SettingsView() {
   const [serverInput, setServerInput] = useState(() => getRemoteServerURL());
   const [tokenInput, setTokenInput] = useState(() => getRemoteServerToken());
   const [connecting, setConnecting] = useState(false);
+
+  // Desktop updater state
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateInstalled, setUpdateInstalled] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressPayload | null>(null);
+  const [updateErr, setUpdateErr] = useState("");
+
+  useEffect(() => {
+    if (page !== "general") return;
+    void desktopAPI.getUpdateStatus().then(setUpdateInfo).catch(() => {});
+    return subscribeUpdateProgress(setUpdateProgress);
+  }, [page]);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateErr("");
+    try {
+      const res = await desktopAPI.checkForUpdates();
+      setUpdateInfo(res);
+    } catch (e) {
+      setUpdateErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    setInstallingUpdate(true);
+    setUpdateErr("");
+    setUpdateProgress(null);
+    try {
+      await desktopAPI.installUpdate();
+      setUpdateInstalled(true);
+      store.showNotice("更新已安装，重启后生效");
+    } catch (e) {
+      setUpdateErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
+
+  const mcpSnippet = (() => {
+    const remoteURL = getRemoteServerURL();
+    const args = remoteURL
+      ? ["mcp", "--server", remoteURL, "--token", "<YOUR_TOKEN>"]
+      : ["mcp"];
+    return JSON.stringify(
+      {
+        mcpServers: {
+          cadence: {
+            command: "/Applications/Cadence.app/Contents/MacOS/Cadence",
+            args,
+          },
+        },
+      },
+      null,
+      2
+    );
+  })();
 
   useEffect(() => {
     setOpenAtLogin(store.desktopInfo.openAtLogin);
@@ -441,6 +509,69 @@ export function SettingsView() {
                   </div>
                 </div>
               </SectionCard>
+
+              <SectionCard
+                title="应用版本与更新"
+                subtitle="支持 MyGo 签名一键自动更新，未配置签名公钥时自动检查 GitHub Releases"
+              >
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[12.5px]">
+                      <span className="font-medium">当前版本</span>
+                      <Badge tone="secondary">v{updateInfo?.currentVersion || store.desktopInfo.version}</Badge>
+                      {updateInfo?.autoEnabled && <Badge tone="green">自动更新已就绪</Badge>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {updateInstalled ? (
+                        <BoardButton primary size="sm" onClick={() => void desktopAPI.relaunchApp()}>
+                          立即重启应用
+                        </BoardButton>
+                      ) : updateInfo?.available && updateInfo.canAutoInstall ? (
+                        <BoardButton
+                          primary
+                          size="sm"
+                          disabled={installingUpdate}
+                          onClick={() => void handleInstallUpdate()}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>
+                            {installingUpdate
+                              ? `下载安装中 ${updateProgress?.percent ?? 0}%…`
+                              : `安装 v${updateInfo.latestVersion}`}
+                          </span>
+                        </BoardButton>
+                      ) : updateInfo?.available && updateInfo.downloadURL ? (
+                        <BoardButton
+                          primary
+                          size="sm"
+                          onClick={() => void desktopAPI.openExternal(updateInfo.downloadURL!)}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>前往下载 v{updateInfo.latestVersion}</span>
+                        </BoardButton>
+                      ) : null}
+                      <BoardButton
+                        size="sm"
+                        disabled={checkingUpdate || installingUpdate}
+                        onClick={() => void handleCheckUpdates()}
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+                        <span>{checkingUpdate ? "检查中…" : "检查更新"}</span>
+                      </BoardButton>
+                    </div>
+                  </div>
+                  {(updateErr || updateInfo?.message) && (
+                    <div className={`text-[12px] ${updateErr ? "text-red-500" : "text-[var(--text-secondary)]"}`}>
+                      {updateErr || updateInfo?.message}
+                    </div>
+                  )}
+                  {updateInfo?.available && updateInfo.releaseNotes && (
+                    <div className="rounded-[8px] bg-[var(--bg-surface-subtle)] px-3 py-2 text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap max-h-[140px] overflow-y-auto selectable">
+                      {updateInfo.releaseNotes}
+                    </div>
+                  )}
+                </div>
+              </SectionCard>
             </>
           )}
 
@@ -581,6 +712,37 @@ export function SettingsView() {
                       {feedback || (customKey ? "请先保存 Key" : "")}
                     </span>
                   </div>
+                </div>
+              </SectionCard>
+
+              <SectionCard
+                title="Agent / MCP 协议接入"
+                subtitle="通过标准 MCP（stdio JSON-RPC 2.0）让 Antigravity、Codex、Claude 等直接读写本机或远端 Cadence（可选加 --read-only）"
+              >
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Terminal className="h-3.5 w-3.5" />
+                      <span>客户端 MCP 配置片段</span>
+                    </span>
+                    <BoardButton
+                      size="xs"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(mcpSnippet);
+                          store.showNotice("已复制 MCP 配置 JSON");
+                        } catch {
+                          store.showNotice("请手动选中复制");
+                        }
+                      }}
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>复制配置</span>
+                    </BoardButton>
+                  </div>
+                  <pre className="rounded-[9px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] p-3 text-[11.5px] font-mono text-[var(--text-primary)] overflow-x-auto selectable">
+                    {mcpSnippet}
+                  </pre>
                 </div>
               </SectionCard>
             </>

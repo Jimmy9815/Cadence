@@ -487,6 +487,27 @@ export interface UndoShipmentRequest {
   order: ProductionOrder;
 }
 
+/** UpdateCheckResult describes the outcome of checking for an application update. */
+export interface UpdateCheckResult {
+  currentVersion: string;
+  autoEnabled: boolean;
+  available: boolean;
+  canAutoInstall: boolean;
+  latestVersion?: string;
+  releaseNotes?: string;
+  publishedAt?: string;
+  downloadURL?: string;
+  rolledBack?: string;
+  message: string;
+}
+
+/** UpdateProgressPayload is emitted over IPC while downloading a signed update. */
+export interface UpdateProgressPayload {
+  downloaded: number;
+  total: number;
+  percent: number;
+}
+
 // ---- Services ----
 
 /**
@@ -549,10 +570,13 @@ export const Cadence = {
 
 export const Desktop = {
   applyDesktopSettings: bind<[Preferences], DesktopInfo>("Desktop.ApplyDesktopSettings", (p: Preferences) => [p]),
+  checkForUpdates: bind<[], UpdateCheckResult>("Desktop.CheckForUpdates", () => []),
   configureRemote: bind<[string, string], RemoteConfig>("Desktop.ConfigureRemote", (url: string, token: string) => [url, token]),
   exportBackupDialog: bind<[], string>("Desktop.ExportBackupDialog", () => []),
   getRemoteConfig: bind<[], RemoteConfig>("Desktop.GetRemoteConfig", () => []),
+  getUpdateStatus: bind<[], UpdateCheckResult>("Desktop.GetUpdateStatus", () => []),
   info: bind<[], DesktopInfo>("Desktop.Info", () => []),
+  installUpdate: bind<[], void>("Desktop.InstallUpdate", () => []),
   notifyRemoteChanged: bind<[], void>("Desktop.NotifyRemoteChanged", () => []),
   openExternal: bind<[string], void>("Desktop.OpenExternal", (url: string) => [url]),
   openPath: bind<[string], void>("Desktop.OpenPath", (path: string) => [path]),
@@ -561,6 +585,7 @@ export const Desktop = {
   pickImage: bind<[], PickedImage>("Desktop.PickImage", () => []),
   pickSpreadsheet: bind<[], string>("Desktop.PickSpreadsheet", () => []),
   previewPath: bind<[string], void>("Desktop.PreviewPath", (path: string) => [path]),
+  relaunchApp: bind<[], void>("Desktop.RelaunchApp", () => []),
   revealPath: bind<[string], void>("Desktop.RevealPath", (path: string) => [path]),
   setOpenAtLogin: bind<[boolean], boolean>("Desktop.SetOpenAtLogin", (enabled: boolean) => [enabled]),
 } as const;
@@ -573,4 +598,5 @@ export const events = {
   openQuickCapture: event<boolean>("openQuickCapture"),
   openSettings: event<string>("openSettings"),
   openCard: event<string>("openCard"),
+  updateProgress: event<UpdateProgressPayload>("updateProgress"),
 } as const;

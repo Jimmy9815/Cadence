@@ -38,16 +38,21 @@
 - **线上同步 / 网页模式**：独立 `cadence-server` 提供 HTTP JSON API、SSE 实时同步与静态 Web 托管；桌面端切换至线上同步后，菜单栏托盘与 09:00 交期通知同步跟随远端数据源，不会串读本地旧数据。
 - **凭证安全**：桌面端 DeepSeek API Key 与远端访问令牌均接入系统钥匙串（macOS Keychain / Windows Credential Manager），并自动完成旧明文配置的一次性迁移。
 
-### DeepSeek AI 智能结构化解析
+### DeepSeek AI 快捷助手与单据识图
 
-- 导入 `.xlsx` / `.csv`（UTF-8、GB18030 自动识别）/ `.xls` 表格，或直接粘贴文本解析采购单与出货单。
-- 大表按工作表与分片并发调用 DeepSeek（默认 `deepseek-chat`，支持自定义 Base URL 与模型），程序侧兜底日期换算、同料号合并与重复出货预警；保留本地列映射与客户模板回退。
+- **AI 快捷助手（`⇧⌘A` / 首页「AI 助手」）**：直接粘贴微信群报产消息、客户需求，或按 `⌘V` 粘贴截图 / 拖入单据照片，一键提取结构化**报产明细**（匹配在制订单并校验超产）或**跟进卡片草稿**（含交期换算与清单项）。
+- **单据图片 OCR**：订单导入与出货导入支持直接拖入或粘贴 `.png / .jpg / .webp / .heic` 单据图片（macOS 自动调用系统 Apple Vision 本地精准中英文表格识字，跨平台亦支持配置视觉模型或 `tesseract` 回退）。
+- **表格智能解析**：导入 `.xlsx` / `.csv`（UTF-8、GB18030 自动识别）/ `.xls` 表格，大表并发分片调用 DeepSeek，程序侧兜底日期换算、同料号合并与重复出货预警。
 - 密钥三级读取：系统钥匙串 / 自定义配置 → `~/.config/codexquota/deepseek.json` → `DEEPSEEK_API_KEY`。
 
-### Agent 友好的全功能 CLI（本地 + 远端）
+### 原生 MCP Server 与 Agent CLI（本地 + 远端）
 
-- 支持本机 SQLite 直连与 `--server URL --token TOKEN`（或环境变量 `CADENCE_SERVER` / `CADENCE_API_TOKEN`）远端直连。
-- 全量紧凑 JSON 输出与规范退出码（`0` / `1`，错误 JSON 走 stderr），覆盖看板卡片与量产订单全生命周期命令，不提供永久删除。
+- **原生 MCP Server（`cadence mcp`）**：基于 stdio JSON-RPC 2.0，开箱暴露 15 个读写工具（工作区总览、看板/卡片/订单查询、跨订单未交汇总、建卡改卡、报产、登记出货、现货直出、自动完成关联卡），支持 `--db` 本机、`--server`/`--token` 远端以及 `--read-only` 只读模式；可在「设置 → AI 解析」一键复制客户端配置 JSON。
+- **Agent CLI**：支持本机 SQLite 直连与 `--server URL --token TOKEN`（或环境变量 `CADENCE_SERVER` / `CADENCE_API_TOKEN`）远端直连，全量紧凑 JSON 输出与规范退出码（`0` / `1`）。
+
+### 桌面端版本检查与自动更新
+
+- 接入 MyGo 原生 `Updater`（支持签名增量更新、进度提示、一键重启及异常启动自动回退），未配置签名公钥的本地/测试构建自动回退检测 GitHub Releases 新版本。
 
 ![量产看板与深色模式适配](docs/screenshots/board-dark.png)
 
@@ -114,9 +119,9 @@ CADENCE_SERVER=https://cadence.example.com CADENCE_API_TOKEN=secret ./dist/caden
 
 定位：**小团队多人协作 + 桌面/服务端协同 + AI/Agent 深度集成**（原生 Swift v1 已保留在 `v1-swift` 归档标签）。
 
-- **M0｜v2 底座收口与协作前置纠偏（进行中 / 即将收口）**：主干合入、统一构建脚本与 CI、修复线上模式托盘/通知数据源分裂、接入系统钥匙串保护凭证、补齐 CLI 远端模式。
-- **M4｜AI 协同与分发体验（下一优先）**：原生 MCP Server（`cadence mcp`，支持本地与远端直连）、AI 快捷文本/单据图片解析录单与报产、桌面端自动更新检查与升级。
-- **M1｜小团队多人协作服务端**：多账号与角色权限（RBAC）、操作审计流、增量同步与冲突提示、云端附件存储与预览、Docker / 定时备份一键自托管。
+- **M0｜v2 底座收口与协作前置纠偏（已完成）**：主干合入（Swift v1 归档至 `v1-swift`）、统一构建/CI 脚本、修复线上模式托盘/通知数据源分裂、接入系统钥匙串保护凭证、补齐 CLI 远端模式。
+- **M4｜AI 协同与分发体验（已完成）**：原生 MCP Server（`cadence mcp`，支持本地/远端/只读）、AI 快捷助手（`⇧⌘A` 文字与单据图片 OCR 报产/建卡及导入识图）、MyGo 桌面端自动更新检查与升级入口。
+- **M1｜小团队多人协作服务端（下一阶段）**：多账号与角色权限（RBAC）、操作审计流、增量同步与冲突提示、云端附件存储与预览、Docker / 定时备份一键自托管。
 - **M2｜日常跟单交付闭环**：单订单制作明细 / 出货明细 PDF 与 Excel 导出（复用 MyGo `PrintToPDF`）、跨订单按料号/客户未交汇总看板、团队级 Webhook / 日历交期预警。
 - **M3｜MyGo 原生移动端（搁置待排期）**：iOS / Android 原生宿主适配、窄屏触控交互、现场拍照上传与弱网离线队列。
 

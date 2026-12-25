@@ -47,6 +47,8 @@ import {
   type SnapshotResponse,
   type Stage,
   type UndoShipmentRequest,
+  type UpdateCheckResult,
+  type UpdateProgressPayload,
 } from "../mygo";
 
 export type {
@@ -112,6 +114,8 @@ export type {
   SnapshotResponse,
   Stage,
   UndoShipmentRequest,
+  UpdateCheckResult,
+  UpdateProgressPayload,
 } from "../mygo";
 
 const REMOTE_URL_KEY = "cadence.remoteServerURL";
@@ -794,7 +798,50 @@ export const desktopAPI = {
     if (isMyGoRuntime()) return MyGoDesktop.openExternal(url);
     window.open(url, "_blank", "noopener,noreferrer");
   },
+
+  getUpdateStatus: async (): Promise<UpdateCheckResult> => {
+    if (!isMyGoRuntime()) {
+      return {
+        currentVersion: "2.0.0",
+        autoEnabled: false,
+        available: false,
+        canAutoInstall: false,
+        message: "网页版随服务端部署自动更新",
+      };
+    }
+    return MyGoDesktop.getUpdateStatus();
+  },
+
+  checkForUpdates: async (): Promise<UpdateCheckResult> => {
+    if (!isMyGoRuntime()) {
+      return {
+        currentVersion: "2.0.0",
+        autoEnabled: false,
+        available: false,
+        canAutoInstall: false,
+        message: "网页版随服务端部署自动更新",
+      };
+    }
+    return MyGoDesktop.checkForUpdates();
+  },
+
+  installUpdate: async (): Promise<void> => {
+    if (!isMyGoRuntime()) return;
+    return MyGoDesktop.installUpdate();
+  },
+
+  relaunchApp: async (): Promise<void> => {
+    if (!isMyGoRuntime()) return;
+    return MyGoDesktop.relaunchApp();
+  },
 };
+
+export function subscribeUpdateProgress(
+  onProgress: (p: UpdateProgressPayload) => void
+): () => void {
+  if (!isMyGoRuntime()) return () => {};
+  return mygoEvents.updateProgress.on(onProgress);
+}
 
 export function subscribeDataChanges(onChanged: () => void): () => void {
   const cleanups: (() => void)[] = [];
