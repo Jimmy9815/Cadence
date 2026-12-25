@@ -106,7 +106,6 @@ export function SettingsView() {
   const [feedback, setFeedback] = useState("");
 
   // System & transport state
-  const [openAtLogin, setOpenAtLogin] = useState(store.desktopInfo.openAtLogin);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [serverInput, setServerInput] = useState(() => getRemoteServerURL());
   const [tokenInput, setTokenInput] = useState(() => getRemoteServerToken());
@@ -174,10 +173,9 @@ export function SettingsView() {
   })();
 
   useEffect(() => {
-    setOpenAtLogin(store.desktopInfo.openAtLogin);
     setServerInput(getRemoteServerURL());
     setTokenInput(getRemoteServerToken());
-  }, [store.desktopInfo.openAtLogin, store.desktopInfo.remoteURL]);
+  }, [store.desktopInfo.remoteURL]);
 
   useEffect(() => {
     setBaseURLDraft(store.preferences.deepSeekBaseURL);
@@ -416,13 +414,13 @@ export function SettingsView() {
 
                 <SettingRow title="开机自动启动" subtitle="登录系统时自动打开 Cadence">
                   <BoardSwitch
-                    checked={openAtLogin}
+                    checked={store.desktopInfo.openAtLogin}
                     disabled={!store.desktopInfo.isDesktop}
                     onChange={async (v) => {
                       setLoginError(null);
                       try {
                         const actual = await desktopAPI.setOpenAtLogin(v);
-                        setOpenAtLogin(actual);
+                        store.setOpenAtLogin(actual);
                       } catch (e) {
                         setLoginError(e instanceof Error ? e.message : String(e));
                       }
@@ -808,6 +806,16 @@ export function SettingsView() {
                             title="含归档卡片"
                           >
                             {count} 张
+                          </span>
+                          <span title={protectedDone ? "至少保留一个完成阶段" : undefined}>
+                            <BoardButton
+                              size="xs"
+                              disabled={protectedDone}
+                              aria-description={protectedDone ? "至少保留一个完成阶段" : undefined}
+                              onClick={() => void store.saveStage({ ...stage, done: !stage.done })}
+                            >
+                              {stage.done ? "取消完成" : "设为完成"}
+                            </BoardButton>
                           </span>
                           <BoardButton
                             size="xs"

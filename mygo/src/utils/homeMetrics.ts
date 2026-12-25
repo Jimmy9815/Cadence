@@ -11,6 +11,7 @@ import type {
 import {
   daysLeft,
   formatQty,
+  hasPositiveQty,
   itemDisplayModel,
   itemTitle,
   orderMetrics,
@@ -157,7 +158,7 @@ export function effectiveOrderDue(
 ): EffectiveOrderDue | null {
   const metrics = orderMetrics(order);
 
-  if (!order.due || metrics.total <= 0 || metrics.isFullyShipped) return null;
+  if (!order.due || !hasPositiveQty(metrics.total) || metrics.isFullyShipped) return null;
 
   return { due: order.due, days: daysLeft(order.due, now) };
 }
@@ -293,8 +294,8 @@ export function computeHomeData(
     totalProduced += metrics.produced;
     totalShipped += metrics.shipped;
     totalStock += metrics.stock;
-    totalPendingProduction += Math.max(0, metrics.total - metrics.produced);
-    if (metrics.stock > 0) ordersWithStockCount++;
+    totalPendingProduction += metrics.pendingProduction;
+    if (hasPositiveQty(metrics.stock)) ordersWithStockCount++;
 
     const effDue = effectiveOrderDue(order, now);
     const pendingLinked = pendingLinkedCards(order, snapshot.cards, snapshot.stages);
@@ -357,8 +358,8 @@ export function computeHomeData(
     if (a.effectiveDue && !b.effectiveDue) return -1;
     if (!a.effectiveDue && b.effectiveDue) return 1;
 
-    const aStock = a.metrics.stock > 0 ? 1 : 0;
-    const bStock = b.metrics.stock > 0 ? 1 : 0;
+    const aStock = hasPositiveQty(a.metrics.stock) ? 1 : 0;
+    const bStock = hasPositiveQty(b.metrics.stock) ? 1 : 0;
     if (aStock !== bStock) return bStock - aStock;
 
     return new Date(b.order.updated).getTime() - new Date(a.order.updated).getTime();

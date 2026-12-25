@@ -89,6 +89,7 @@ interface StoreContextValue {
   data: Snapshot;
   preferences: Preferences;
   desktopInfo: DesktopInfo;
+  setOpenAtLogin: (openAtLogin: boolean) => void;
   loading: boolean;
   error: string | null;
   setError: (msg: string | null) => void;
@@ -202,6 +203,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     remoteURL: "",
     secretsSecured: false,
   });
+  const setOpenAtLogin = useCallback((openAtLogin: boolean) => {
+    setDesktopInfo((info) => ({ ...info, openAtLogin }));
+  }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -868,6 +872,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     data,
     preferences,
     desktopInfo,
+    setOpenAtLogin,
     loading,
     error,
     setError,

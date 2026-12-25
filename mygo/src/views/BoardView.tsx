@@ -307,6 +307,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
         className={`h-[40px] shrink-0 flex items-center gap-2 ${compact ? "px-2.5" : "px-5"}`}
       >
         <FilterDropdown
+          compact={compact}
           title="客户"
           icon={<User className="h-3 w-3" />}
           values={directory.clients}
@@ -314,6 +315,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
           onChange={setClient}
         />
         <FilterDropdown
+          compact={compact}
           title="品牌"
           icon={<Building2 className="h-3 w-3" />}
           values={directory.brands(client)}
@@ -321,6 +323,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
           onChange={setBrand}
         />
         <FilterDropdown
+          compact={compact}
           title="标签"
           icon={<Tag className="h-3 w-3" />}
           values={activeTags}
@@ -446,12 +449,14 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
 }
 
 function FilterDropdown({
+  compact,
   title,
   icon,
   values,
   value,
   onChange,
 }: {
+  compact: boolean;
   title: string;
   icon: React.ReactNode;
   values: string[];
@@ -469,7 +474,7 @@ function FilterDropdown({
       width={200}
       trigger={
         <div
-          className={`flex items-center gap-1 h-[28px] w-[92px] rounded-[7px] px-2 text-[12.5px] ${
+          className={`flex items-center gap-1 h-[28px] ${compact ? "min-w-[80px] max-w-[116px]" : "min-w-[92px] max-w-[164px]"} rounded-[7px] px-2 text-[12.5px] ${
             value ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium" : "bg-[var(--bg-surface-subtle)]"
           }`}
         >

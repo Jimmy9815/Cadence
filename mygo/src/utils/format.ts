@@ -261,10 +261,28 @@ const groupedNumRe = /^[+-]?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$/;
 
 export const MAX_ORDER_QTY = 1_000_000_000;
 
+export const QTY_EPS = 1e-9;
+
+export function hasPositiveQty(qty: number): boolean {
+  return qty > QTY_EPS;
+}
+
+export function cleanQty(qty: number): number {
+  return Math.abs(qty) <= QTY_EPS ? 0 : qty;
+}
+
+export function isQtyFulfilled(value: number, total: number): boolean {
+  return total - value <= QTY_EPS;
+}
+
+export function remainingQty(total: number, value: number): number {
+  return Math.max(0, cleanQty(total - value));
+}
+
 export function orderQtyError(qty: number | null, produced: number): string | null {
   if (qty === null || !Number.isFinite(qty) || qty <= 0) return "须大于 0";
   if (qty > MAX_ORDER_QTY) return "订购数不能超过 10 亿。";
-  return qty < produced ? "不可低于已制作数" : null;
+  return hasPositiveQty(produced - qty) ? "不可低于已制作数" : null;
 }
 
 export function parseQty(text: string): number | null {
@@ -287,10 +305,10 @@ export function formatQty(n: number): string {
 }
 
 export function orderPercent(value: number, total: number): string {
-  if (total <= 0 || !Number.isFinite(value)) return "0%";
+  if (!hasPositiveQty(total) || !Number.isFinite(value)) return "0%";
   const pct = Math.round((value / total) * 100);
-  if (value > 0 && pct === 0) return "<1%";
-  return value >= total ? "100%" : `${Math.min(99, pct)}%`;
+  if (hasPositiveQty(value) && pct === 0) return "<1%";
+  return isQtyFulfilled(value, total) ? "100%" : `${Math.min(99, pct)}%`;
 }
 
 export function itemShipped(item: OrderItem): number {
@@ -298,11 +316,11 @@ export function itemShipped(item: OrderItem): number {
 }
 
 export function itemPending(item: OrderItem): number {
-  return Math.max(0, item.ordered - item.produced);
+  return remainingQty(item.ordered, item.produced);
 }
 
 export function itemStock(item: OrderItem): number {
-  return Math.max(0, item.produced - itemShipped(item));
+  return remainingQty(item.produced, itemShipped(item));
 }
 
 export function itemTitle(item: OrderItem): string {
@@ -332,7 +350,7 @@ export function itemProductionError(item: OrderItem, text: string, bulk = false)
   if (amount < 0) return "不能为负数";
   if (!bulk && amount === 0) return "须大于 0";
   const pending = itemPending(item);
-  if (amount > pending && (pending === 0 || amount - pending > 1e-9)) {
+  if (amount > pending && (pending === 0 || hasPositiveQty(amount - pending))) {
     return "超过待产数";
   }
   return null;
@@ -343,19 +361,21 @@ export function orderMetrics(order: ProductionOrder) {
   let produced = 0;
   let shipped = 0;
   let stock = 0;
+  let pendingProduction = 0;
+  let isFullyShipped = order.items.length > 0;
   const batchSet = new Set<string>();
   for (const it of order.items) {
     total += it.ordered;
     produced += it.produced;
     const sh = itemShipped(it);
     shipped += sh;
-    stock += Math.max(0, it.produced - sh);
+    stock += remainingQty(it.produced, sh);
+    pendingProduction += itemPending(it);
+    if (!isQtyFulfilled(sh, it.ordered)) isFullyShipped = false;
     for (const a of it.allocations) batchSet.add(a.batchID);
   }
-  const overdue = order.due ? daysLeft(order.due) < 0 && shipped < total : false;
-  const isFullyShipped =
-    order.items.length > 0 && order.items.every((it) => it.ordered <= itemShipped(it) + 1e-9);
-  return { total, produced, shipped, stock, overdue, isFullyShipped, batchIDs: batchSet };
+  const overdue = !!order.due && hasPositiveQty(total) && !isFullyShipped && daysLeft(order.due) < 0;
+  return { total, produced, shipped, stock, pendingProduction, overdue, isFullyShipped, batchIDs: batchSet };
 }
 
 export function pendingLinkedCards(order: ProductionOrder, cards: Card[], stages: Stage[]): Card[] {

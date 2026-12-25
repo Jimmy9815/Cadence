@@ -37,7 +37,7 @@ export function BoardButton({
   const colorCls = primary
     ? "bg-[var(--accent)] text-white hover:brightness-105 active:opacity-80"
     : danger
-    ? "bg-[var(--bg-surface-subtle)] text-red-500 hover:bg-red-500/12 active:opacity-75"
+    ? "bg-[var(--bg-surface-subtle)] text-red-500 dark:text-red-400 hover:bg-red-500/12 active:opacity-75"
     : subtle
     ? "bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] active:opacity-75"
     : "bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] active:opacity-75";
@@ -45,7 +45,7 @@ export function BoardButton({
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center gap-1.5 rounded-[7px] font-medium transition-all cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0 ${heightCls} ${colorCls} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-[7px] font-medium transition-all cursor-pointer disabled:opacity-50 disabled:pointer-events-none shrink-0 ${heightCls} ${colorCls} ${className}`}
       {...rest}
     >
       {children}

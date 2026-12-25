@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ProductionOrder, Snapshot } from "../api/client";
 import { computeHomeData, effectiveOrderDue } from "./homeMetrics";
-import { daysLeft, formatISODay, formatShortDate, orderMetrics } from "./format";
+import { daysLeft, formatISODay, formatShortDate, newEmptyOrderItem, orderMetrics } from "./format";
 
 function makeOrder(partial: Partial<ProductionOrder> = {}): ProductionOrder {
   const now = "2026-12-20T00:00:00.000Z";
@@ -22,6 +22,26 @@ function makeOrder(partial: Partial<ProductionOrder> = {}): ProductionOrder {
 }
 
 describe("homeMetrics", () => {
+  test("已过交期的小数订单分批出齐后不计入逾期、在库或待产", () => {
+    const item = newEmptyOrderItem();
+    item.ordered = item.produced = 0.8;
+    item.allocations = [0.7, 0.1].map((quantity, i) => ({
+      id: String(i), batchID: String(i), quantity, mode: "manual", notes: "",
+    }));
+    const order = makeOrder({ due: "2026-12-15", items: [item] });
+    const now = new Date(2026, 11, 20);
+    const snapshot = { boards: [], cards: [], stages: [], templates: [], batches: [], orders: [order] };
+    const data = computeHomeData(snapshot, 7, now);
+    expect(effectiveOrderDue(order, now)).toBeNull();
+    expect(data.attention.length).toBe(0);
+    expect(data.kpis.overdueCount).toBe(0);
+    expect(data.kpis.totalStock).toBe(0);
+    expect(data.kpis.ordersWithStockCount).toBe(0);
+    expect(data.kpis.totalPendingProduction).toBe(0);
+    item.produced = 0.7 + 0.1;
+    expect(computeHomeData(snapshot, 7, now).kpis.totalPendingProduction).toBe(0);
+  });
+
   test("empty order with past due date is consistent with orderMetrics.overdue", () => {
     const now = new Date(2026, 11, 20, 12, 0, 0);
     const pastDue = new Date(2026, 11, 15, 0, 0, 0).toISOString();

@@ -23,7 +23,9 @@ import { Badge, BoardButton, DueBadge, OrderRing } from "../components/Controls"
 import {
   formatISODay,
   formatQty,
+  hasPositiveQty,
   inputQty,
+  isQtyFulfilled,
   itemDisplayCode,
   itemDisplayModel,
   itemDisplaySize,
@@ -35,7 +37,11 @@ import {
   orderMetrics,
   orderPercent,
   pendingLinkedCards,
+  remainingQty,
 } from "../utils/format";
+
+const detailGrid =
+  "grid min-w-[720px] grid-cols-[minmax(116px,1.2fr)_minmax(88px,1fr)_116px_64px_minmax(124px,1.2fr)_128px] items-center gap-2.5 px-4";
 
 export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: number }) {
   const store = useStore();
@@ -54,6 +60,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
 
   const lastSearchFocusTickRef = useRef(searchFocusTick);
   const searchRef = useRef<HTMLInputElement>(null);
+  const columnHeaderRef = useRef<HTMLDivElement>(null);
   const summarySentinelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -73,8 +80,10 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
   const filteredItems = useMemo(() => {
     if (!order) return [];
     const q = search.trim().toLowerCase();
-    const curVal = (it: OrderItem) => (shipping ? itemShipped(it) : it.produced);
-    const rank = (it: OrderItem) => (curVal(it) >= it.ordered ? 2 : curVal(it) > 0 ? 0 : 1);
+    const rank = (it: OrderItem) => {
+      const qty = shipping ? itemShipped(it) : it.produced;
+      return isQtyFulfilled(qty, it.ordered) ? 2 : hasPositiveQty(qty) ? 0 : 1;
+    };
     return order.items
       .filter(
         (it) =>
@@ -250,7 +259,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
             <>
               <span className="text-[var(--text-secondary)]">交期</span>
               <span className="tabular-nums">{formatISODay(order.due)}</span>
-              <DueBadge date={order.due} />
+              {metrics.isFullyShipped ? <Badge tone="green">已出齐</Badge> : <DueBadge date={order.due} />}
             </>
           ) : (
             <span className="text-[var(--text-secondary)]">未设交期</span>
@@ -436,48 +445,55 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
               </div>
 
               {/* Column Header Row */}
-              <div className="grid grid-cols-[minmax(140px,1.2fr)_minmax(110px,1fr)_120px_72px_152px_124px] items-center gap-4 px-4 h-[32px] text-[11.5px] font-medium text-[var(--text-secondary)] bg-black/[0.022] dark:bg-white/[0.025] border-b border-[var(--hairline)]">
-                <div>型号 / 料号</div>
-                <div>规格</div>
-                <div>{shipping ? "已出货 / 订单" : "已制作 / 订单"}</div>
-                <div>{shipping ? "欠货" : "待产"}</div>
-                <div>进度</div>
-                <div className="text-right">{shipping ? "在库 / 操作" : "操作"}</div>
+              <div ref={columnHeaderRef} className="overflow-hidden">
+                <div className={`${detailGrid} h-[32px] text-[11.5px] font-medium text-[var(--text-secondary)] bg-black/[0.022] dark:bg-white/[0.025] border-b border-[var(--hairline)]`}>
+                  <div>型号 / 料号</div>
+                  <div>规格</div>
+                  <div>{shipping ? "已出货 / 订单" : "已制作 / 订单"}</div>
+                  <div>{shipping ? "欠货" : "待产"}</div>
+                  <div>进度</div>
+                  <div className="text-right">{shipping ? "在库 / 操作" : "操作"}</div>
+                </div>
               </div>
             </div>
 
             {/* Table Rows */}
-            {filteredItems.length === 0 ? (
-              <div className="py-10 flex flex-col items-center gap-2 text-[var(--text-secondary)]">
-                <span className="text-[13px] font-medium">
-                  {order.items.length === 0 ? "暂无订单明细" : "未找到匹配明细"}
-                </span>
-                {order.items.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch("")}
-                    className="text-[12.5px] text-[var(--accent)] hover:underline cursor-pointer"
-                  >
-                    清除搜索
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div>
-                {filteredItems.map((item, idx) => {
+            <div
+              className="overflow-x-auto"
+              onScroll={(event) => {
+                if (columnHeaderRef.current) columnHeaderRef.current.scrollLeft = event.currentTarget.scrollLeft;
+              }}
+            >
+              {filteredItems.length === 0 ? (
+                <div className="py-10 flex flex-col items-center gap-2 text-[var(--text-secondary)]">
+                  <span className="text-[13px] font-medium">
+                    {order.items.length === 0 ? "暂无订单明细" : "未找到匹配明细"}
+                  </span>
+                  {order.items.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch("")}
+                      className="text-[12.5px] text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      清除搜索
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredItems.map((item, idx) => {
                   const qty = shipping ? itemShipped(item) : item.produced;
-                  const completed = qty >= item.ordered && item.ordered > 0;
-                  const remaining = Math.max(0, item.ordered - qty);
+                  const completed = isQtyFulfilled(qty, item.ordered);
+                  const remaining = remainingQty(item.ordered, qty);
                   const stock = itemStock(item);
                   const isEditing = !shipping && editingItemID === item.id;
-                  const ratio = item.ordered > 0 ? Math.min(1, Math.max(0, qty / item.ordered)) : 0;
+                  const ratio = completed ? 1 : hasPositiveQty(qty) ? qty / item.ordered : 0;
 
                   return (
                     <div
                       key={item.id}
-                      className={idx > 0 ? "border-t border-[var(--hairline)]" : ""}
+                      className={`min-w-[720px] ${idx > 0 ? "border-t border-[var(--hairline)]" : ""}`}
                     >
-                      <div className="grid grid-cols-[minmax(140px,1.2fr)_minmax(110px,1fr)_120px_72px_152px_124px] items-center gap-4 px-4 h-[54px] hover:bg-black/[0.022] dark:hover:bg-white/[0.025] transition-colors">
+                      <div className={`${detailGrid} h-[54px] hover:bg-black/[0.022] dark:hover:bg-white/[0.025] transition-colors`}>
                         {/* Model / Code */}
                         <button
                           type="button"
@@ -516,10 +532,10 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                         {/* Remaining */}
                         <div
                           className={`text-[12.5px] tabular-nums ${
-                            remaining > 0 ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-tertiary)]"
+                            hasPositiveQty(remaining) ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-tertiary)]"
                           }`}
                         >
-                          {remaining > 0 ? formatQty(remaining) : "—"}
+                          {hasPositiveQty(remaining) ? formatQty(remaining) : "—"}
                         </div>
 
                         {/* Progress Bar */}
@@ -549,7 +565,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                           {completed ? (
                             <Badge tone="green">{shipping ? "已出齐" : "已完成"}</Badge>
                           ) : shipping ? (
-                            stock > 0 ? (
+                            hasPositiveQty(stock) ? (
                               <BoardButton size="xs" onClick={() => void handleShipStock(item)}>
                                 发出现货 ({formatQty(stock)})
                               </BoardButton>
@@ -584,9 +600,9 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                       )}
                     </div>
                   );
-                })}
-              </div>
-            )}
+                })
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -619,7 +635,7 @@ function ProgressSummaryCard({
   const stock = shipping ? m.stock : 0;
   const color = shipping ? (m.overdue ? "#ef4444" : "#22c55e") : "#3b82f6";
   const doneCount = order.items.filter(
-    (it) => (shipping ? itemShipped(it) : it.produced) >= it.ordered
+    (it) => isQtyFulfilled(shipping ? itemShipped(it) : it.produced, it.ordered)
   ).length;
 
   return (
@@ -652,14 +668,14 @@ function ProgressSummaryCard({
           </span>
           <span className="text-[var(--text-secondary)]">{shipping ? "欠货" : "待产"}</span>
           <span className="text-right font-semibold tabular-nums">
-            {formatQty(Math.max(0, total - value))}
+            {formatQty(remainingQty(total, value))}
           </span>
           {shipping ? (
             <>
               <span className="text-[var(--text-secondary)]">在库</span>
               <span
                 className={`text-right font-semibold tabular-nums ${
-                  stock > 0 ? "text-orange-500" : "text-[var(--text-secondary)]"
+                  hasPositiveQty(stock) ? "text-orange-500" : "text-[var(--text-secondary)]"
                 }`}
               >
                 {formatQty(stock)}

@@ -24,7 +24,7 @@ import {
   DialogInput,
 } from "../components/Controls";
 import { shipmentUnitMismatch } from "../utils/shipmentUnits";
-import { formatQty, inputQty, itemShipped, itemTitle, newUUID, parseQty } from "../utils/format";
+import { formatQty, hasPositiveQty, inputQty, itemShipped, itemTitle, newUUID, parseQty, remainingQty } from "../utils/format";
 
 interface DraftShipmentRow {
   source: ParsedShipmentLine;
@@ -149,9 +149,9 @@ export function ShipmentImportSheet({
       const opt = optionMap.get(key);
       if (!opt) continue;
       const nextShipped = itemShipped(opt.item) + qty;
-      if (nextShipped > opt.item.ordered + 1e-9) {
+      if (hasPositiveQty(nextShipped - opt.item.ordered)) {
         excessive.add(opt.item.id);
-      } else if (nextShipped > opt.item.produced + 1e-9) {
+      } else if (hasPositiveQty(nextShipped - opt.item.produced)) {
         insufficient.add(opt.item.id);
         shortage += nextShipped - opt.item.produced;
       }
@@ -701,7 +701,7 @@ export function ShipmentImportSheet({
                     >
                       <option value="">未匹配（点击选择目标明细）</option>
                       {options.map((opt) => {
-                        const rem = Math.max(0, opt.item.ordered - itemShipped(opt.item));
+                        const rem = remainingQty(opt.item.ordered, itemShipped(opt.item));
                         return (
                           <option key={opt.key} value={opt.key}>
                             {opt.title} · 欠 {formatQty(rem)} {opt.item.unit}

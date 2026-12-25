@@ -10,6 +10,7 @@ import {
   ClientBrandDirectory,
   formatDateTime,
   formatQty,
+  hasPositiveQty,
   inputQty,
   orderQtyError,
   itemPending,
@@ -397,7 +398,7 @@ function BulkProductionDialog({
   const [values, setValues] = useState<Record<string, string>>({});
   const submitLock = useRef(false);
   const [submitting, setSubmitting] = useState(false);
-  const pending = order.items.filter((it) => it.produced < it.ordered);
+  const pending = order.items.filter((it) => hasPositiveQty(itemPending(it)));
 
   const hasInput = Object.values(values).some((v) => v.trim() !== "");
   const valid = useMemo(() => {

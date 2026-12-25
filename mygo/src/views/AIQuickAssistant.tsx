@@ -30,6 +30,8 @@ import {
 import {
   formatISODay,
   formatQty,
+  hasPositiveQty,
+  itemPending,
   inputQty,
   itemTitle,
   newEmptyCard,
@@ -122,7 +124,7 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
     for (const [key, qty] of totalsByKey.entries()) {
       const opt = optionMap.get(key);
       if (!opt) continue;
-      if (opt.item.produced + qty > opt.item.ordered + 1e-9) {
+      if (hasPositiveQty(qty - itemPending(opt.item))) {
         excessive.add(opt.item.id);
       }
     }
@@ -516,7 +518,7 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
                           <option value="">请选择匹配的订单明细…</option>
                           {itemOptions.map((o) => (
                             <option key={o.key} value={o.key}>
-                              {o.title}（待产 {formatQty(Math.max(0, o.item.ordered - o.item.produced))}）
+                              {o.title}（待产 {formatQty(itemPending(o.item))}）
                             </option>
                           ))}
                         </select>

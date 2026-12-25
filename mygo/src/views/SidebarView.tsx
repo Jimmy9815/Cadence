@@ -57,6 +57,8 @@ export function SidebarView({ visible }: { visible: boolean }) {
 
   return (
     <aside
+      inert={!visible}
+      aria-hidden={!visible}
       style={{
         width: visible ? 212 : 0,
         opacity: visible ? 1 : 0,
