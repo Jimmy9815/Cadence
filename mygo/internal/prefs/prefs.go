@@ -2,6 +2,7 @@ package prefs
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +15,21 @@ import (
 const (
 	DefaultDeepSeekURL   = "https://api.deepseek.com"
 	DefaultDeepSeekModel = "deepseek-chat"
+
+	SecretKeyDeepSeek    = "deepseek-api-key"
+	SecretKeyRemoteToken = "remote-server-token"
 )
+
+// ErrSecretNotFound indicates no secret is stored under the requested key.
+var ErrSecretNotFound = errors.New("secret not found")
+
+// SecretStore abstracts OS credential storage (e.g. macOS Keychain, Windows Credential Manager)
+// while keeping internal/prefs decoupled from GUI runtime packages.
+type SecretStore interface {
+	Get(key string) (string, error)
+	Set(key, value string) error
+	Delete(key string) error
+}
 
 var (
 	LeadOptions     = []int{0, 1, 3, 7}
@@ -93,10 +108,12 @@ func containsInt(list []int, v int) bool {
 }
 
 type Store struct {
-	mu      sync.Mutex
-	path    string
-	keyPath string
-	prefs   Preferences
+	mu          sync.Mutex
+	path        string
+	keyPath     string
+	tokenPath   string
+	secretStore SecretStore
+	prefs       Preferences
 }
 
 func DefaultConfigDir() (string, error) {
@@ -129,9 +146,10 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{
-		path:    filepath.Join(dir, "preferences.json"),
-		keyPath: filepath.Join(dir, "deepseek_key.secret"),
-		prefs:   Default(),
+		path:      filepath.Join(dir, "preferences.json"),
+		keyPath:   filepath.Join(dir, "deepseek_key.secret"),
+		tokenPath: filepath.Join(dir, "remote_token.secret"),
+		prefs:     Default(),
 	}
 	if raw, err := os.ReadFile(s.path); err == nil {
 		var loaded Preferences
@@ -212,28 +230,94 @@ func MaskKey(key string) string {
 	return "sk-****"
 }
 
-func (s *Store) ReadCustomKey() string {
+// SetSecretStore attaches an OS-backed credential store for API keys and remote tokens.
+func (s *Store) SetSecretStore(ss SecretStore) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, err := os.ReadFile(s.keyPath)
+	s.secretStore = ss
+}
+
+// HasSecretStore reports whether an OS credential store is attached.
+func (s *Store) HasSecretStore() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.secretStore != nil
+}
+
+func (s *Store) readSecretLocked(secretKey, fallbackPath string) string {
+	if s.secretStore != nil {
+		if val, err := s.secretStore.Get(secretKey); err == nil {
+			if trimmed := strings.TrimSpace(val); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	b, err := os.ReadFile(fallbackPath)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	trimmed := strings.TrimSpace(string(b))
+	if trimmed == "" {
+		return ""
+	}
+	// Transparent one-time migration from legacy plaintext 0600 file into OS secret store.
+	if s.secretStore != nil {
+		if err := s.secretStore.Set(secretKey, trimmed); err == nil {
+			_ = os.Remove(fallbackPath)
+		}
+	}
+	return trimmed
+}
+
+func (s *Store) saveSecretLocked(secretKey, fallbackPath, value string) error {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		if s.secretStore != nil {
+			err := s.secretStore.Delete(secretKey)
+			if err != nil && !errors.Is(err, ErrSecretNotFound) && !errors.Is(err, errors.ErrUnsupported) {
+				return err
+			}
+		}
+		if err := os.Remove(fallbackPath); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if s.secretStore != nil {
+		err := s.secretStore.Set(secretKey, trimmed)
+		if err == nil {
+			_ = os.Remove(fallbackPath)
+			return nil
+		}
+		if !errors.Is(err, errors.ErrUnsupported) {
+			return err
+		}
+	}
+	return os.WriteFile(fallbackPath, []byte(trimmed), 0o600)
+}
+
+func (s *Store) ReadCustomKey() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readSecretLocked(SecretKeyDeepSeek, s.keyPath)
 }
 
 func (s *Store) SaveCustomKey(key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := strings.TrimSpace(key)
-	if k == "" {
-		err := os.Remove(s.keyPath)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	return os.WriteFile(s.keyPath, []byte(k), 0o600)
+	return s.saveSecretLocked(SecretKeyDeepSeek, s.keyPath, key)
+}
+
+func (s *Store) ReadRemoteToken() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readSecretLocked(SecretKeyRemoteToken, s.tokenPath)
+}
+
+func (s *Store) SaveRemoteToken(token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveSecretLocked(SecretKeyRemoteToken, s.tokenPath, token)
 }
 
 func ResolveDeepSeekKey(customKey, localFile string, env map[string]string) ResolvedKey {
