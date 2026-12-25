@@ -158,7 +158,7 @@ func (s *Server) isAuthorized(r *http.Request) bool {
 // StartExternalWatcher polls SQLite data_version so writes from CLI or another process push SSE updates.
 func (s *Server) StartExternalWatcher(ctx context.Context) {
 	go func() {
-		lastVer, _ := s.svc.GetDataVersion()
+		lastVer, _ := s.svc.DB.DataVersion()
 		lastDay := time.Now().Format("2006-01-02")
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -167,7 +167,7 @@ func (s *Server) StartExternalWatcher(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				ver, err := s.svc.GetDataVersion()
+				ver, err := s.svc.DB.DataVersion()
 				day := time.Now().Format("2006-01-02")
 				if err == nil && (ver != lastVer || day != lastDay) {
 					lastVer = ver

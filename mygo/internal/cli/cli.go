@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,8 +12,108 @@ import (
 
 	"cadence/internal/domain"
 	"cadence/internal/importer"
+	"cadence/internal/remote"
 	"cadence/internal/store"
 )
+
+// Backend abstracts local SQLite and remote HTTP cadence-server execution for the CLI.
+type Backend interface {
+	Snapshot() (domain.Snapshot, error)
+	SaveCard(card domain.Card, isNew bool) error
+	SaveOrder(order domain.ProductionOrder, isNew, generate bool) error
+	SaveOrderItem(item domain.OrderItem, order domain.ProductionOrder, deleting bool) error
+	Produce(orderID string, values map[string]float64) error
+	UndoProduction(logID string) error
+	ImportShipments(batch domain.ShipmentBatch, lines []store.ShipmentLineInput, orders []domain.ProductionOrder, autoProduce bool) error
+	ShipStock(order domain.ProductionOrder, itemID string) error
+	UndoShipment(batchID string, order domain.ProductionOrder) error
+	LinkCard(cardID, orderID string, remove bool) error
+	GenerateCard(order domain.ProductionOrder) error
+}
+
+type localBackend struct {
+	db *store.DB
+}
+
+func (b localBackend) Snapshot() (domain.Snapshot, error) { return b.db.Snapshot() }
+func (b localBackend) SaveCard(card domain.Card, _ bool) error {
+	return b.db.SaveCard(card)
+}
+func (b localBackend) SaveOrder(order domain.ProductionOrder, isNew, generate bool) error {
+	return b.db.SaveOrder(order, isNew, generate)
+}
+func (b localBackend) SaveOrderItem(item domain.OrderItem, order domain.ProductionOrder, deleting bool) error {
+	return b.db.SaveOrderItem(item, order, deleting)
+}
+func (b localBackend) Produce(orderID string, values map[string]float64) error {
+	return b.db.Produce(orderID, values)
+}
+func (b localBackend) UndoProduction(logID string) error {
+	return b.db.UndoProduction(logID)
+}
+func (b localBackend) ImportShipments(batch domain.ShipmentBatch, lines []store.ShipmentLineInput, orders []domain.ProductionOrder, autoProduce bool) error {
+	return b.db.ImportShipments(batch, lines, orders, autoProduce)
+}
+func (b localBackend) ShipStock(order domain.ProductionOrder, itemID string) error {
+	return b.db.ShipStock(order, itemID)
+}
+func (b localBackend) UndoShipment(batchID string, order domain.ProductionOrder) error {
+	return b.db.UndoShipment(batchID, order)
+}
+func (b localBackend) LinkCard(cardID, orderID string, remove bool) error {
+	return b.db.LinkCard(cardID, orderID, remove)
+}
+func (b localBackend) GenerateCard(order domain.ProductionOrder) error {
+	return b.db.GenerateCard(order)
+}
+
+type remoteBackend struct {
+	client *remote.Client
+}
+
+func (b remoteBackend) Snapshot() (domain.Snapshot, error) {
+	return b.client.Snapshot(context.Background())
+}
+func (b remoteBackend) SaveCard(card domain.Card, isNew bool) error {
+	_, err := b.client.ApplyCardDraft(context.Background(), card, isNew, false)
+	return err
+}
+func (b remoteBackend) SaveOrder(order domain.ProductionOrder, isNew, generate bool) error {
+	_, err := b.client.SaveOrder(context.Background(), order, isNew, generate)
+	return err
+}
+func (b remoteBackend) SaveOrderItem(item domain.OrderItem, order domain.ProductionOrder, deleting bool) error {
+	_, err := b.client.SaveOrderItem(context.Background(), item, order, deleting)
+	return err
+}
+func (b remoteBackend) Produce(orderID string, values map[string]float64) error {
+	_, err := b.client.Produce(context.Background(), orderID, values)
+	return err
+}
+func (b remoteBackend) UndoProduction(logID string) error {
+	_, err := b.client.UndoProduction(context.Background(), logID)
+	return err
+}
+func (b remoteBackend) ImportShipments(batch domain.ShipmentBatch, lines []store.ShipmentLineInput, orders []domain.ProductionOrder, autoProduce bool) error {
+	_, err := b.client.ImportShipments(context.Background(), batch, lines, orders, autoProduce)
+	return err
+}
+func (b remoteBackend) ShipStock(order domain.ProductionOrder, itemID string) error {
+	_, err := b.client.ShipStock(context.Background(), order, itemID)
+	return err
+}
+func (b remoteBackend) UndoShipment(batchID string, order domain.ProductionOrder) error {
+	_, err := b.client.UndoShipment(context.Background(), batchID, order)
+	return err
+}
+func (b remoteBackend) LinkCard(cardID, orderID string, remove bool) error {
+	_, err := b.client.LinkCard(context.Background(), cardID, orderID, remove)
+	return err
+}
+func (b remoteBackend) GenerateCard(order domain.ProductionOrder) error {
+	_, err := b.client.GenerateCard(context.Background(), order)
+	return err
+}
 
 const OrderModuleHelp = `cadence order list [--client TEXT] [--brand TEXT] [--search TEXT] [--status active|archived|all]
 cadence order get|archive|restore|generate-card ORDER_ID
@@ -31,7 +132,11 @@ cadence order link|unlink ORDER_ID --card CARD_ID
 明细字段支持 --model TEXT --code TEXT --size TEXT --spec TEXT --unit TEXT --due YYYY-MM-DD --notes TEXT
 --po 是 --name 的别名，不能同时使用。更新时可用 --due none 清除日期。list 默认只返回未归档订单。`
 
-const RootHelp = `cadence boards
+const RootHelp = `全局连接选项（放在子命令之前）：
+  --db PATH                     指定本机 SQLite 数据库路径
+  --server URL [--token TOKEN]  连接远端 cadence-server（也支持环境变量 CADENCE_SERVER / CADENCE_API_TOKEN）
+
+cadence boards
 cadence list [--board ID] [--stage ID] [--search TEXT] [--status active|archived|all]
 cadence get|archive|restore ID
 cadence create --title TEXT [--board ID] [--stage ID] [字段]
@@ -43,42 +148,104 @@ boards 返回看板和阶段 ID。每类仅一个看板时新建使用默认看�
 
 ` + OrderModuleHelp
 
-// Run executes the CLI against db (or opens the default DB if nil), writing stdout/stderr and returning an exit code.
+// Run executes the CLI against db (if provided), remote --server/CADENCE_SERVER, or local SQLite.
 func Run(args []string, db *store.DB, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (len(args) == 1 && (args[0] == "--help" || args[0] == "help" || args[0] == "-h")) {
 		_, _ = fmt.Fprintln(stdout, RootHelp)
 		return 0
 	}
-	// Support optional leading --db PATH flag
-	dbPath := ""
-	if len(args) >= 2 && args[0] == "--db" {
-		dbPath = args[1]
-		args = args[2:]
-		if len(args) == 0 {
-			_, _ = fmt.Fprintln(stdout, RootHelp)
-			return 0
+
+	// Parse optional leading global flags: --db, --server, --token
+	var dbPath, serverURL, token string
+	var hasDBFlag, hasServerFlag, hasTokenFlag bool
+	for len(args) > 0 {
+		arg := args[0]
+		switch {
+		case arg == "--db":
+			if len(args) < 2 || strings.HasPrefix(args[1], "--") {
+				writeCLIError(stderr, domain.Err("--db 缺少路径"))
+				return 1
+			}
+			dbPath, hasDBFlag = args[1], true
+			args = args[2:]
+		case strings.HasPrefix(arg, "--db="):
+			dbPath, hasDBFlag = strings.TrimPrefix(arg, "--db="), true
+			args = args[1:]
+		case arg == "--server":
+			if len(args) < 2 || strings.HasPrefix(args[1], "--") {
+				writeCLIError(stderr, domain.Err("--server 缺少地址"))
+				return 1
+			}
+			serverURL, hasServerFlag = args[1], true
+			args = args[2:]
+		case strings.HasPrefix(arg, "--server="):
+			serverURL, hasServerFlag = strings.TrimPrefix(arg, "--server="), true
+			args = args[1:]
+		case arg == "--token":
+			if len(args) < 2 || strings.HasPrefix(args[1], "--") {
+				writeCLIError(stderr, domain.Err("--token 缺少令牌"))
+				return 1
+			}
+			token, hasTokenFlag = args[1], true
+			args = args[2:]
+		case strings.HasPrefix(arg, "--token="):
+			token, hasTokenFlag = strings.TrimPrefix(arg, "--token="), true
+			args = args[1:]
+		default:
+			goto doneGlobalFlags
 		}
+	}
+doneGlobalFlags:
+	if len(args) == 0 || (len(args) == 1 && (args[0] == "--help" || args[0] == "help" || args[0] == "-h")) {
+		_, _ = fmt.Fprintln(stdout, RootHelp)
+		return 0
 	}
 	if args[0] == "order" && (len(args) == 1 || args[1] == "--help" || args[1] == "help") {
 		_, _ = fmt.Fprintln(stdout, OrderModuleHelp)
 		return 0
 	}
 
-	ownDB := false
-	if db == nil {
-		var err error
-		db, err = store.Open(dbPath)
-		if err != nil {
-			writeCLIError(stderr, err)
-			return 1
-		}
-		ownDB = true
-	}
-	if ownDB {
-		defer db.Close()
+	if hasDBFlag && hasServerFlag {
+		writeCLIError(stderr, domain.Err("--db 与 --server 不能同时使用"))
+		return 1
 	}
 
-	out, err := Execute(args, db)
+	var backend Backend
+	if db != nil && !hasServerFlag {
+		backend = localBackend{db: db}
+	} else {
+		if !hasServerFlag && !hasDBFlag {
+			serverURL = strings.TrimSpace(os.Getenv("CADENCE_SERVER"))
+			if serverURL == "" {
+				serverURL = strings.TrimSpace(os.Getenv("CADENCE_SERVER_URL"))
+			}
+		}
+		if strings.TrimSpace(serverURL) != "" {
+			if !hasTokenFlag {
+				token = strings.TrimSpace(os.Getenv("CADENCE_API_TOKEN"))
+			}
+			cl, err := remote.New(serverURL, token)
+			if err != nil {
+				writeCLIError(stderr, err)
+				return 1
+			}
+			backend = remoteBackend{client: cl}
+		} else {
+			if hasTokenFlag {
+				writeCLIError(stderr, domain.Err("--token 需配合 --server 或环境变量 CADENCE_SERVER 使用"))
+				return 1
+			}
+			opened, err := store.Open(dbPath)
+			if err != nil {
+				writeCLIError(stderr, err)
+				return 1
+			}
+			defer opened.Close()
+			backend = localBackend{db: opened}
+		}
+	}
+
+	out, err := ExecuteWithBackend(args, backend)
 	if err != nil {
 		writeCLIError(stderr, err)
 		return 1
@@ -163,8 +330,13 @@ func toCardOutput(c domain.Card) cardOutput {
 	}
 }
 
-// Execute parses and executes a CLI command directly against db and returns compact JSON.
+// Execute parses and executes a CLI command directly against a local SQLite DB.
 func Execute(args []string, db *store.DB) ([]byte, error) {
+	return ExecuteWithBackend(args, localBackend{db: db})
+}
+
+// ExecuteWithBackend parses and executes a CLI command against any Backend (local or remote).
+func ExecuteWithBackend(args []string, db Backend) ([]byte, error) {
 	if len(args) == 0 {
 		return nil, domain.Err("未知命令，请查看 --help")
 	}
@@ -480,7 +652,7 @@ func Execute(args []string, db *store.DB) ([]byte, error) {
 		}
 	}
 
-	if err := db.SaveCard(card); err != nil {
+	if err := db.SaveCard(card, cmd == "create"); err != nil {
 		return nil, err
 	}
 	after, err := db.Snapshot()
@@ -587,7 +759,7 @@ func toOrderOutput(o domain.ProductionOrder, relatedBatches []domain.ShipmentBat
 	}
 }
 
-func executeOrderModule(args []string, db *store.DB) ([]byte, error) {
+func executeOrderModule(args []string, db Backend) ([]byte, error) {
 	if len(args) == 0 {
 		return nil, domain.Err("未知订单命令，请查看 order --help")
 	}

@@ -25,6 +25,7 @@ type CadenceService struct {
 	DB       *store.DB
 	Prefs    *prefs.Store
 	mu       sync.RWMutex
+	localSeq int
 	onChange []func()
 }
 
@@ -43,9 +44,10 @@ func OnChange(s *CadenceService, fn func()) {
 }
 
 func (s *CadenceService) notifyChanged() {
-	s.mu.RLock()
+	s.mu.Lock()
+	s.localSeq++
 	listeners := append([]func(){}, s.onChange...)
-	s.mu.RUnlock()
+	s.mu.Unlock()
 	for _, fn := range listeners {
 		go fn()
 	}
@@ -64,7 +66,7 @@ func (s *CadenceService) GetSnapshot() (SnapshotResponse, error) {
 	if err != nil {
 		return SnapshotResponse{}, err
 	}
-	ver, _ := s.DB.DataVersion()
+	ver, _ := s.GetDataVersion()
 	return SnapshotResponse{
 		Snapshot:    snap,
 		DataVersion: ver,
@@ -73,7 +75,14 @@ func (s *CadenceService) GetSnapshot() (SnapshotResponse, error) {
 }
 
 func (s *CadenceService) GetDataVersion() (int, error) {
-	return s.DB.DataVersion()
+	dbVer, err := s.DB.DataVersion()
+	if err != nil {
+		return 0, err
+	}
+	s.mu.RLock()
+	seq := s.localSeq
+	s.mu.RUnlock()
+	return dbVer + seq, nil
 }
 
 // Boards & Stages
