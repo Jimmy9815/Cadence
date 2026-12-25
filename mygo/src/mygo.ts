@@ -4,6 +4,11 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AIParseCardTextRequest {
+  text: string;
+  instruction: string;
+}
+
 export interface AIParseOrderSheetsRequest {
   sheets: ImportSheet[];
   fileName: string;
@@ -13,6 +18,12 @@ export interface AIParseOrderSheetsRequest {
 export interface AIParseOrderTextRequest {
   text: string;
   fileName: string;
+  instruction: string;
+}
+
+export interface AIParseProductionTextRequest {
+  text: string;
+  defaultOrderID: string;
   instruction: string;
 }
 
@@ -141,6 +152,17 @@ export interface DetectMappingRequest {
   client: string;
 }
 
+export interface ExtractImageTextRequest {
+  fileName: string;
+  contentBase64: string;
+}
+
+export interface ImageOCRResult {
+  text: string;
+  engine: string;
+  warnings: string[];
+}
+
 export interface ImportSheet {
   name: string;
   rows: string[][];
@@ -218,10 +240,42 @@ export interface OrderParseBatch {
   failures: ChunkFailure[];
 }
 
+export interface ParsedCardDraft {
+  title: string;
+  client: string;
+  brand: string;
+  priority: Priority;
+  due?: string;
+  tags: string[];
+  notes: string;
+  items: string[];
+  boardKind: BoardKind;
+  warnings: string[];
+}
+
 export interface ParsedFileResult {
   fileName: string;
   contentHash: string;
   sheets: ImportSheet[];
+}
+
+export interface ParsedProductionLine {
+  id: string;
+  matchedOrderID?: string;
+  matchedItemID?: string;
+  sourceModel: string;
+  sourceSpec: string;
+  quantity: number;
+  unit: string;
+  sourcePO: string;
+  notes: string;
+  confidence: string;
+  included: boolean;
+}
+
+export interface ParsedProductionResult {
+  lines: ParsedProductionLine[];
+  warnings: string[];
 }
 
 export interface ParsedShipment {
@@ -251,6 +305,11 @@ export interface PickedAttachment {
   path: string;
   directory: boolean;
   created: string;
+}
+
+export interface PickedImage {
+  fileName: string;
+  contentBase64: string;
 }
 
 export interface Preferences {
@@ -437,8 +496,10 @@ export interface UndoShipmentRequest {
  * 3. Automated integration tests
  */
 export const Cadence = {
+  aiParseCardText: bind<[AIParseCardTextRequest], ParsedCardDraft>("Cadence.AIParseCardText", (req: AIParseCardTextRequest) => [req]),
   aiParseOrderSheets: bind<[AIParseOrderSheetsRequest], OrderParseBatch>("Cadence.AIParseOrderSheets", (req: AIParseOrderSheetsRequest) => [req]),
   aiParseOrderText: bind<[AIParseOrderTextRequest], PreviewResult>("Cadence.AIParseOrderText", (req: AIParseOrderTextRequest) => [req]),
+  aiParseProductionText: bind<[AIParseProductionTextRequest], ParsedProductionResult>("Cadence.AIParseProductionText", (req: AIParseProductionTextRequest) => [req]),
   aiParseShipmentSheets: bind<[AIParseShipmentSheetsRequest], ShipmentParseBatch>("Cadence.AIParseShipmentSheets", (req: AIParseShipmentSheetsRequest) => [req]),
   aiParseShipmentText: bind<[AIParseShipmentTextRequest], AIParseShipmentTextResponse>("Cadence.AIParseShipmentText", (req: AIParseShipmentTextRequest) => [req]),
   aiRetryOrderBatch: bind<[OrderParseBatch], OrderParseBatch>("Cadence.AIRetryOrderBatch", (batch: OrderParseBatch) => [batch]),
@@ -452,6 +513,7 @@ export const Cadence = {
   deleteOrder: bind<[ProductionOrder], Snapshot>("Cadence.DeleteOrder", (order: ProductionOrder) => [order]),
   detectMapping: bind<[DetectMappingRequest], OrderMapping>("Cadence.DetectMapping", (req: DetectMappingRequest) => [req]),
   exportBackupJSON: bind<[], string>("Cadence.ExportBackupJSON", () => []),
+  extractImageText: bind<[ExtractImageTextRequest], ImageOCRResult>("Cadence.ExtractImageText", (req: ExtractImageTextRequest) => [req]),
   generateCard: bind<[ProductionOrder], Snapshot>("Cadence.GenerateCard", (order: ProductionOrder) => [order]),
   getDataVersion: bind<[], number>("Cadence.GetDataVersion", () => []),
   getDeepSeekKeyStatus: bind<[], ResolvedKey>("Cadence.GetDeepSeekKeyStatus", () => []),
@@ -496,6 +558,7 @@ export const Desktop = {
   openPath: bind<[string], void>("Desktop.OpenPath", (path: string) => [path]),
   pickAttachments: bind<[boolean], PickedAttachment[]>("Desktop.PickAttachments", (directories: boolean) => [directories]),
   pickBackupJSON: bind<[], string>("Desktop.PickBackupJSON", () => []),
+  pickImage: bind<[], PickedImage>("Desktop.PickImage", () => []),
   pickSpreadsheet: bind<[], string>("Desktop.PickSpreadsheet", () => []),
   previewPath: bind<[string], void>("Desktop.PreviewPath", (path: string) => [path]),
   revealPath: bind<[string], void>("Desktop.RevealPath", (path: string) => [path]),

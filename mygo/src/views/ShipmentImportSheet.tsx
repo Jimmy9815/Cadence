@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Download, Loader2 } from "lucide-react";
+import { AlertTriangle, Download, ImagePlus, Loader2 } from "lucide-react";
+import { isSupportedImageFile } from "./AIQuickAssistant";
 import {
   cadenceAPI,
   desktopAPI,
@@ -167,6 +168,26 @@ export function ShipmentImportSheet({
     setMessage("");
     setFailed(null);
     setWarnings([]);
+    if (isSupportedImageFile(file)) {
+      setProgress("正在识别出货单图片文字…");
+      try {
+        const b64 = await fileToBase64(file);
+        const ocr = await cadenceAPI.extractImageText({
+          fileName: file.name || "shipment-image.png",
+          contentBase64: b64,
+        });
+        setPaste(true);
+        setPasted((prev) => (prev.trim() ? `${prev.trim()}\n${ocr.text}` : ocr.text));
+        setFileName(file.name);
+        store.showNotice(`已通过 ${ocr.engine} 识别出货单图片`);
+      } catch (e) {
+        setMessage(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+        setProgress("");
+      }
+      return;
+    }
     setProgress("正在读取表格…");
     try {
       const b64 = await fileToBase64(file);
@@ -179,6 +200,29 @@ export function ShipmentImportSheet({
       setBatchNumber("");
       setShippedAt(undefined);
       setNotes("");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setProgress("");
+    }
+  };
+
+  const pickImageForOCR = async () => {
+    if (busy) return;
+    try {
+      const picked = await desktopAPI.pickImage();
+      if (!picked) return;
+      setBusy(true);
+      setMessage("");
+      setFailed(null);
+      setWarnings([]);
+      setProgress("正在识别出货单图片文字…");
+      const ocr = await cadenceAPI.extractImageText(picked);
+      setPaste(true);
+      setPasted((prev) => (prev.trim() ? `${prev.trim()}\n${ocr.text}` : ocr.text));
+      setFileName(picked.fileName);
+      store.showNotice(`已通过 ${ocr.engine} 识别出货单图片`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));
     } finally {
@@ -347,7 +391,7 @@ export function ShipmentImportSheet({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".xlsx,.csv,.xls"
+        accept=".xlsx,.csv,.xls,.png,.jpg,.jpeg,.webp,.heic"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -459,13 +503,35 @@ export function ShipmentImportSheet({
             />
 
             {paste ? (
-              <textarea
-                value={pasted}
-                onChange={(e) => setPasted(e.target.value)}
-                rows={7}
-                placeholder="粘贴出货明细文本"
-                className="w-full rounded-[9px] bg-[var(--bg-surface-subtle)] p-3 text-[13px] outline-none border border-[var(--hairline)] focus:border-[var(--accent)]/60 resize-none"
-              />
+              <div className="flex flex-col gap-2">
+                <textarea
+                  value={pasted}
+                  onChange={(e) => setPasted(e.target.value)}
+                  onPaste={(e) => {
+                    const items = e.clipboardData?.items;
+                    if (!items) return;
+                    for (const item of Array.from(items)) {
+                      if (item.type.startsWith("image/")) {
+                        const f = item.getAsFile();
+                        if (f) {
+                          e.preventDefault();
+                          void loadBrowserFile(f);
+                          return;
+                        }
+                      }
+                    }
+                  }}
+                  rows={7}
+                  placeholder="粘贴出货明细文本，或按 ⌘V 直接粘贴包装单/出货单照片截图"
+                  className="w-full rounded-[9px] bg-[var(--bg-surface-subtle)] p-3 text-[13px] outline-none border border-[var(--hairline)] focus:border-[var(--accent)]/60 resize-none"
+                />
+                <div className="flex justify-start">
+                  <BoardButton size="xs" disabled={busy} onClick={() => void pickImageForOCR()}>
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>拍照 / 选图识字</span>
+                  </BoardButton>
+                </div>
+              </div>
             ) : (
               <>
                 <button
@@ -495,7 +561,7 @@ export function ShipmentImportSheet({
                     {fileName || "拖入出货明细表，或点击选择文件"}
                   </div>
                   <div className="text-[12px] text-[var(--text-secondary)]">
-                    {fileName ? "点击或拖入新文件替换" : "XLSX · CSV · XLS"}
+                    {fileName ? "点击或拖入新文件替换" : "XLSX · CSV · XLS · PNG/JPG 识图"}
                   </div>
                 </button>
 

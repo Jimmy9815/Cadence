@@ -6,6 +6,7 @@ import { SidebarView } from "./SidebarView";
 import { HomeView } from "./HomeView";
 import { BoardView } from "./BoardView";
 import { CardEditor } from "./CardEditor";
+import { AIQuickAssistant } from "./AIQuickAssistant";
 import { OrderWorkspaceView } from "./OrderWorkspaceView";
 import { OrderDialogsHost } from "./OrderDialogs";
 import { SettingsView } from "./SettingsView";
@@ -30,6 +31,7 @@ export function AppShell() {
       store.archiveDialog ||
       store.orderDialog ||
       store.quickCaptureOpen ||
+      store.aiAssistantOpen ||
       store.confirmState
   );
 
@@ -50,6 +52,12 @@ export function AppShell() {
       if (key === "," && !showingDialog) {
         e.preventDefault();
         store.openSettings(null, "general");
+        return;
+      }
+      // Cmd+Shift+A: open AI Quick Assistant
+      if (e.shiftKey && !e.altKey && key === "a" && !showingDialog) {
+        e.preventDefault();
+        store.setAIAssistantOpen(true);
         return;
       }
       // Cmd+F: focus search
@@ -177,6 +185,10 @@ export function AppShell() {
 
       {store.quickCaptureOpen && (
         <QuickCaptureDialog onClose={() => store.setQuickCaptureOpen(false)} />
+      )}
+
+      {store.aiAssistantOpen && (
+        <AIQuickAssistant onClose={() => store.setAIAssistantOpen(false)} />
       )}
 
       {store.confirmState && (

@@ -475,6 +475,16 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
                 )}
             </div>
 
+            {/* Quick Action: AI Assistant */}
+            <BoardButton
+              size="sm"
+              title={`AI 快捷报产与建卡 (${isMacPlatform(store.desktopInfo.os) ? "⇧⌘A" : "Ctrl+Shift+A"})`}
+              onClick={() => store.setAIAssistantOpen(true)}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>AI 助手</span>
+            </BoardButton>
+
             {/* Quick Action: Shipment Import */}
             <BoardButton
               size="sm"

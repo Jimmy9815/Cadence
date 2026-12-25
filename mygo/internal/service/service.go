@@ -624,6 +624,97 @@ func (s *CadenceService) AIRetryShipmentBatch(ctx context.Context, batch importe
 	return ds.RetryShipmentBatch(ctx, batch, nil)
 }
 
+func (s *CadenceService) collectClientsBrandsAndTags() (clients, brands, tags []string) {
+	cSet, bSet, tSet := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	snap, err := s.DB.Snapshot()
+	if err != nil {
+		return nil, nil, nil
+	}
+	for _, c := range snap.Cards {
+		if v := strings.TrimSpace(c.Client); v != "" {
+			cSet[v] = true
+		}
+		if v := strings.TrimSpace(c.Brand); v != "" {
+			bSet[v] = true
+		}
+		for _, t := range c.Tags {
+			if v := strings.TrimSpace(t); v != "" {
+				tSet[v] = true
+			}
+		}
+	}
+	for _, o := range snap.Orders {
+		if v := strings.TrimSpace(o.Client); v != "" {
+			cSet[v] = true
+		}
+		if v := strings.TrimSpace(o.Brand); v != "" {
+			bSet[v] = true
+		}
+	}
+	for v := range cSet {
+		clients = append(clients, v)
+	}
+	for v := range bSet {
+		brands = append(brands, v)
+	}
+	for v := range tSet {
+		tags = append(tags, v)
+	}
+	return clients, brands, tags
+}
+
+type ExtractImageTextRequest struct {
+	FileName      string `json:"fileName"`
+	ContentBase64 string `json:"contentBase64"`
+}
+
+func (s *CadenceService) ExtractImageText(ctx context.Context, req ExtractImageTextRequest) (importer.ImageOCRResult, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.ContentBase64))
+	if err != nil {
+		return importer.ImageOCRResult{}, domain.Err("图片内容编码无效")
+	}
+	ds, _ := s.deepSeekClient()
+	return importer.ExtractImageText(ctx, req.FileName, raw, ds)
+}
+
+type AIParseProductionTextRequest struct {
+	Text           string `json:"text"`
+	DefaultOrderID string `json:"defaultOrderID"`
+	Instruction    string `json:"instruction"`
+}
+
+func (s *CadenceService) AIParseProductionText(ctx context.Context, req AIParseProductionTextRequest) (importer.ParsedProductionResult, error) {
+	ds, err := s.deepSeekClient()
+	if err != nil {
+		return importer.ParsedProductionResult{}, err
+	}
+	snap, err := s.DB.Snapshot()
+	if err != nil {
+		return importer.ParsedProductionResult{}, err
+	}
+	active := make([]domain.ProductionOrder, 0, len(snap.Orders))
+	for _, o := range snap.Orders {
+		if !o.Archived && len(o.Items) > 0 {
+			active = append(active, o)
+		}
+	}
+	return ds.ParseProductionText(ctx, req.Text, active, req.DefaultOrderID, req.Instruction)
+}
+
+type AIParseCardTextRequest struct {
+	Text        string `json:"text"`
+	Instruction string `json:"instruction"`
+}
+
+func (s *CadenceService) AIParseCardText(ctx context.Context, req AIParseCardTextRequest) (importer.ParsedCardDraft, error) {
+	ds, err := s.deepSeekClient()
+	if err != nil {
+		return importer.ParsedCardDraft{}, err
+	}
+	clients, brands, tags := s.collectClientsBrandsAndTags()
+	return ds.ParseCardText(ctx, req.Text, req.Instruction, clients, brands, tags, time.Now())
+}
+
 func (s *CadenceService) CheckDuplicateShipment(sourceHash, pastedText string) (string, error) {
 	hash := sourceHash
 	if hash == "" && strings.TrimSpace(pastedText) != "" {

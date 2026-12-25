@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, Download, Loader2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, Download, ImagePlus, Loader2 } from "lucide-react";
+import { isSupportedImageFile } from "./AIQuickAssistant";
 import {
   cadenceAPI,
   desktopAPI,
@@ -260,12 +261,53 @@ export function OrderImportSheet({
   const loadBrowserFile = async (file: File) => {
     setBusy(true);
     setMessage("");
+    if (isSupportedImageFile(file)) {
+      setProgressText("正在识别单据图片文字…");
+      try {
+        const b64 = await fileToBase64(file);
+        const ocr = await cadenceAPI.extractImageText({
+          fileName: file.name || "order-image.png",
+          contentBase64: b64,
+        });
+        setPaste(true);
+        setPasted((prev) => (prev.trim() ? `${prev.trim()}\n${ocr.text}` : ocr.text));
+        setFileName(file.name);
+        store.showNotice(`已通过 ${ocr.engine} 识别图片，可直接点「AI 识别订单」`);
+      } catch (e) {
+        setMessage(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+        setProgressText("");
+      }
+      return;
+    }
     setProgressText("正在读取表格…");
     try {
       const b64 = await fileToBase64(file);
       const parsed = await cadenceAPI.parseUploadedFile(file.name, b64);
       const baseName = file.name.replace(/\.[^.]+$/, "");
       await afterParsedSheets(parsed.sheets, baseName);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setProgressText("");
+    }
+  };
+
+  const pickImageForOCR = async () => {
+    if (busy) return;
+    try {
+      const picked = await desktopAPI.pickImage();
+      if (!picked) return;
+      setBusy(true);
+      setMessage("");
+      setProgressText("正在识别单据图片文字…");
+      const ocr = await cadenceAPI.extractImageText(picked);
+      setPaste(true);
+      setPasted((prev) => (prev.trim() ? `${prev.trim()}\n${ocr.text}` : ocr.text));
+      setFileName(picked.fileName);
+      store.showNotice(`已通过 ${ocr.engine} 识别图片，可直接点「AI 识别订单」`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));
     } finally {
@@ -458,7 +500,7 @@ export function OrderImportSheet({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".xlsx,.csv,.xls"
+        accept=".xlsx,.csv,.xls,.png,.jpg,.jpeg,.webp,.heic"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -563,11 +605,29 @@ export function OrderImportSheet({
                 <textarea
                   value={pasted}
                   onChange={(e) => setPasted(e.target.value)}
+                  onPaste={(e) => {
+                    const items = e.clipboardData?.items;
+                    if (!items) return;
+                    for (const item of Array.from(items)) {
+                      if (item.type.startsWith("image/")) {
+                        const f = item.getAsFile();
+                        if (f) {
+                          e.preventDefault();
+                          void loadBrowserFile(f);
+                          return;
+                        }
+                      }
+                    }
+                  }}
                   rows={7}
-                  placeholder="粘贴微信、邮件或表格文本"
+                  placeholder="粘贴微信、邮件、表格文本，或按 ⌘V 直接粘贴单据截图"
                   className="w-full rounded-[9px] bg-[var(--bg-surface-subtle)] p-3 text-[13px] outline-none border border-[var(--hairline)] focus:border-[var(--accent)]/60 resize-none"
                 />
-                <div className="flex justify-center">
+                <div className="flex items-center justify-center gap-2">
+                  <BoardButton disabled={busy} onClick={() => void pickImageForOCR()}>
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>选图识字</span>
+                  </BoardButton>
                   <BoardButton
                     primary
                     disabled={!pasted.trim() || missingKey || busy}
@@ -611,7 +671,7 @@ export function OrderImportSheet({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    {["XLSX", "CSV", "XLS"].map((ext) => (
+                    {["XLSX", "CSV", "XLS", "PNG/JPG 识图"].map((ext) => (
                       <span
                         key={ext}
                         className="rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]"

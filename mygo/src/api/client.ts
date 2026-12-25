@@ -3,8 +3,10 @@ import {
   Cadence as MyGoCadence,
   Desktop as MyGoDesktop,
   events as mygoEvents,
+  type AIParseCardTextRequest,
   type AIParseOrderSheetsRequest,
   type AIParseOrderTextRequest,
+  type AIParseProductionTextRequest,
   type AIParseShipmentSheetsRequest,
   type AIParseShipmentTextRequest,
   type AIParseShipmentTextResponse,
@@ -15,13 +17,19 @@ import {
   type CreateBoardRequest,
   type DesktopInfo,
   type DetectMappingRequest,
+  type ExtractImageTextRequest,
+  type ImageOCRResult,
   type ImportShipmentsRequest,
   type LinkCardRequest,
   type MoveCardRequest,
   type OrderMapping,
   type OrderParseBatch,
+  type ParsedCardDraft,
   type ParsedFileResult,
+  type ParsedProductionLine,
+  type ParsedProductionResult,
   type PickedAttachment,
+  type PickedImage,
   type Preferences,
   type PreviewLocalOrdersRequest,
   type PreviewResult,
@@ -42,8 +50,10 @@ import {
 } from "../mygo";
 
 export type {
+  AIParseCardTextRequest,
   AIParseOrderSheetsRequest,
   AIParseOrderTextRequest,
+  AIParseProductionTextRequest,
   AIParseShipmentSheetsRequest,
   AIParseShipmentTextRequest,
   AIParseShipmentTextResponse,
@@ -61,6 +71,8 @@ export type {
   CreateBoardRequest,
   DesktopInfo,
   DetectMappingRequest,
+  ExtractImageTextRequest,
+  ImageOCRResult,
   ImportSheet,
   ImportShipmentsRequest,
   ImportTemplate,
@@ -70,10 +82,14 @@ export type {
   OrderItem,
   OrderMapping,
   OrderParseBatch,
+  ParsedCardDraft,
   ParsedFileResult,
+  ParsedProductionLine,
+  ParsedProductionResult,
   ParsedShipment,
   ParsedShipmentLine,
   PickedAttachment,
+  PickedImage,
   Preferences,
   PreviewLocalOrdersRequest,
   PreviewResult,
@@ -529,6 +545,15 @@ export const cadenceAPI = {
   aiRetryShipmentBatch: (batch: ShipmentParseBatch): Promise<ShipmentParseBatch> =>
     useHTTP() ? httpReq("POST", "/api/v1/ai/retry-shipment-batch", batch) : MyGoCadence.aiRetryShipmentBatch(batch),
 
+  extractImageText: (req: ExtractImageTextRequest): Promise<ImageOCRResult> =>
+    useHTTP() ? httpReq("POST", "/api/v1/ai/extract-image-text", req) : MyGoCadence.extractImageText(req),
+
+  aiParseProductionText: (req: AIParseProductionTextRequest): Promise<ParsedProductionResult> =>
+    useHTTP() ? httpReq("POST", "/api/v1/ai/parse-production-text", req) : MyGoCadence.aiParseProductionText(req),
+
+  aiParseCardText: (req: AIParseCardTextRequest): Promise<ParsedCardDraft> =>
+    useHTTP() ? httpReq("POST", "/api/v1/ai/parse-card-text", req) : MyGoCadence.aiParseCardText(req),
+
   checkDuplicateShipment: async (sourceHash: string, pastedText: string): Promise<string> => {
     if (useHTTP()) {
       const r = await httpReq<{ warning: string }>("POST", "/api/v1/import/check-duplicate-shipment", {
@@ -663,6 +688,38 @@ export const desktopAPI = {
   pickSpreadsheet: async (): Promise<string> => {
     if (!isMyGoRuntime()) return "";
     return MyGoDesktop.pickSpreadsheet();
+  },
+
+  pickImage: async (): Promise<PickedImage | null> => {
+    if (isMyGoRuntime()) {
+      const picked = await MyGoDesktop.pickImage();
+      return picked.contentBase64 ? picked : null;
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val: PickedImage | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp,.heic";
+      input.oncancel = () => done(null);
+      input.onchange = async () => {
+        const f = input.files?.[0];
+        if (!f) {
+          done(null);
+          return;
+        }
+        try {
+          done({ fileName: f.name, contentBase64: await fileToBase64(f) });
+        } catch {
+          done(null);
+        }
+      };
+      input.click();
+    });
   },
 
   exportBackupDialog: async (): Promise<string> => {

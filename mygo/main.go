@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -160,6 +161,35 @@ func (d *Desktop) PickAttachments(ctx context.Context, directories bool) ([]Pick
 		})
 	}
 	return out, nil
+}
+
+type PickedImage struct {
+	FileName      string `json:"fileName"`
+	ContentBase64 string `json:"contentBase64"`
+}
+
+func (d *Desktop) PickImage(ctx context.Context) (PickedImage, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent: mygo.CallerWindow(ctx),
+		Title:  "选择单据或聊天截图",
+		Filters: []mygo.FileFilter{
+			{Name: "图片文件", Extensions: []string{"png", "jpg", "jpeg", "webp", "heic", "heif"}},
+		},
+	})
+	if err != nil {
+		return PickedImage{}, domain.Err(err.Error())
+	}
+	if len(paths) == 0 {
+		return PickedImage{}, nil
+	}
+	raw, err := os.ReadFile(paths[0])
+	if err != nil {
+		return PickedImage{}, domain.Errf("读取图片失败：%v", err)
+	}
+	return PickedImage{
+		FileName:      filepath.Base(paths[0]),
+		ContentBase64: base64.StdEncoding.EncodeToString(raw),
+	}, nil
 }
 
 func (d *Desktop) PickSpreadsheet(ctx context.Context) (string, error) {

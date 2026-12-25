@@ -131,6 +131,8 @@ interface StoreContextValue {
   setOrderDialog: (d: OrderDialogState | null) => void;
   quickCaptureOpen: boolean;
   setQuickCaptureOpen: (v: boolean) => void;
+  aiAssistantOpen: boolean;
+  setAIAssistantOpen: (v: boolean) => void;
 
   confirm: (opts: ConfirmOptions) => Promise<"confirm" | "secondary" | "cancel">;
   confirmState: { opts: ConfirmOptions; resolve: (r: "confirm" | "secondary" | "cancel") => void } | null;
@@ -209,6 +211,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [namingDialog, setNamingDialog] = useState<NamingState | null>(null);
   const [orderDialog, setOrderDialog] = useState<OrderDialogState | null>(null);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [aiAssistantOpen, setAIAssistantOpen] = useState(false);
 
   const [confirmState, setConfirmState] = useState<{
     opts: ConfirmOptions;
@@ -844,6 +847,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setOrderDialog,
     quickCaptureOpen,
     setQuickCaptureOpen,
+    aiAssistantOpen,
+    setAIAssistantOpen,
     confirm,
     confirmState,
     resolveConfirm,

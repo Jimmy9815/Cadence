@@ -557,6 +557,30 @@ func (s *Server) registerRoutes() {
 		res, err := s.svc.AIRetryShipmentBatch(r.Context(), req)
 		respond(w, res, err)
 	})
+	m.HandleFunc("POST /api/v1/ai/extract-image-text", func(w http.ResponseWriter, r *http.Request) {
+		var req service.ExtractImageTextRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.ExtractImageText(r.Context(), req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/ai/parse-production-text", func(w http.ResponseWriter, r *http.Request) {
+		var req service.AIParseProductionTextRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.AIParseProductionText(r.Context(), req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/ai/parse-card-text", func(w http.ResponseWriter, r *http.Request) {
+		var req service.AIParseCardTextRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.AIParseCardText(r.Context(), req)
+		respond(w, res, err)
+	})
 	m.HandleFunc("POST /api/v1/import/check-duplicate-shipment", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			SourceHash string `json:"sourceHash"`
