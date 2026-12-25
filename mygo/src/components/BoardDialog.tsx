@@ -8,6 +8,9 @@ import {
 } from "../utils/overlayStack";
 
 export function BoardDialog({
+  discardOnly = false,
+  confirmTitle,
+  confirmMessage,
   changed = false,
   canSave = true,
   onSave,
@@ -15,11 +18,14 @@ export function BoardDialog({
   children,
   widthClass = "",
 }: {
+  discardOnly?: boolean;
+  confirmTitle?: string;
+  confirmMessage?: string;
   changed?: boolean;
   canSave?: boolean;
   onSave?: () => void;
   onClose: () => void;
-  children: React.ReactNode;
+  children: React.ReactNode | ((controls: { requestClose: () => void }) => React.ReactNode);
   widthClass?: string;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -40,6 +46,7 @@ export function BoardDialog({
   }, [changed, onClose]);
 
   useOverlayEscape(!confirming, requestClose);
+  const save = !discardOnly && canSave ? onSave : undefined;
 
   return createPortal(
     <>
@@ -53,25 +60,21 @@ export function BoardDialog({
           style={{ boxShadow: "var(--shadow-dialog)" }}
           className={`max-h-[90vh] max-w-[95vw] overflow-hidden rounded-[14px] bg-[var(--bg-panel)] border border-[var(--hairline-strong)] flex flex-col ${widthClass}`}
         >
-          {children}
+          {typeof children === "function" ? children({ requestClose }) : children}
         </div>
       </div>
       {confirming && (
         <ConfirmModal
-          title="保存更改？"
-          message="不保存将丢失本次修改。"
-          confirmLabel={canSave && onSave ? "保存" : "不保存"}
-          destructive={!(canSave && onSave)}
-          secondaryLabel={canSave && onSave ? "不保存" : undefined}
+          title={confirmTitle ?? (discardOnly ? "放弃当前内容？" : "保存更改？")}
+          message={confirmMessage ?? (discardOnly ? "关闭后已输入或已解析的内容不会入库。" : "不保存将丢失本次修改。")}
+          confirmLabel={discardOnly ? "放弃退出" : save ? "保存" : "不保存"}
+          destructive={!save}
+          secondaryLabel={save ? "不保存" : undefined}
           cancelLabel="继续编辑"
           onResolve={(res) => {
             setConfirming(false);
-            if (canSave && onSave) {
-              if (res === "confirm") onSave();
-              else if (res === "secondary") onClose();
-            } else {
-              if (res === "confirm") onClose();
-            }
+            if (res === "confirm" && save) save();
+            else if (res !== "cancel") onClose();
           }}
         />
       )}

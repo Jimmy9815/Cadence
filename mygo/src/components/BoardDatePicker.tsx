@@ -25,14 +25,16 @@ export function BoardDatePicker({
   onChange: (next?: string) => void;
   disabled?: boolean;
 }) {
+  const d = value ? new Date(value) : null;
+  const chosenDate = d && !Number.isNaN(d.getTime()) ? d : null;
   return (
     <BoardDropdown
       width={296}
       disabled={disabled}
       trigger={
         <div className="inline-flex h-[29px] items-center gap-2 rounded-[7px] bg-[var(--bg-surface-subtle)] px-2.5 text-[12.5px]">
-          <span className={value ? "text-[var(--text-primary)] tabular-nums" : "text-[var(--text-secondary)]"}>
-            {value ? formatShortDate(value) : "选择日期"}
+          <span className={chosenDate ? "text-[var(--text-primary)] tabular-nums" : "text-[var(--text-secondary)]"}>
+            {value && chosenDate ? formatShortDate(value) : "选择日期"}
           </span>
           <DisclosureMark />
         </div>
@@ -40,7 +42,7 @@ export function BoardDatePicker({
     >
       {(close) => (
         <MonthPanel
-          selected={value}
+          selected={chosenDate}
           onSelect={(next) => {
             onChange(next);
             close();
@@ -55,14 +57,13 @@ function MonthPanel({
   selected,
   onSelect,
 }: {
-  selected?: string;
+  selected: Date | null;
   onSelect: (next?: string) => void;
 }) {
-  const initial = selected ? new Date(selected) : new Date();
+  const initial = selected ?? new Date();
   const [page, setPage] = useState({ year: initial.getFullYear(), month: initial.getMonth() });
 
   const today = new Date();
-  const chosenDate = selected ? new Date(selected) : null;
   const days = buildMonthGrid(page.year, page.month);
 
   const shift = (delta: number) => {
@@ -108,7 +109,7 @@ function MonthPanel({
           </div>
         ))}
         {days.map((d, idx) => {
-          const isChosen = chosenDate ? isSameDay(d, chosenDate) : false;
+          const isChosen = selected ? isSameDay(d, selected) : false;
           const isToday = isSameDay(d, today);
           const isCurMonth = d.getMonth() === page.month;
           return (

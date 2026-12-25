@@ -1,7 +1,7 @@
-import React, { useRef } from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Check, Clock } from "lucide-react";
-import { useOverlayEscape } from "../utils/overlayStack";
+import { acquireConfirmModal, useOverlayEscape } from "../utils/overlayStack";
 import {
   daysLeft,
   dueLabel,
@@ -310,6 +310,7 @@ export function ConfirmModal({
   confirmLabel,
   destructive,
   secondaryLabel,
+  hideCancel = false,
   cancelLabel = "取消",
   onResolve,
 }: {
@@ -318,9 +319,11 @@ export function ConfirmModal({
   confirmLabel: string;
   destructive?: boolean;
   secondaryLabel?: string;
+  hideCancel?: boolean;
   cancelLabel?: string;
   onResolve: (result: "confirm" | "secondary" | "cancel") => void;
 }) {
+  useLayoutEffect(acquireConfirmModal, []);
   const confirmRef = useRef<HTMLButtonElement>(null);
   useOverlayEscape(true, () => onResolve("cancel"));
 
@@ -342,7 +345,7 @@ export function ConfirmModal({
           </p>
         )}
         <div className="mt-5 flex items-center justify-end gap-2">
-          <BoardButton onClick={() => onResolve("cancel")}>{cancelLabel}</BoardButton>
+          {!hideCancel && <BoardButton onClick={() => onResolve("cancel")}>{cancelLabel}</BoardButton>}
           {secondaryLabel && (
             <BoardButton danger onClick={() => onResolve("secondary")}>
               {secondaryLabel}

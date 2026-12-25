@@ -23,6 +23,7 @@ import {
   BoardSegments,
   DialogInput,
 } from "../components/Controls";
+import { shipmentUnitMismatch } from "../utils/shipmentUnits";
 import { formatQty, inputQty, itemShipped, itemTitle, newUUID, parseQty } from "../utils/format";
 
 interface DraftShipmentRow {
@@ -56,6 +57,7 @@ export function ShipmentImportSheet({
   const [warnings, setWarnings] = useState<string[]>([]);
   const [failed, setFailed] = useState<ShipmentParseBatch | null>(null);
 
+  const [verifiedUnits, setVerifiedUnits] = useState<string | null>(null);
   const [rows, setRows] = useState<DraftShipmentRow[]>([]);
   const [batchNumber, setBatchNumber] = useState("");
   const [shippedAt, setShippedAt] = useState<string | undefined>(undefined);
@@ -123,6 +125,7 @@ export function ShipmentImportSheet({
     const selected = rows.filter((r) => r.included);
     const totals = new Map<string, number>();
     const orderIDs = new Set<string>();
+    const mismatches = new Set<DraftShipmentRow>();
     let total = 0;
     let valid = true;
 
@@ -130,6 +133,7 @@ export function ShipmentImportSheet({
       const qty = Math.max(0, parseQty(row.amount) ?? 0);
       total += qty;
       const opt = optionMap.get(row.targetKey);
+      if (shipmentUnitMismatch(row.source.unit, opt?.item.unit)) mismatches.add(row);
       if (!Number.isFinite(qty) || qty <= 0 || !opt) {
         valid = false;
         continue;
@@ -153,14 +157,20 @@ export function ShipmentImportSheet({
       }
     }
     valid = valid && selected.length > 0 && excessive.size === 0 && Number.isFinite(total);
-    return { selected, orderIDs, total, shortage, excessive, insufficient, valid };
+    const unitKey = JSON.stringify(rows.flatMap((row, index) => mismatches.has(row) ? [
+      [index, row.source.unit, row.targetKey, optionMap.get(row.targetKey)?.item.unit, row.amount],
+    ] : []));
+    return { selected, orderIDs, total, shortage, excessive, insufficient, valid, mismatches, unitKey };
   }, [rows, optionMap]);
+
+  useEffect(() => setVerifiedUnits(null), [review.unitKey]);
 
   const canSave =
     !busy &&
     batchNumber.trim() !== "" &&
     Boolean(shippedAt) &&
     review.valid &&
+    (!review.mismatches.size || verifiedUnits === review.unitKey) &&
     (autoProduce || review.shortage === 0);
 
   const loadBrowserFile = async (file: File) => {
@@ -279,6 +289,7 @@ export function ShipmentImportSheet({
     if (!preserveHeader || !shippedAt) setShippedAt(dt);
     if (!preserveHeader) setNotes(sh.notes || "");
     else if (!notes && sh.notes) setNotes(sh.notes);
+    setVerifiedUnits(null);
     setRows(
       sh.lines.map((line) => ({
         source: line,
@@ -381,12 +392,12 @@ export function ShipmentImportSheet({
 
   return (
     <BoardDialog
-      changed={rows.length > 0 || pasted.trim() !== ""}
-      canSave={canSave}
-      onSave={() => void save()}
+      changed={rows.length > 0 || pasted.trim() !== "" || instruction.trim() !== "" || sheets.length > 0}
+      discardOnly
       onClose={onClose}
       widthClass={rows.length === 0 ? "w-[510px]" : "w-[850px]"}
     >
+      {({ requestClose }) => (<>
       <input
         ref={fileInputRef}
         type="file"
@@ -430,7 +441,7 @@ export function ShipmentImportSheet({
               </BoardButton>
             )
           )}
-          <BoardButton size="sm" onClick={onClose}>
+          <BoardButton size="sm" onClick={requestClose}>
             取消
           </BoardButton>
         </div>
@@ -625,12 +636,12 @@ export function ShipmentImportSheet({
             </div>
 
             {/* Lines Header */}
-            <div className="grid grid-cols-[24px_175px_1fr_92px_40px_76px] gap-2 px-2 text-[11.5px] text-[var(--text-secondary)]">
+            <div className="grid grid-cols-[24px_175px_1fr_92px_96px_84px] gap-2 px-2 text-[11.5px] text-[var(--text-secondary)]">
               <span />
               <span>来源 PO · 型号 / 规格</span>
               <span>目标订单明细</span>
               <span>出货数量</span>
-              <span>单位</span>
+              <span>入账单位</span>
               <span className="text-center">状态</span>
             </div>
 
@@ -645,6 +656,7 @@ export function ShipmentImportSheet({
                   .join(" · ");
                 const qty = Math.max(0, parseQty(row.amount) ?? 0);
 
+                const mismatch = review.mismatches.has(row);
                 let statusBadge: React.ReactNode;
                 if (!row.included) statusBadge = <Badge tone="secondary">未选</Badge>;
                 else if (qty <= 0) statusBadge = <Badge tone="red">数量无效</Badge>;
@@ -652,7 +664,7 @@ export function ShipmentImportSheet({
                   if (review.excessive.has(item.id)) statusBadge = <Badge tone="red">超欠货</Badge>;
                   else if (review.insufficient.has(item.id))
                     statusBadge = <Badge tone="orange">库存不足</Badge>;
-                  else statusBadge = <Badge tone="green">正常</Badge>;
+                  else statusBadge = mismatch ? null : <Badge tone="green">正常</Badge>;
                 } else {
                   statusBadge = <Badge tone="orange">未匹配</Badge>;
                 }
@@ -660,7 +672,7 @@ export function ShipmentImportSheet({
                 return (
                   <div
                     key={row.source.id}
-                    className="grid grid-cols-[24px_175px_1fr_92px_40px_76px] items-center gap-2 rounded-[9px] bg-[var(--bg-surface-subtle)] p-2 text-[12px]"
+                    className="grid grid-cols-[24px_175px_1fr_92px_96px_84px] items-center gap-2 rounded-[9px] bg-[var(--bg-surface-subtle)] p-2 text-[12px]"
                   >
                     <BoardCheckbox
                       checked={row.included}
@@ -707,16 +719,31 @@ export function ShipmentImportSheet({
                       placeholder="数量"
                       className="!h-[30px] tabular-nums"
                     />
-                    <span className="truncate text-[var(--text-secondary)]">
-                      {row.source.unit || item?.unit || ""}
+                    <span className="break-all text-[var(--text-secondary)]">
+                      {item?.unit?.trim() || "—"}
+                      {mismatch && <span className="block text-orange-500">来源：{row.source.unit}</span>}
                     </span>
-                    <div className="flex justify-center">{statusBadge}</div>
+                    <div className="flex flex-col items-center gap-1">
+                      {statusBadge}
+                      {mismatch && <Badge tone="orange">单位不一致</Badge>}
+                    </div>
                   </div>
                 );
               })}
             </div>
 
             <div className="h-[1px] bg-[var(--hairline)]" />
+
+            {review.mismatches.size > 0 && (
+              <label className="inline-flex items-center gap-2 text-[12px] cursor-pointer">
+                <BoardCheckbox
+                  label="已按目标明细单位核对数量"
+                  checked={verifiedUnits === review.unitKey}
+                  onChange={(checked) => setVerifiedUnits(checked ? review.unitKey : null)}
+                />
+                已按目标明细单位核对数量
+              </label>
+            )}
 
             {/* Footer */}
             <div className="flex items-center gap-2.5 flex-wrap text-[12.5px]">
@@ -738,6 +765,7 @@ export function ShipmentImportSheet({
           </div>
         )}
       </div>
+      </>)}
     </BoardDialog>
   );
 }

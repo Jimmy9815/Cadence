@@ -68,7 +68,7 @@ import {
 type AttentionTab = "all" | "overdue" | "upcoming" | "urgent";
 type SourceFilter = "all" | "card" | "order";
 
-export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
+export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: number; showingDialog: boolean }) {
   const store = useStore();
   const [now, setNow] = useState(() => new Date());
   const [search, setSearch] = useState("");
@@ -106,6 +106,10 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
       setSearchOpen(true);
     }
   }, [searchFocusTick]);
+
+  useEffect(() => {
+    if (showingDialog && searchOpen) setSearchOpen(false);
+  }, [showingDialog, searchOpen]);
 
   const updateSearchPopoverPos = useCallback(() => {
     const el = searchWrapRef.current;
@@ -366,7 +370,7 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               </div>
 
               {/* Instant Search Results Popover (Viewport-clamped Portal) */}
-              {searchOpen &&
+              {!showingDialog && searchOpen &&
                 hasSearchQuery &&
                 searchPopoverPos &&
                 createPortal(
@@ -531,6 +535,9 @@ export function HomeView({ searchFocusTick }: { searchFocusTick: number }) {
               </BoardButton>
               {store.boards.length > 1 && (
                 <BoardDropdown
+                  ariaLabel="选择目标看板新建卡片"
+                  title="选择目标看板新建卡片"
+                  triggerClassName="rounded-l-none! rounded-r-[7px]!"
                   width={186}
                   align="right"
                   trigger={
@@ -1521,6 +1528,8 @@ function AttentionCardTile({
           )}
 
           <BoardDropdown
+            ariaLabel="卡片更多操作"
+            title="卡片更多操作"
             width={176}
             align="right"
             trigger={

@@ -113,6 +113,9 @@ interface BoardDropdownProps {
   width?: number;
   align?: "left" | "right";
   onOpenChange?: (open: boolean) => void;
+  ariaLabel?: string;
+  title?: string;
+  triggerClassName?: string;
   trigger: React.ReactNode;
   children: (close: () => void) => React.ReactNode;
   disabled?: boolean;
@@ -124,6 +127,9 @@ export function BoardDropdown({
   width = 224,
   align = "left",
   onOpenChange,
+  ariaLabel,
+  title,
+  triggerClassName = "",
   trigger,
   children,
   disabled = false,
@@ -192,6 +198,7 @@ export function BoardDropdown({
       if (panelRef.current?.contains(target)) return;
       if (triggerRef.current?.contains(target)) return;
       if (target.closest?.('[data-confirm-modal="true"]')) return;
+      e.stopPropagation();
       close();
     };
     window.addEventListener("mousedown", onPointerDown, true);
@@ -206,6 +213,10 @@ export function BoardDropdown({
     <div ref={triggerRef} className={`${stretch ? "flex w-full" : "inline-flex"} ${className}`}>
       <div
         role="button"
+        aria-label={ariaLabel}
+        title={title}
+        aria-expanded={open}
+        aria-disabled={disabled}
         tabIndex={disabled ? -1 : 0}
         onClick={(e) => {
           e.stopPropagation();
@@ -220,7 +231,7 @@ export function BoardDropdown({
         }}
         className={`${
           stretch ? "flex w-full" : "inline-flex"
-        } items-center rounded-[7px] transition-colors cursor-pointer ${
+        } items-center rounded-[7px] ${triggerClassName} transition-colors cursor-pointer ${
           open ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/45" : "hover:bg-[var(--bg-surface-hover)]"
         } ${disabled ? "opacity-40 pointer-events-none" : ""}`}
       >
@@ -299,6 +310,7 @@ export function FloatingContextMenu({
       if (!target) return;
       if (ref.current?.contains(target)) return;
       if (target.closest?.('[data-confirm-modal="true"]')) return;
+      e.stopPropagation();
       onClose();
     };
     window.addEventListener("mousedown", onDown, true);

@@ -4,7 +4,7 @@ import { activeTransportMode } from "../api/client";
 import { useStore, type NamingState } from "../state/store";
 import { SidebarView } from "./SidebarView";
 import { HomeView } from "./HomeView";
-import { BoardView } from "./BoardView";
+import { ArchiveDialog, BoardView } from "./BoardView";
 import { CardEditor } from "./CardEditor";
 import { AIQuickAssistant } from "./AIQuickAssistant";
 import { OrderWorkspaceView } from "./OrderWorkspaceView";
@@ -32,8 +32,15 @@ export function AppShell() {
       store.orderDialog ||
       store.quickCaptureOpen ||
       store.aiAssistantOpen ||
-      store.confirmState
+      store.confirmState ||
+      store.error
   );
+
+  useEffect(() => {
+    if (store.archiveDialog && (store.showingSettings || store.section !== "boards")) {
+      store.setArchiveDialog(null);
+    }
+  }, [store.archiveDialog, store.showingSettings, store.section, store.setArchiveDialog]);
 
   // Global keyboard shortcuts matching Swift Cadence
   useEffect(() => {
@@ -154,7 +161,7 @@ export function AppShell() {
         ) : store.showingSettings ? (
           <SettingsView />
         ) : store.section === "home" ? (
-          <HomeView searchFocusTick={homeSearchTick} />
+          <HomeView showingDialog={showingDialog} searchFocusTick={homeSearchTick} />
         ) : store.section === "orders" ? (
           <OrderWorkspaceView searchFocusTick={orderSearchTick} />
         ) : (
@@ -163,6 +170,14 @@ export function AppShell() {
       </main>
 
       {/* Modals & Overlays */}
+      {/* Archive Library Dialog */}
+      {!store.showingSettings && store.section === "boards" && store.archiveDialog && (
+        <ArchiveDialog
+          initialFilters={store.archiveDialog}
+          onClose={() => store.setArchiveDialog(null)}
+        />
+      )}
+
       {store.orderDialog && <OrderDialogsHost dialog={store.orderDialog} />}
 
       {store.editorCard && (
@@ -209,7 +224,7 @@ export function AppShell() {
           title="操作失败"
           message={store.error}
           confirmLabel="确定"
-          cancelLabel="关闭"
+          hideCancel={true}
           onResolve={() => store.setError(null)}
         />
       )}

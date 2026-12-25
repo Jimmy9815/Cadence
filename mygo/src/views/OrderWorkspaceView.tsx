@@ -52,6 +52,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
   const [headerPinned, setHeaderPinned] = useState(false);
   const [dropTargeted, setDropTargeted] = useState(false);
 
+  const lastSearchFocusTickRef = useRef(searchFocusTick);
   const searchRef = useRef<HTMLInputElement>(null);
   const summarySentinelRef = useRef<HTMLDivElement>(null);
 
@@ -64,7 +65,9 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
   }, [order?.id]);
 
   useEffect(() => {
-    if (searchFocusTick > 0 && order) searchRef.current?.focus();
+    if (!order || searchFocusTick <= lastSearchFocusTickRef.current) return;
+    lastSearchFocusTickRef.current = searchFocusTick;
+    searchRef.current?.focus();
   }, [searchFocusTick, order]);
 
   const filteredItems = useMemo(() => {
@@ -255,6 +258,8 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
         </div>
 
         <BoardDropdown
+          ariaLabel="订单更多操作"
+          title="订单更多操作"
           width={184}
           align="right"
           trigger={
@@ -814,7 +819,7 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
                 type="button"
                 onClick={() => void store.linkCardToOrder(c.id, order.id, true)}
                 title="移除关联"
-                className="opacity-0 group-hover:opacity-100 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer transition-opacity"
+                className="opacity-45 group-hover:opacity-100 focus-visible:opacity-100 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer transition-opacity"
               >
                 <X className="h-3 w-3" />
               </button>

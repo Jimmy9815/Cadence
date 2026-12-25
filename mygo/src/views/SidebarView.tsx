@@ -419,6 +419,8 @@ function BoardTabRow({
             <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">{count}</span>
           ) : (
             <BoardDropdown
+              ariaLabel="看板更多操作"
+              title="看板更多操作"
               width={176}
               onOpenChange={setMenuOpen}
               trigger={
@@ -514,6 +516,8 @@ function OrderTabRow({
             </span>
           ) : (
             <BoardDropdown
+              ariaLabel="订单更多操作"
+              title="订单更多操作"
               width={168}
               align="right"
               onOpenChange={setMenuOpen}

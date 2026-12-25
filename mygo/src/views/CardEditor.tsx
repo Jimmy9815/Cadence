@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { hasActiveConfirmModal } from "../utils/overlayStack";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlignLeft,
   Building2,
@@ -88,9 +89,11 @@ export function CardEditor({
   );
 
   const changed = useMemo(() => {
+    // AI can open an unsaved draft that already has content before the first edit.
+    if (isNew && (card.title.trim() || card.notes.trim() || card.items.length)) return true;
     if (nextItem.trim() !== "") return true;
     return JSON.stringify(prepareCardForCompare(card)) !== JSON.stringify(prepareCardForCompare(original));
-  }, [card, original, nextItem]);
+  }, [card, original, nextItem, isNew]);
 
   const validDraft = useMemo(() => {
     const oldItems = new Map(original.items.map((i) => [i.id, i.title]));
@@ -201,6 +204,7 @@ export function CardEditor({
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
+        if (hasActiveConfirmModal()) return;
         if (saveActionRef.current.canSave) void saveActionRef.current.doSave(true);
       }
     };
@@ -291,23 +295,26 @@ export function CardEditor({
     }
   };
 
-  const handleOpenLinkedCard = async (target: Card) => {
-    if (changed) {
-      const ans = await store.confirm({
+  const canLeave = useRef<() => Promise<boolean>>(async () => false);
+  useLayoutEffect(() => {
+    canLeave.current = async () => {
+      if (saving) return false;
+      if (!changed) return true;
+      const answer = await store.confirm({
         title: "保存卡片更改？",
         message: "不保存将丢失本次修改。",
-        confirmLabel: "保存",
+        confirmLabel: deleted ? "另存为新卡片" : "保存",
         secondaryLabel: "不保存",
         cancelLabel: "取消",
       });
-      if (ans === "cancel") return;
-      if (ans === "confirm") {
-        const ok = await doSave(false);
-        if (!ok) return;
-      }
-    }
-    store.openCard(target);
-  };
+      if (answer === "confirm") return doSave(false, deleted);
+      return answer === "secondary";
+    };
+  });
+  useLayoutEffect(() => store.registerCardEditorGuard({
+    id: original.id,
+    canLeave: () => canLeave.current(),
+  }), [store.registerCardEditorGuard, original.id]);
 
   const currentStageIdx = boardStages.findIndex((s) => s.id === card.stageID);
   const currentStage = currentStageIdx >= 0 ? boardStages[currentStageIdx] : undefined;
@@ -701,7 +708,7 @@ export function CardEditor({
           onClose={() => setPreviewCard(null)}
           onGoToCard={(target) => {
             setPreviewCard(null);
-            void handleOpenLinkedCard(target);
+            store.openCard(target);
           }}
         />
       )}

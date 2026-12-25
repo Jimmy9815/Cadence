@@ -57,3 +57,19 @@ export function releaseDialogDepth(id: number) {
   const idx = dialogLayers.indexOf(id);
   if (idx >= 0) dialogLayers.splice(idx, 1);
 }
+
+let activeConfirmModals = 0;
+
+export function acquireConfirmModal() {
+  activeConfirmModals++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeConfirmModals--;
+  };
+}
+
+export function hasActiveConfirmModal() {
+  return activeConfirmModals > 0;
+}

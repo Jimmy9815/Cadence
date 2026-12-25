@@ -441,14 +441,6 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
           </div>,
           document.body
         )}
-
-      {/* Archive Library Dialog */}
-      {store.archiveDialog && (
-        <ArchiveDialog
-          initialFilters={store.archiveDialog}
-          onClose={() => store.setArchiveDialog(null)}
-        />
-      )}
     </div>
   );
 }
@@ -612,11 +604,12 @@ function StageLane({
 
         {/* Stage actions menu */}
         <BoardDropdown
+          ariaLabel="阶段更多操作"
+          title="阶段更多操作"
           width={168}
           align="right"
           trigger={
             <span
-              title="阶段操作"
               className="h-6 w-6 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
@@ -1232,7 +1225,7 @@ function ChecklistProgressRow({
   );
 }
 
-function ArchiveDialog({
+export function ArchiveDialog({
   initialFilters,
   onClose,
 }: {

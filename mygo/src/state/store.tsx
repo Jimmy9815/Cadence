@@ -1,3 +1,4 @@
+import { hasActiveConfirmModal } from "../utils/overlayStack";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   cadenceAPI,
@@ -22,6 +23,11 @@ import { newUUID, parseQty } from "../utils/format";
 
 export type AppSection = "home" | "boards" | "orders";
 export type SettingsPage = "general" | "ai" | "boards" | "notifications";
+
+type CardEditorGuard = {
+  id: string;
+  canLeave: () => Promise<boolean>;
+};
 
 export interface ArchiveFilters {
   stageID?: string;
@@ -122,7 +128,8 @@ interface StoreContextValue {
   returnToOrder: () => void;
 
   editorCard: Card | null;
-  setEditorCard: (c: Card | null) => void;
+  setEditorCard: (c: Card | null) => Promise<boolean>;
+  registerCardEditorGuard: (guard: CardEditorGuard) => () => void;
   openCard: (card: Card) => void;
   archiveDialog: ArchiveFilters | null;
   setArchiveDialog: (f: ArchiveFilters | null) => void;
@@ -208,7 +215,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [selectedOrderID, setSelectedOrderID] = useState<string | null>(null);
   const [returnOrderID, setReturnOrderID] = useState<string | null>(null);
 
-  const [editorCard, setEditorCard] = useState<Card | null>(null);
+  const [editorCard, replaceEditorCard] = useState<Card | null>(null);
   const [archiveDialog, setArchiveDialog] = useState<ArchiveFilters | null>(null);
   const [namingDialog, setNamingDialog] = useState<NamingState | null>(null);
   const [orderDialog, setOrderDialog] = useState<OrderDialogState | null>(null);
@@ -372,6 +379,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh, transportTick, hydratedTick]);
 
+  const editorGuard = useRef<CardEditorGuard | null>(null);
+  const switchingCard = useRef(false);
+  const registerCardEditorGuard = useCallback((guard: CardEditorGuard) => {
+    editorGuard.current = guard;
+    return () => {
+      if (editorGuard.current === guard) editorGuard.current = null;
+    };
+  }, []);
+
+  const switchCard = useCallback(async (target: Card, navigate?: () => void) => {
+    const guard = editorGuard.current;
+    if (guard?.id === target.id || switchingCard.current || hasActiveConfirmModal()) return false;
+    switchingCard.current = true;
+    try {
+      if (guard && (!(await guard.canLeave()) || editorGuard.current !== guard)) return false;
+      navigate?.();
+      replaceEditorCard(target);
+      return true;
+    } finally {
+      switchingCard.current = false;
+    }
+  }, []);
+
+  const setEditorCard = useCallback(async (target: Card | null) => {
+    if (target) return switchCard(target);
+    replaceEditorCard(null);
+    return true;
+  }, [switchCard]);
+
   // Desktop events (Global hotkey quick capture, ⌘, settings, tray card click)
   useEffect(() => {
     return subscribeDesktopEvents({
@@ -384,18 +420,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const snap = dataRef.current;
         const card = snap.cards.find((c) => c.id === cardID);
         if (!card) return;
-        const b = snap.boards.find((x) => x.id === card.boardID);
-        if (b) {
-          setSectionState("boards");
-          setSelection(b.id);
-        }
-        setShowingSettings(false);
-        setQuickCaptureOpen(false);
-        setReturnOrderID(null);
-        setEditorCard(card);
+        void switchCard(card, () => {
+          const b = snap.boards.find((x) => x.id === card.boardID);
+          if (b) {
+            setSectionState("boards");
+            setSelection(b.id);
+          }
+          setShowingSettings(false);
+          setQuickCaptureOpen(false);
+          setReturnOrderID(null);
+        });
       },
     });
-  }, []);
+  }, [switchCard]);
 
   // Apply appearance theme (light / dark / system)
   useEffect(() => {
@@ -563,13 +600,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setError("卡片已不存在");
         return;
       }
-      setSectionState("boards");
-      setShowingSettings(false);
-      setSelection(b.id);
-      setReturnOrderID(section === "orders" ? selectedOrder?.id ?? null : null);
-      setEditorCard(current);
+      void switchCard(current, () => {
+        setSectionState("boards");
+        setShowingSettings(false);
+        setSelection(b.id);
+        setReturnOrderID(section === "orders" ? selectedOrder?.id ?? null : null);
+      });
     },
-    [data.cards, data.boards, section, selectedOrder]
+    [data.cards, data.boards, section, selectedOrder, switchCard]
   );
 
   // Mutations helper
@@ -865,6 +903,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     returnToOrder,
     editorCard,
     setEditorCard,
+    registerCardEditorGuard,
     openCard,
     archiveDialog,
     setArchiveDialog,

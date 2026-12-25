@@ -56,6 +56,9 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
   const [cardMode, setCardMode] = useState(false);
   const [text, setText] = useState("");
   const [instruction, setInstruction] = useState("");
+  const fingerprint = JSON.stringify([cardMode, text, instruction]);
+  const [parsedFingerprint, setParsedFingerprint] = useState<string | null>(null);
+  const stale = parsedFingerprint !== null && parsedFingerprint !== fingerprint;
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -188,6 +191,10 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
 
   const runParse = async () => {
     if (busy || !text.trim()) return;
+    setProdRows([]);
+    setProdWarnings([]);
+    setCardDraft(null);
+    setParsedFingerprint(null);
     setBusy(true);
     setErrorMsg("");
     setProgress(cardMode ? "正在通过 AI 提取卡片信息…" : "正在通过 AI 解析报产明细…");
@@ -219,6 +226,7 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
           }))
         );
       }
+      setParsedFingerprint(fingerprint);
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -228,7 +236,7 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
   };
 
   const buildCardFromDraft = (): Card | null => {
-    if (!cardDraft) return null;
+    if (stale || !cardDraft) return null;
     const board =
       store.boards.find((b) => b.id === targetBoardID) ??
       pickRecommendedBoard(cardDraft.boardKind);
@@ -256,7 +264,7 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
 
   const productionLock = useRef(false);
   const commitProduction = async () => {
-    if (!prodReview.valid || busy || productionLock.current) return;
+    if (stale || !prodReview.valid || busy || productionLock.current) return;
     productionLock.current = true;
     setBusy(true);
     setErrorMsg("");
@@ -298,23 +306,22 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const openCardInEditor = () => {
+  const openCardInEditor = async () => {
     const card = buildCardFromDraft();
     if (!card) return;
-    onClose();
-    store.setEditorCard(card);
+    if (await store.setEditorCard(card)) onClose();
   };
 
   const hasResult = cardMode ? Boolean(cardDraft) : prodRows.length > 0;
 
   return (
     <BoardDialog
-      changed={text.trim() !== "" || hasResult}
-      canSave={cardMode ? Boolean(cardDraft) : prodReview.valid}
-      onSave={() => void (cardMode ? commitCardDirect() : commitProduction())}
+      changed={text.trim() !== "" || instruction.trim() !== "" || parsedFingerprint !== null}
+      discardOnly
       onClose={onClose}
       widthClass="w-[680px]"
     >
+      {({ requestClose }) => (
       <div
         className="flex flex-col max-h-[82vh]"
         onPaste={handlePaste}
@@ -433,6 +440,11 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
             )}
           </div>
 
+          {stale && (
+            <p role="alert" className="text-[12px] text-orange-600 dark:text-orange-400">
+              输入已变更，当前预览已过期，请重新点击 AI 解析
+            </p>
+          )}
           {errorMsg && (
             <div className="flex items-start gap-2 rounded-[9px] bg-red-500/10 border border-red-500/25 px-3 py-2 text-[12px] text-red-600 dark:text-red-400">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
@@ -596,22 +608,23 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-[var(--hairline)] flex items-center justify-end gap-2 shrink-0">
-          <BoardButton onClick={onClose}>关闭</BoardButton>
+          <BoardButton onClick={requestClose}>关闭</BoardButton>
           {cardMode && cardDraft && (
             <>
-              <BoardButton onClick={openCardInEditor}>在编辑器中微调…</BoardButton>
-              <BoardButton primary disabled={busy} onClick={() => void commitCardDirect()}>
+              <BoardButton disabled={busy || stale} onClick={openCardInEditor}>在编辑器中微调…</BoardButton>
+              <BoardButton primary disabled={busy || stale} onClick={() => void commitCardDirect()}>
                 一键创建卡片
               </BoardButton>
             </>
           )}
           {!cardMode && prodRows.length > 0 && (
-            <BoardButton primary disabled={!prodReview.valid || busy} onClick={() => void commitProduction()}>
+            <BoardButton primary disabled={!prodReview.valid || busy || stale} onClick={() => void commitProduction()}>
               确认登记报产
             </BoardButton>
           )}
         </div>
       </div>
+      )}
     </BoardDialog>
   );
 }

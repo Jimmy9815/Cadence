@@ -5,7 +5,7 @@ import { useStore, type OrderDialogState } from "../state/store";
 import { BoardDialog } from "../components/BoardDialog";
 import { BoardDatePicker } from "../components/BoardDatePicker";
 import { NamePicker } from "../components/NamePicker";
-import { Badge, BoardButton, DialogInput } from "../components/Controls";
+import { Badge, BoardButton, BoardCheckbox, DialogInput } from "../components/Controls";
 import {
   ClientBrandDirectory,
   formatDateTime,
@@ -67,10 +67,11 @@ export function OrderHeaderFields({
   };
 
   return (
-    <div className={`flex flex-col gap-3 ${disabled ? "opacity-55 pointer-events-none" : ""}`}>
+    <div inert={disabled} className={`flex flex-col gap-3 ${disabled ? "opacity-55 pointer-events-none" : ""}`}>
       <div className="grid grid-cols-2 gap-3">
         <FieldGroup label="PO / 订单名称" required>
           <DialogInput
+            disabled={disabled}
             value={order.po}
             onChange={(e) => onChange({ ...order, po: e.target.value })}
             placeholder="例如 PO-2026-001"
@@ -97,6 +98,7 @@ export function OrderHeaderFields({
         </FieldGroup>
         <FieldGroup label="交期">
           <BoardDatePicker
+            disabled={disabled}
             value={order.due}
             onChange={(due) => onChange({ ...order, due })}
           />
@@ -143,12 +145,13 @@ function OrderHeaderEditor({
   );
   const [draft, setDraft] = useState<ProductionOrder>(() => structuredClone(initial));
 
+  const [generateCard, setGenerateCard] = useState(true);
   const valid = draft.po.trim() !== "";
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
 
   const save = async () => {
     if (!valid) return;
-    if (await store.saveOrder(draft, original === null, false)) {
+    if (await store.saveOrder(draft, original === null, original === null && generateCard)) {
       store.selectOrder(draft.id);
       onClose();
     }
@@ -173,6 +176,13 @@ function OrderHeaderEditor({
         </div>
 
         <OrderHeaderFields order={draft} onChange={setDraft} />
+
+        {original === null && (
+          <label className="inline-flex items-center gap-2 text-[12.5px] cursor-pointer">
+            <BoardCheckbox checked={generateCard} onChange={setGenerateCard} label="同时在量产看板生成关联卡片" />
+            同时在量产看板生成关联卡片
+          </label>
+        )}
 
         <FieldGroup label="订单备注">
           <textarea
@@ -626,7 +636,8 @@ function ArchivedOrdersDialog({ onClose }: { onClose: () => void }) {
   const handlePermanentDelete = async (order: ProductionOrder) => {
     const ans = await store.confirm({
       title: `永久删除「${order.po}」？`,
-      message: "明细、产量及出货记录将一并删除，操作不可撤销。",
+      message: "明细、产量及出货记录将一并删除，操作不可撤销。" +
+        (order.links.length ? `\n关联的 ${order.links.length} 张量产看板卡片将保留（仅解除关联）` : ""),
       confirmLabel: "永久删除",
       destructive: true,
     });

@@ -96,6 +96,9 @@ export function OrderImportSheet({
   const [editingSizeIDs, setEditingSizeIDs] = useState<Set<string>>(new Set());
   const [targeted, setTargeted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewSeqRef = useRef(0);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState("");
   const appliedClientRef = useRef("");
 
   useEffect(() => {
@@ -134,7 +137,7 @@ export function OrderImportSheet({
 
   const invalidTarget = selectedDrafts.find((d) => targets[d.id] !== undefined && !getExisting(d));
   const valid =
-    !busy && !invalidTarget &&
+    !busy && !previewing && !previewError && !invalidTarget &&
     selectedDrafts.length > 0 &&
     selectedDrafts.every((d) => d.po.trim() !== "" && d.items.length > 0);
 
@@ -151,6 +154,7 @@ export function OrderImportSheet({
   const resetDrafts = (nextOrders: ProductionOrder[], ai: boolean) => {
     setActive(0);
     setDrafts(nextOrders);
+    setPreviewError("");
     setUsedAI(ai);
     setWarnings([]);
     setExcluded(new Set());
@@ -159,31 +163,53 @@ export function OrderImportSheet({
     setFailedBatch(null);
   };
 
+  // Only the latest request may publish drafts, report failure or unlock submission.
+  const runPreview = async (load: () => Promise<() => void>) => {
+    const seq = ++previewSeqRef.current;
+    setPreviewing(true);
+    try {
+      const publish = await load();
+      if (seq === previewSeqRef.current) publish();
+    } catch (e) {
+      if (seq === previewSeqRef.current) {
+        setPreviewError("预览失败，请重新预览：" + (e instanceof Error ? e.message : String(e)));
+      }
+    } finally {
+      if (seq === previewSeqRef.current) setPreviewing(false);
+    }
+  };
+
   const applyLocalSheet = async (parsedSheets: ImportSheet[], idx: number, baseName: string) => {
     const sh = parsedSheets[idx];
     if (!sh) return;
     setSheetIndex(idx);
     appliedClientRef.current = "";
-    let det = await cadenceAPI.detectMapping({ sheet: sh, client: "" });
-    let prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: det });
-    const detectedClient = prev.orders[0]?.client.trim() ?? "";
-    if (
-      detectedClient &&
-      store.data.templates.some((t) => t.client === detectedClient && t.kind === "order")
-    ) {
-      const tplMap = await cadenceAPI.detectMapping({ sheet: sh, client: detectedClient });
-      if (JSON.stringify(tplMap) !== JSON.stringify(det)) {
-        det = tplMap;
-        prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: det });
+    await runPreview(async () => {
+      let appliedClient = "";
+      let det = await cadenceAPI.detectMapping({ sheet: sh, client: "" });
+      let prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: det });
+      const detectedClient = prev.orders[0]?.client.trim() ?? "";
+      if (
+        detectedClient &&
+        store.data.templates.some((t) => t.client === detectedClient && t.kind === "order")
+      ) {
+        const tplMap = await cadenceAPI.detectMapping({ sheet: sh, client: detectedClient });
+        if (JSON.stringify(tplMap) !== JSON.stringify(det)) {
+          det = tplMap;
+          prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: det });
+        }
+        appliedClient = detectedClient;
       }
-      appliedClientRef.current = detectedClient;
-    }
-    setMapping(det);
-    const orders = prev.orders.map((o) =>
-      prev.orders.length === 1 && !o.po.trim() ? { ...o, po: baseName } : o
-    );
-    resetDrafts(orders, false);
-    setWarnings(prev.warnings ?? []);
+      return () => {
+        appliedClientRef.current = appliedClient;
+        setMapping(det);
+        const orders = prev.orders.map((o) =>
+          prev.orders.length === 1 && !o.po.trim() ? { ...o, po: baseName } : o
+        );
+        resetDrafts(orders, false);
+        setWarnings(prev.warnings ?? []);
+      };
+    });
   };
 
   const applyClientTemplate = async (nextClient: string, currentBrand: string) => {
@@ -198,40 +224,40 @@ export function OrderImportSheet({
     const hadTemplate = appliedClientRef.current !== "";
     appliedClientRef.current = hasSaved ? trimmed : "";
     if (!hasSaved && !hadTemplate) return;
-    const nextMap = await cadenceAPI.detectMapping({ sheet: sh, client: hasSaved ? trimmed : "" });
-    if (JSON.stringify(nextMap) === JSON.stringify(mapping)) return;
-    setMapping(nextMap);
-    const prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: nextMap });
-    const orders = prev.orders.map((o, idx) => ({
-      ...o,
-      po: prev.orders.length === 1 && !o.po.trim() ? fileName : o.po,
-      client: idx === 0 && !o.client.trim() ? nextClient : o.client,
-      brand: idx === 0 && !o.brand.trim() ? currentBrand : o.brand,
-    }));
-    setDrafts(orders);
-    setActive(0);
-    setExcluded(new Set());
-    setTargets({});
-    setModes({});
-    setEditingSizeIDs(new Set());
-    setWarnings(prev.warnings ?? []);
+    await runPreview(async () => {
+      const nextMap = await cadenceAPI.detectMapping({ sheet: sh, client: hasSaved ? trimmed : "" });
+      if (!previewError && JSON.stringify(nextMap) === JSON.stringify(mapping)) return () => {};
+      const prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: nextMap });
+      const orders = prev.orders.map((o, idx) => ({
+        ...o,
+        po: prev.orders.length === 1 && !o.po.trim() ? fileName : o.po,
+        client: idx === 0 && !o.client.trim() ? nextClient : o.client,
+        brand: idx === 0 && !o.brand.trim() ? currentBrand : o.brand,
+      }));
+      return () => {
+        setMapping(nextMap);
+        resetDrafts(orders, false);
+        setEditingSizeIDs(new Set());
+        setWarnings(prev.warnings ?? []);
+      };
+    });
   };
 
   const refreshWithMapping = async (nextMap: OrderMapping, idx = sheetIndex) => {
     const sh = sheets[idx];
     if (!sh) return;
     setMapping(nextMap);
-    const prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: nextMap });
-    const orders = prev.orders.map((o) =>
-      prev.orders.length === 1 && !o.po.trim() ? { ...o, po: fileName } : o
-    );
-    setDrafts(orders);
-    setActive(0);
-    setExcluded(new Set());
-    setTargets({});
-    setModes({});
-    setEditingSizeIDs(new Set());
-    setWarnings(prev.warnings ?? []);
+    await runPreview(async () => {
+      const prev = await cadenceAPI.previewLocalOrders({ sheet: sh, mapping: nextMap });
+      const orders = prev.orders.map((o) =>
+        prev.orders.length === 1 && !o.po.trim() ? { ...o, po: fileName } : o
+      );
+      return () => {
+        resetDrafts(orders, false);
+        setEditingSizeIDs(new Set());
+        setWarnings(prev.warnings ?? []);
+      };
+    });
   };
 
   const afterParsedSheets = async (parsedSheets: ImportSheet[], baseName: string) => {
@@ -349,16 +375,16 @@ export function OrderImportSheet({
   };
 
   const runAI = async (retry?: OrderParseBatch) => {
-    if (busy) return;
-    const keyStatus = await cadenceAPI.getDeepSeekKeyStatus();
-    if (keyStatus.source === "none") {
-      setMissingKey(true);
-      return;
-    }
+    if (busy || previewing) return;
     setBusy(true);
     setMessage("");
     setProgressText(retry ? "正在重试失败分片…" : "正在通过 AI 解析…");
     try {
+      const keyStatus = await cadenceAPI.getDeepSeekKeyStatus();
+      if (keyStatus.source === "none") {
+        setMissingKey(true);
+        return;
+      }
       if (paste) {
         const res = await cadenceAPI.aiParseOrderText({
           text: pasted,
@@ -412,6 +438,7 @@ export function OrderImportSheet({
 
   const restoreAI = () => {
     if (!savedAI) return;
+    setPreviewError("");
     setDrafts(savedAI.drafts);
     setActive(savedAI.active);
     setExcluded(new Set(savedAI.excluded));
@@ -500,12 +527,12 @@ export function OrderImportSheet({
 
   return (
     <BoardDialog
-      changed={drafts.length > 0 || pasted.trim() !== ""}
-      canSave={valid}
-      onSave={() => void save()}
+      changed={drafts.length > 0 || pasted.trim() !== "" || instruction.trim() !== "" || sheets.length > 0}
+      discardOnly
       onClose={onClose}
       widthClass={drafts.length === 0 ? "w-[510px]" : "w-[840px]"}
     >
+      {({ requestClose }) => (<>
       <input
         ref={fileInputRef}
         type="file"
@@ -524,17 +551,17 @@ export function OrderImportSheet({
           <h3 className="text-[15px] font-semibold">
             {drafts.length === 0 ? "导入订单" : "自动整理预览"}
           </h3>
-          {busy && (
+          {(busy || previewing) && (
             <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {progressText || "处理中…"}
+              {previewing ? "正在更新预览…" : progressText || "处理中…"}
             </span>
           )}
           <div className="flex-1" />
           {(drafts.length > 0 || (busy && !paste)) && (
             <BoardButton
               size="sm"
-              disabled={busy}
+              disabled={busy || previewing}
               onClick={() => {
                 if (paste) {
                   resetDrafts([], false);
@@ -547,7 +574,7 @@ export function OrderImportSheet({
               {paste ? "修改文本" : "重新选择文件"}
             </BoardButton>
           )}
-          <BoardButton size="sm" onClick={onClose}>
+          <BoardButton size="sm" onClick={requestClose}>
             取消
           </BoardButton>
         </div>
@@ -577,16 +604,16 @@ export function OrderImportSheet({
             <div className="flex-1 max-h-12 overflow-y-auto whitespace-pre-line">
               {failedBatch.failures.map((f) => `分片 ${f.index + 1} 失败 · ${f.message}`).join("\n")}
             </div>
-            <BoardButton size="xs" disabled={busy} onClick={() => void runAI(failedBatch)}>
+            <BoardButton size="xs" disabled={busy || previewing} onClick={() => void runAI(failedBatch)}>
               重试失败分片
             </BoardButton>
           </div>
         )}
 
-        {message && (
+        {(previewError || message) && (
           <div className="flex items-center gap-2 rounded-[8px] bg-red-500/10 px-3 py-2 text-[12px] text-red-500">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span>{message}</span>
+            <span>{previewError || message}</span>
           </div>
         )}
 
@@ -633,7 +660,7 @@ export function OrderImportSheet({
                   className="w-full rounded-[9px] bg-[var(--bg-surface-subtle)] p-3 text-[13px] outline-none border border-[var(--hairline)] focus:border-[var(--accent)]/60 resize-none"
                 />
                 <div className="flex items-center justify-center gap-2">
-                  <BoardButton disabled={busy} onClick={() => void pickImageForOCR()}>
+                  <BoardButton disabled={busy || previewing} onClick={() => void pickImageForOCR()}>
                     <ImagePlus className="h-3.5 w-3.5" />
                     <span>选图识字</span>
                   </BoardButton>
@@ -731,6 +758,7 @@ export function OrderImportSheet({
                 {sheets.length > 0 && (
                   <BoardButton
                     size="xs"
+                    disabled={busy || (usedAI && previewing)}
                     onClick={() => {
                       if (usedAI) void switchToLocal();
                       setExpandedMapping((v) => !v);
@@ -754,6 +782,7 @@ export function OrderImportSheet({
                   />
                   {!allSheets && (
                     <select
+                      disabled={busy}
                       value={sheetIndex}
                       onChange={(e) => {
                         const i = Number(e.target.value);
@@ -775,7 +804,7 @@ export function OrderImportSheet({
               {/* Reorganize instruction bar */}
               <div className="flex items-center gap-2">
                 {savedAI && (
-                  <BoardButton size="sm" onClick={restoreAI}>
+                  <BoardButton size="sm" disabled={busy || previewing} onClick={restoreAI}>
                     切回 AI 拆单结果
                   </BoardButton>
                 )}
@@ -784,7 +813,7 @@ export function OrderImportSheet({
                   onChange={(e) => setInstruction(e.target.value)}
                   placeholder="拆分 / 整理指令（可选） · 按交期拆单 / 双转 PCS / 只保留 FX1"
                 />
-                <BoardButton size="sm" disabled={missingKey} onClick={() => void runAI()}>
+                <BoardButton size="sm" disabled={busy || previewing || missingKey} onClick={() => void runAI()}>
                   {sheets.length > 1
                     ? allSheets
                       ? "AI 解析全部工作表"
@@ -836,7 +865,7 @@ export function OrderImportSheet({
                   </div>
                 )}
 
-                {expandedMapping && sheets[sheetIndex] && (
+                {expandedMapping && !busy && sheets[sheetIndex] && (
                   <LocalMappingPanel
                     sheets={sheets}
                     sheetIndex={sheetIndex}
@@ -848,7 +877,7 @@ export function OrderImportSheet({
 
                 <OrderHeaderFields
                   order={currentDraft}
-                  disabled={currentMode === "append"}
+                  disabled={currentMode === "append" || previewing || busy}
                   onChange={(updated) => {
                     setDrafts((prev) =>
                       prev.map((d) => (d.id === updated.id ? updated : d))
@@ -1106,6 +1135,7 @@ export function OrderImportSheet({
           )
         )}
       </div>
+      </>)}
     </BoardDialog>
   );
 }
