@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Go Tests, Frontend & Cross-Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mygo
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: mygo/go.mod
+          cache-dependency-path: mygo/go.sum
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go tests (race)
+        run: go test -race -count=1 ./...
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Frontend typecheck
+        run: bun run typecheck
+
+      - name: Frontend unit tests
+        run: bun test
+
+      - name: Frontend production build
+        run: bun run build:web
+
+      - name: Verify headless cross-platform builds (zero CGO)
+        run: |
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /tmp/cadence-server-darwin  ./cmd/cadence-server
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /tmp/cadence-server-linux   ./cmd/cadence-server
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/cadence-server-win.exe ./cmd/cadence-server
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /tmp/cadence-cli-darwin     ./cmd/cadence-cli
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /tmp/cadence-cli-linux      ./cmd/cadence-cli
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/cadence-cli-win.exe    ./cmd/cadence-cli

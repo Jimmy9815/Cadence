@@ -49,9 +49,13 @@ bunx mygo build -platform windows/amd64 -skip-installer      # Windows .exe（�
 ## Agent CLI
 
 ```bash
-# 直接运行
+# 本地模式
 go run ./cmd/cadence-cli boards
 go run ./cmd/cadence-cli order list
+
+# 远端服务端模式（或通过环境变量 CADENCE_SERVER / CADENCE_API_TOKEN）
+go run ./cmd/cadence-cli --server https://cadence.example.com --token "your-secret-token" boards
+go run ./cmd/cadence-cli --server https://cadence.example.com --token "your-secret-token" order list
 
 # 或通过打包后的桌面程序调用
 ./build/darwin-arm64/Cadence.app/Contents/MacOS/Cadence cli boards
