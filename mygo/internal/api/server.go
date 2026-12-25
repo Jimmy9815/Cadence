@@ -417,6 +417,14 @@ func (s *Server) registerRoutes() {
 		res, err := s.svc.Produce(req)
 		respond(w, res, err)
 	})
+	m.HandleFunc("POST /api/v1/orders/produce-batch", func(w http.ResponseWriter, r *http.Request) {
+		var req service.ProduceBatchRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.ProduceBatch(req)
+		respond(w, res, err)
+	})
 	m.HandleFunc("POST /api/v1/orders/undo-produce", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ LogID string `json:"logID"` }
 		if !decodeJSON(w, r, &req) {

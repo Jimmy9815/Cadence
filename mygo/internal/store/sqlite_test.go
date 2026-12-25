@@ -315,3 +315,120 @@ func TestDeleteUnarchivedOrderAndOrderNameBytes(t *testing.T) {
 		t.Fatalf("expected archived order delete to succeed, got %v", err)
 	}
 }
+
+func TestImportRequiresTargetAndPreservesProductionByExactMatch(t *testing.T) {
+	db, _ := openTempDB(t)
+	item := domain.NewOrderItem()
+	item.Model, item.Code, item.Size, item.Spec, item.Unit, item.Ordered = "M", "SKU", "40", "蓝", "双", 100
+	order := domain.NewProductionOrder("PO")
+	order.Items = []domain.OrderItem{item}
+	for _, mode := range []store.OrderImportMode{store.ImportModeReplace, store.ImportModeAppend} {
+		if _, err := db.ImportOrder(order, nil, mode, nil, false); err == nil {
+			t.Fatalf("missing target accepted for %s", mode)
+		}
+	}
+	if err := db.SaveOrder(order, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Produce(order.ID, map[string]float64{item.ID: 5}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := snap.Orders[0]
+	draft := domain.NewProductionOrder("PO")
+	item.ID = domain.NewID()
+	item.Size = "41"
+	draft.Items = []domain.OrderItem{item}
+	if _, err := db.ImportOrder(draft, &old, store.ImportModeReplace, nil, false); err == nil {
+		t.Fatal("moved production to another size")
+	}
+	draft.Items[0].Size = "40"
+	draft.Items[0].Ordered = 150
+	if _, err := db.ImportOrder(draft, &old, store.ImportModeReplace, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snap.Orders[0].Items[0]
+	if got.ID != old.Items[0].ID || got.Produced != 5 || got.Ordered != 150 || len(got.Logs) != 1 {
+		t.Fatalf("lost production: %+v", got)
+	}
+}
+
+func TestLibraryRemovalInvalidatesDraft(t *testing.T) {
+	db, _ := openTempDB(t)
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := snap.Stages[0]
+	c := domain.NewCard(stage.BoardID, stage.ID, "卡片")
+	c.Client, c.Brand, c.Tags = "甲", "甲", []string{"甲"}
+	if err := db.SaveCardAt(c, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, remove := range []func(string) error{db.RemoveTag, db.RemoveBrand, db.RemoveClient} {
+		before, err := db.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := remove("甲"); err != nil {
+			t.Fatal(err)
+		}
+		after, err := db.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !after.Cards[0].Updated.After(before.Cards[0].Updated) {
+			t.Fatal("version did not advance")
+		}
+		if err := db.ApplyCardDraft(before.Cards[0], false, false); err == nil {
+			t.Fatal("stale draft accepted")
+		}
+	}
+}
+
+func TestStageDoneToggleAndLastDoneProtection(t *testing.T) {
+	db, _ := openTempDB(t)
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, last := snap.Stages[0], snap.Stages[3]
+	last.Done = false
+	if err := db.SaveStage(last); err == nil || err.Error() != "请至少保留一个完成阶段。" {
+		t.Fatalf("last done: %v", err)
+	}
+	first.Done = true
+	if err := db.SaveStage(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveStage(last); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snap.Stages[0].Done || snap.Stages[3].Done {
+		t.Fatal("done flags not persisted")
+	}
+}
+
+func TestOrderQuantityLimit(t *testing.T) {
+	item := domain.NewOrderItem()
+	item.Code = "SKU"
+	item.Ordered = domain.MaxOrderQty
+	if err := item.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	item.Ordered++
+	if err := item.Validate(); err == nil || !strings.Contains(err.Error(), "10 亿") {
+		t.Fatalf("quantity limit: %v", err)
+	}
+}

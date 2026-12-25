@@ -166,6 +166,7 @@ export interface ImageOCRResult {
 export interface ImportSheet {
   name: string;
   rows: string[][];
+  rowNumbers?: number[];
   date1904: boolean;
 }
 
@@ -340,7 +341,18 @@ export interface PreviewResult {
 
 export type Priority = string;
 
+export interface ProduceBatchRequest {
+  requestID?: string;
+  entries: ProductionEntry[];
+}
+
 export interface ProduceRequest {
+  requestID?: string;
+  orderID: string;
+  quantities: Record<string, number>;
+}
+
+export interface ProductionEntry {
   orderID: string;
   quantities: Record<string, number>;
 }
@@ -546,6 +558,7 @@ export const Cadence = {
   parseUploadedFile: bind<[string, string], ParsedFileResult>("Cadence.ParseUploadedFile", (fileName: string, contentBase64: string) => [fileName, contentBase64]),
   previewLocalOrders: bind<[PreviewLocalOrdersRequest], PreviewResult>("Cadence.PreviewLocalOrders", (req: PreviewLocalOrdersRequest) => [req]),
   produce: bind<[ProduceRequest], Snapshot>("Cadence.Produce", (req: ProduceRequest) => [req]),
+  produceBatch: bind<[ProduceBatchRequest], Snapshot>("Cadence.ProduceBatch", (req: ProduceBatchRequest) => [req]),
   quickCreateCard: bind<[string, string, string], Snapshot>("Cadence.QuickCreateCard", (boardID: string, stageID: string, title: string) => [boardID, stageID, title]),
   removeBoard: bind<[string], Snapshot>("Cadence.RemoveBoard", (boardID: string) => [boardID]),
   removeBrand: bind<[string], Snapshot>("Cadence.RemoveBrand", (name: string) => [name]),

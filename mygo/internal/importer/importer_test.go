@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,6 +125,7 @@ func TestXLSXExplicitNumericDateAndPhoneticSkip(t *testing.T) {
 	addFile("xl/worksheets/sheet1.xml", `<worksheet><sheetData>
 		<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row>
 		<row r="2"><c r="A2" t="inlineStr"><is><t>FX1</t></is></c><c r="B2" t="n"><v>50</v></c><c r="C2" s="1" t="n"><v>45292</v></c></row>
+		<row r="9"><c r="A9" t="inlineStr"><is><t>FX2</t></is></c><c r="B9" t="inlineStr"><is><t>待确认</t></is></c></row>
 		</sheetData></worksheet>`)
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
@@ -132,6 +134,10 @@ func TestXLSXExplicitNumericDateAndPhoneticSkip(t *testing.T) {
 	sheets, err := importer.ParseBytes("styled.xlsx", buf.Bytes(), "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	preview := importer.PreviewOrders(sheets[0], importer.DetectMapping(sheets[0], nil))
+	if len(preview.Warnings) != 1 || !strings.Contains(preview.Warnings[0], "第 9 行") {
+		t.Fatalf("wrong Excel row: %v", preview.Warnings)
 	}
 	if sheets[0].Rows[0][0] != "型号" {
 		t.Fatalf("expected phonetic <rPh> skipped, got %q", sheets[0].Rows[0][0])
@@ -154,5 +160,23 @@ func TestRetryBatchRejectsLengthMismatchWithoutPanic(t *testing.T) {
 		Results: []importer.ShipmentChunkResult{{Error: "e1"}, {Error: "e2"}},
 	}, nil); err == nil {
 		t.Fatalf("expected mismatch error for RetryShipmentBatch")
+	}
+}
+
+func TestQuantityGroupingAndInvalidRowWarnings(t *testing.T) {
+	for _, v := range []string{"1,5", "12,34", "1,23,456", "1234,567", "1e3", "1E+3", "1e-2双"} {
+		if _, _, ok := importer.ParseQuantityWithUnit(v); ok {
+			t.Errorf("accepted %q", v)
+		}
+	}
+	for v, want := range map[string]float64{"1,000": 1000, "12,345.5 双": 12345.5, "1，234，567": 1234567} {
+		if n, _, ok := importer.ParseQuantityWithUnit(v); !ok || n != want {
+			t.Errorf("%q: %v", v, n)
+		}
+	}
+	sh := importer.ImportSheet{Rows: [][]string{{"型号", "订购数"}, {"A", "待确认"}, {"B", "1,5"}, {"小计", "-"}, {"C", "10"}}}
+	res := importer.PreviewOrders(sh, importer.OrderMapping{Header: 0, Columns: map[string]int{"型号": 0, "订购数": 1}})
+	if len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], "第 2 行（A）订购数「待确认」") || !strings.Contains(res.Warnings[1], "第 3 行（B）订购数「1,5」") || res.Orders[0].Total() != 10 {
+		t.Fatalf("preview: %+v", res)
 	}
 }

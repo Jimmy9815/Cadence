@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -28,9 +29,10 @@ import (
 )
 
 type ImportSheet struct {
-	Name     string     `json:"name"`
-	Rows     [][]string `json:"rows"`
-	Date1904 bool       `json:"date1904"`
+	Name       string     `json:"name"`
+	Rows       [][]string `json:"rows"`
+	RowNumbers []int      `json:"rowNumbers,omitempty"`
+	Date1904   bool       `json:"date1904"`
 }
 
 type OrderMapping struct {
@@ -514,11 +516,11 @@ func parseXLSXBytes(data []byte) ([]ImportSheet, error) {
 		if err != nil {
 			return nil, err
 		}
-		rows, err := parseWorksheetXML(wsBytes, shared, dateStyles, date1904)
+		rows, rowNumbers, err := parseWorksheetXML(wsBytes, shared, dateStyles, date1904)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, ImportSheet{Name: def.name, Rows: rows, Date1904: date1904})
+		result = append(result, ImportSheet{Name: def.name, Rows: rows, RowNumbers: rowNumbers, Date1904: date1904})
 	}
 	return result, nil
 }
@@ -755,7 +757,7 @@ func parseCellRef(addr string) (int, int, bool) {
 	return rowNum - 1, col - 1, true
 }
 
-func parseWorksheetXML(data []byte, shared []string, dateStyles map[int]bool, date1904 bool) ([][]string, error) {
+func parseWorksheetXML(data []byte, shared []string, dateStyles map[int]bool, date1904 bool) ([][]string, []int, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	cells := map[int]map[int]string{}
 	type mergeRange struct{ r1, c1, r2, c2 int }
@@ -772,7 +774,7 @@ func parseWorksheetXML(data []byte, shared []string, dateStyles map[int]bool, da
 			break
 		}
 		if err != nil {
-			return nil, domain.Err("工作表格式错误或数据范围过大。")
+			return nil, nil, domain.Err("工作表格式错误或数据范围过大。")
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -821,7 +823,7 @@ func parseWorksheetXML(data []byte, shared []string, dateStyles map[int]bool, da
 							r2, c2, ok2 := parseCellRef(parts[1])
 							if ok1 && ok2 && r2 >= r1 && c2 >= c1 {
 								if (r2-r1+1)*(c2-c1+1) > 500000 {
-									return nil, domain.Err("工作表格式错误或数据范围过大。")
+									return nil, nil, domain.Err("工作表格式错误或数据范围过大。")
 								}
 								merges = append(merges, mergeRange{r1, c1, r2, c2})
 							}
@@ -884,7 +886,8 @@ func parseWorksheetXML(data []byte, shared []string, dateStyles map[int]bool, da
 	}
 	sort.Ints(rowKeys)
 	out := make([][]string, 0, len(rowKeys))
-	for _, r := range rowKeys {
+	for i, r := range rowKeys {
+		rowKeys[i] = r + 1 // Preserve Excel row numbers across omitted blank rows.
 		rm := cells[r]
 		maxCol := 0
 		for c := range rm {
@@ -898,33 +901,42 @@ func parseWorksheetXML(data []byte, shared []string, dateStyles map[int]bool, da
 		}
 		out = append(out, line)
 	}
-	return out, nil
+	return out, rowKeys, nil
 }
 
 // Quantity & Date parsers
 
+var groupedQty = regexp.MustCompile(`^[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`)
+var exponentSuffix = regexp.MustCompile(`^[eE][+-]?[0-9]`)
+
 func ParseQuantityWithUnit(value string) (float64, string, bool) {
 	text := strings.TrimSpace(value)
-	text = strings.ReplaceAll(text, ",", "")
-	text = strings.ReplaceAll(text, "，", "")
+	text = strings.ReplaceAll(text, "，", ",")
 	if text == "" {
 		return 0, "", false
 	}
 	i := 0
-	for i < len(text) && ((text[i] >= '0' && text[i] <= '9') || text[i] == '.') {
+	for i < len(text) && ((text[i] >= '0' && text[i] <= '9') || text[i] == '.' || text[i] == ',') {
 		i++
 	}
 	if i == 0 {
 		return 0, "", false
 	}
-	num, err := strconv.ParseFloat(text[:i], 64)
+	digits := text[:i]
+	if strings.Contains(digits, ",") {
+		if !groupedQty.MatchString(digits) {
+			return 0, "", false
+		}
+		digits = strings.ReplaceAll(digits, ",", "")
+	}
+	num, err := strconv.ParseFloat(digits, 64)
 	if err != nil || math.IsNaN(num) || math.IsInf(num, 0) || num <= 0 {
 		return 0, "", false
 	}
 	suffix := strings.TrimSpace(text[i:])
 	if suffix != "" {
 		r, _ := utf8.DecodeRuneInString(suffix)
-		if !unicode.IsLetter(r) {
+		if !unicode.IsLetter(r) || exponentSuffix.MatchString(suffix) {
 			return 0, "", false
 		}
 	}
@@ -1050,6 +1062,7 @@ func PreviewOrders(sheet ImportSheet, mapping OrderMapping) PreviewResult {
 		}
 	}
 
+	warnings := []string{}
 	po := info["PO 号"]
 	var orders []domain.ProductionOrder
 	indices := map[string]int{}
@@ -1113,8 +1126,15 @@ func PreviewOrders(sheet ImportSheet, mapping OrderMapping) PreviewResult {
 		if isSummary {
 			continue
 		}
-		num, suffixUnit, ok := ParseQuantityWithUnit(valOf("订购数"))
+		raw := valOf("订购数")
+		num, suffixUnit, ok := ParseQuantityWithUnit(raw)
 		if !ok {
+			desc := strings.TrimSpace(strings.Join([]string{model, code, size, spec}, " "))
+			rowNumber := r + 1
+			if r < len(sheet.RowNumbers) {
+				rowNumber = sheet.RowNumbers[r]
+			}
+			warnings = append(warnings, fmt.Sprintf("Excel 第 %d 行（%s）订购数「%s」无法解析，已跳过。", rowNumber, desc, raw))
 			continue
 		}
 		idx, exists := indices[po]
@@ -1162,7 +1182,6 @@ func PreviewOrders(sheet ImportSheet, mapping OrderMapping) PreviewResult {
 		}
 	}
 
-	warnings := []string{}
 	if len(detectedPOs) > 1 {
 		present := make(map[string]bool, len(orders))
 		for _, o := range orders {

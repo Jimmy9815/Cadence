@@ -259,6 +259,14 @@ export class ClientBrandDirectory {
 
 const groupedNumRe = /^[+-]?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$/;
 
+export const MAX_ORDER_QTY = 1_000_000_000;
+
+export function orderQtyError(qty: number | null, produced: number): string | null {
+  if (qty === null || !Number.isFinite(qty) || qty <= 0) return "须大于 0";
+  if (qty > MAX_ORDER_QTY) return "订购数不能超过 10 亿。";
+  return qty < produced ? "不可低于已制作数" : null;
+}
+
 export function parseQty(text: string): number | null {
   const input = text.trim();
   if (!input) return null;

@@ -65,6 +65,7 @@ var schemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS orders_due ON production_orders(archived,due_date)`,
 	`CREATE INDEX IF NOT EXISTS orders_import ON production_orders(import_batch_id)`,
 	`CREATE TABLE IF NOT EXISTS production_order_items(id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES production_orders(id) ON DELETE CASCADE, model_name TEXT NOT NULL DEFAULT '', size_spec TEXT NOT NULL DEFAULT '', sku TEXT, item_name TEXT, ordered_qty REAL NOT NULL, unit TEXT, due_date REAL, notes TEXT, sort_order INTEGER)`,
+	`CREATE TABLE IF NOT EXISTS production_requests(request_id TEXT PRIMARY KEY, payload TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS production_logs(id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES production_orders(id) ON DELETE CASCADE, order_item_id TEXT NOT NULL REFERENCES production_order_items(id) ON DELETE CASCADE, delta REAL NOT NULL, logged_at REAL NOT NULL, notes TEXT)`,
 	`CREATE INDEX IF NOT EXISTS logs_order ON production_logs(order_id,logged_at)`,
 	`CREATE INDEX IF NOT EXISTS logs_item ON production_logs(order_item_id)`,
@@ -509,7 +510,22 @@ func (d *DB) saveStageLocked(s domain.Stage) error {
 	if s.ID == "" {
 		s.ID = domain.NewID()
 	}
-	_, err := d.exec(`INSERT INTO columns VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name`,
+	if !s.Done {
+		var last bool
+		err := d.queryRow(`SELECT EXISTS(
+			SELECT 1 FROM columns c WHERE c.id=? AND c.is_done_column=1
+			AND NOT EXISTS(SELECT 1 FROM columns other
+				WHERE other.board_id=c.board_id AND other.id<>c.id AND other.is_done_column=1)
+		)`, s.ID).Scan(&last)
+		if err != nil {
+			return err
+		}
+		if last {
+			return domain.Err("请至少保留一个完成阶段。")
+		}
+	}
+	_, err := d.exec(`INSERT INTO columns VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+		name=excluded.name,is_done_column=excluded.is_done_column`,
 		s.ID, s.BoardID, trimmed, s.Order, boolToInt(s.Done))
 	if err != nil {
 		return domain.Err(err.Error())
@@ -933,7 +949,7 @@ func (d *DB) RemoveTag(name string) error {
 			if err != nil {
 				return domain.Err(err.Error())
 			}
-			if _, err := d.exec("UPDATE cards SET tags_json=? WHERE id=?", string(encoded), p.id); err != nil {
+			if _, err := d.exec("UPDATE cards SET tags_json=?,updated_at=max(?,updated_at+0.001) WHERE id=?", string(encoded), toUnixFloat(time.Now()), p.id); err != nil {
 				return domain.Err(err.Error())
 			}
 		}
@@ -983,7 +999,7 @@ func (d *DB) clearNames(name, column string) error {
 			fields = "client_name='', brand=''"
 		}
 		for _, id := range ids {
-			if _, err := d.exec("UPDATE cards SET "+fields+" WHERE id=?", id); err != nil {
+			if _, err := d.exec("UPDATE cards SET "+fields+",updated_at=max(?,updated_at+0.001) WHERE id=?", toUnixFloat(time.Now()), id); err != nil {
 				return domain.Err(err.Error())
 			}
 		}
@@ -1019,7 +1035,7 @@ func (d *DB) Restore(snap domain.Snapshot, keepingBackup bool) error {
 	}
 	return d.inTx(true, func() error {
 		for _, tbl := range []string{
-			"production_orders", "shipment_batches", "client_import_templates",
+			"production_requests", "production_orders", "shipment_batches", "client_import_templates",
 			"default_board", "cards", "columns", "boards",
 		} {
 			if _, err := d.exec("DELETE FROM " + tbl); err != nil {
@@ -1735,40 +1751,86 @@ func (d *DB) insertLogLocked(l domain.ProductionLog, orderID, itemID string) err
 	return nil
 }
 
+type ProductionEntry struct {
+	OrderID    string             `json:"orderID"`
+	Quantities map[string]float64 `json:"quantities"`
+}
+
 func (d *DB) Produce(orderID string, quantities map[string]float64) error {
+	return d.ProduceBatch("", []ProductionEntry{{OrderID: orderID, Quantities: quantities}})
+}
+
+func (d *DB) ProduceBatch(requestID string, entries []ProductionEntry) error {
+	if len(entries) == 0 {
+		return domain.Err("请输入产量。")
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.inTx(true, func() error {
-		if len(quantities) == 0 {
-			return domain.Err("请输入产量。")
-		}
-		ids := make([]string, 0, len(quantities))
-		for id := range quantities {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			delta := quantities[id]
-			if math.IsNaN(delta) || math.IsInf(delta, 0) || delta <= 0 {
+		// Reserve the key in the same transaction so failed batches remain retryable.
+		if requestID != "" {
+			payload, err := json.Marshal(entries)
+			if err != nil {
 				return domain.Err("产量须为正数。")
 			}
-			res, err := d.exec(`UPDATE production_order_items SET produced_qty=CASE
-				WHEN abs(ordered_qty-(produced_qty+?)) < 1e-9 THEN ordered_qty ELSE produced_qty+? END
-				WHERE id=? AND order_id=? AND produced_qty<ordered_qty AND produced_qty+?<=ordered_qty+1e-9
-				AND EXISTS (SELECT 1 FROM production_orders WHERE id=? AND archived=0)`,
-				delta, delta, id, orderID, delta, orderID)
+			res, err := d.exec("INSERT INTO production_requests VALUES(?,?) ON CONFLICT(request_id) DO NOTHING", requestID, string(payload))
 			if err != nil {
-				return domain.Err(err.Error())
+				return err
 			}
-			if n, _ := res.RowsAffected(); n != 1 {
-				return domain.Err("新增产量超过待产数量或明细不存在。")
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
 			}
-			if err := d.insertLogLocked(domain.NewProductionLog(delta, ""), orderID, id); err != nil {
+			if n == 0 {
+				var prior string
+				if err := d.queryRow("SELECT payload FROM production_requests WHERE request_id=?", requestID).Scan(&prior); err != nil {
+					return err
+				}
+				if prior != string(payload) {
+					return domain.Err("报产请求编号已用于其他内容。")
+				}
+				return nil
+			}
+		}
+		for _, entry := range entries {
+			if err := d.produceLocked(entry.OrderID, entry.Quantities); err != nil {
 				return err
 			}
 		}
-		return d.touchOrderLocked(orderID)
+		return nil
 	})
+}
+
+func (d *DB) produceLocked(orderID string, quantities map[string]float64) error {
+	if len(quantities) == 0 {
+		return domain.Err("请输入产量。")
+	}
+	ids := make([]string, 0, len(quantities))
+	for id := range quantities {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		delta := quantities[id]
+		if math.IsNaN(delta) || math.IsInf(delta, 0) || delta <= 0 {
+			return domain.Err("产量须为正数。")
+		}
+		res, err := d.exec(`UPDATE production_order_items SET produced_qty=CASE
+				WHEN abs(ordered_qty-(produced_qty+?)) < 1e-9 THEN ordered_qty ELSE produced_qty+? END
+				WHERE id=? AND order_id=? AND produced_qty<ordered_qty AND produced_qty+?<=ordered_qty+1e-9
+				AND EXISTS (SELECT 1 FROM production_orders WHERE id=? AND archived=0)`,
+			delta, delta, id, orderID, delta, orderID)
+		if err != nil {
+			return domain.Err(err.Error())
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return domain.Err("新增产量超过待产数量或明细不存在。")
+		}
+		if err := d.insertLogLocked(domain.NewProductionLog(delta, ""), orderID, id); err != nil {
+			return err
+		}
+	}
+	return d.touchOrderLocked(orderID)
 }
 
 func (d *DB) UndoProduction(logID string) error {
@@ -2220,6 +2282,9 @@ func (d *DB) importOrderLocked(draft domain.ProductionOrder, existing *domain.Pr
 		return "", domain.Err("没有可导入的明细。")
 	}
 	mode = normalizeImportMode(mode)
+	if existing == nil && (mode == ImportModeReplace || mode == ImportModeAppend) {
+		return "", domain.Err("未找到可覆盖或追加的目标订单，请重新选择。")
+	}
 	target := draft
 	if target.ID == "" {
 		target.ID = domain.NewID()
@@ -2276,6 +2341,9 @@ func (d *DB) importOrderLocked(draft domain.ProductionOrder, existing *domain.Pr
 			}
 			if match == -1 && strings.TrimSpace(item.Code) != "" {
 				for j, old := range remaining {
+					if old.Produced > 0 || len(old.Allocations) > 0 || len(old.Logs) > 0 {
+						continue
+					}
 					if strings.EqualFold(old.Code, strings.TrimSpace(item.Code)) &&
 						(strings.TrimSpace(old.Unit) == "" || strings.TrimSpace(item.Unit) == "" ||
 							strings.EqualFold(old.Unit, strings.TrimSpace(item.Unit))) {

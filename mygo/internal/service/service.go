@@ -277,12 +277,22 @@ func (s *CadenceService) SaveOrderItem(req SaveOrderItemRequest) (domain.Snapsho
 }
 
 type ProduceRequest struct {
+	RequestID  string             `json:"requestID,omitempty"`
 	OrderID    string             `json:"orderID"`
 	Quantities map[string]float64 `json:"quantities"`
 }
 
 func (s *CadenceService) Produce(req ProduceRequest) (domain.Snapshot, error) {
-	if err := s.DB.Produce(req.OrderID, req.Quantities); err != nil {
+	return s.ProduceBatch(ProduceBatchRequest{RequestID: req.RequestID, Entries: []store.ProductionEntry{{OrderID: req.OrderID, Quantities: req.Quantities}}})
+}
+
+type ProduceBatchRequest struct {
+	RequestID string                  `json:"requestID,omitempty"`
+	Entries   []store.ProductionEntry `json:"entries"`
+}
+
+func (s *CadenceService) ProduceBatch(req ProduceBatchRequest) (domain.Snapshot, error) {
+	if err := s.DB.ProduceBatch(req.RequestID, req.Entries); err != nil {
 		return domain.Snapshot{}, err
 	}
 	s.notifyChanged()
@@ -441,7 +451,7 @@ func (s *CadenceService) DetectMapping(req DetectMappingRequest) (importer.Order
 }
 
 type PreviewLocalOrdersRequest struct {
-	Sheet   importer.ImportSheet `json:"sheet"`
+	Sheet   importer.ImportSheet  `json:"sheet"`
 	Mapping importer.OrderMapping `json:"mapping"`
 }
 

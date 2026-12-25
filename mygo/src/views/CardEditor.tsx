@@ -60,10 +60,8 @@ export function CardEditor({
   onDismiss: () => void;
 }) {
   const store = useStore();
-  const isNew = useMemo(
-    () => !store.data.cards.some((c) => c.id === original.id),
-    [store.data.cards, original.id]
-  );
+  const [isNew] = useState(() => !store.data.cards.some((c) => c.id === original.id));
+  const deleted = !isNew && !store.data.cards.some((c) => c.id === original.id);
 
   const [card, setCard] = useState<Card>(() => structuredClone(original));
   const [nextItem, setNextItem] = useState("");
@@ -94,7 +92,7 @@ export function CardEditor({
     return JSON.stringify(prepareCardForCompare(card)) !== JSON.stringify(prepareCardForCompare(original));
   }, [card, original, nextItem]);
 
-  const canSave = useMemo(() => {
+  const validDraft = useMemo(() => {
     const oldItems = new Map(original.items.map((i) => [i.id, i.title]));
     const titleOK =
       card.title.trim() !== "" &&
@@ -105,13 +103,14 @@ export function CardEditor({
     return titleOK && itemsOK && !saving;
   }, [card, original, nextItem, saving]);
 
-  const doSave = async (closeAfter = true): Promise<boolean> => {
-    if (saving) return false;
+  const canSave = validDraft && !deleted;
+  const doSave = async (closeAfter = true, saveAsNew = false): Promise<boolean> => {
+    if (saving || (deleted && !saveAsNew)) return false;
     if (!card.title.trim()) {
       setProblem("请填写卡片名称");
       return false;
     }
-    if (!canSave) {
+    if (!validDraft) {
       setProblem("卡片名称或跟进事项超出字数上限");
       return false;
     }
@@ -127,7 +126,16 @@ export function CardEditor({
           ...(nextItem.trim() ? [{ id: newUUID(), title: nextItem.trim(), done: false }] : []),
         ],
       };
-      const ok = await store.saveCardDraft(draft, isNew, false);
+      if (saveAsNew) {
+        draft.id = newUUID();
+        draft.created = draft.updated = new Date().toISOString();
+        draft.archived = draft.autoArchived = false;
+        delete draft.completedAt;
+        delete draft.restoredAt;
+        draft.items = draft.items.map((it) => ({ ...it, id: newUUID() }));
+        draft.files = draft.files.map((file) => ({ ...file, id: newUUID() }));
+      }
+      const ok = await store.saveCardDraft(draft, isNew || saveAsNew, false);
       if (ok && closeAfter) {
         onDismiss();
       }
@@ -138,7 +146,7 @@ export function CardEditor({
   };
 
   const restoreCard = async () => {
-    if (saving || isNew) return;
+    if (saving || isNew || deleted) return;
     if (!changed) {
       setSaving(true);
       try {
@@ -314,6 +322,15 @@ export function CardEditor({
         onClose={onDismiss}
         widthClass="w-[660px]"
       >
+        {deleted && (
+          <div role="alert" className="flex items-center gap-2 bg-red-500/10 px-5 py-3 text-red-500">
+            <strong className="flex-1">原卡片已被删除</strong>
+            <BoardButton disabled={saving} onClick={onDismiss}>取消</BoardButton>
+            <BoardButton primary disabled={!validDraft} onClick={() => void doSave(true, true)}>
+              另存为新卡片
+            </BoardButton>
+          </div>
+        )}
         {/* Header */}
         <div className="flex items-center gap-2.5 px-5 py-4 border-b border-[var(--hairline)]">
           <Layers className="h-5 w-5 text-[var(--accent)] shrink-0" />
@@ -326,7 +343,7 @@ export function CardEditor({
           />
           {card.archived && !isNew && <Badge tone="orange">已归档</Badge>}
           <LimitWarning limit={TEXT_LIMITS.order} text={card.title} />
-          {card.archived && !isNew && (
+          {card.archived && !isNew && !deleted && (
             <BoardButton disabled={saving} onClick={() => void restoreCard()}>
               恢复卡片
             </BoardButton>

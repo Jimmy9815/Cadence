@@ -113,11 +113,6 @@ export function OrderImportSheet({
 
   const currentDraft = drafts[active];
   const selectedDrafts = drafts.filter((d) => !excluded.has(d.id));
-  const valid =
-    !busy &&
-    selectedDrafts.length > 0 &&
-    selectedDrafts.every((d) => d.po.trim() !== "" && d.items.length > 0);
-
   const getMatches = (order: ProductionOrder) =>
     store.data.orders.filter(
       (o) => o.po.trim().toLowerCase() === order.po.trim().toLowerCase()
@@ -125,8 +120,23 @@ export function OrderImportSheet({
 
   const getExisting = (order: ProductionOrder): ProductionOrder | undefined => {
     const ms = getMatches(order);
-    return ms.find((m) => m.id === targets[order.id]) ?? ms[0];
+    const existingOrderID = targets[order.id];
+    return existingOrderID === undefined ? ms[0] : ms.find((m) => m.id === existingOrderID);
   };
+
+  // An empty ID requires an explicit choice even if another order shares the PO.
+  useEffect(() => {
+    const missing = drafts.filter((d) => targets[d.id] && !getExisting(d));
+    if (missing.length) {
+      setTargets((prev) => ({ ...prev, ...Object.fromEntries(missing.map((d) => [d.id, ""])) }));
+    }
+  }, [drafts, targets, store.data.orders]);
+
+  const invalidTarget = selectedDrafts.find((d) => targets[d.id] !== undefined && !getExisting(d));
+  const valid =
+    !busy && !invalidTarget &&
+    selectedDrafts.length > 0 &&
+    selectedDrafts.every((d) => d.po.trim() !== "" && d.items.length > 0);
 
   const submitTitle = useMemo(() => {
     if (selectedDrafts.length === 1) {
@@ -471,8 +481,7 @@ export function OrderImportSheet({
           template: tpl,
         };
       });
-      const res = await cadenceAPI.commitImportedOrders({ entries, generate });
-      store.applySnapshot(res.snapshot);
+      const res = await store.writeSnapshot(() => cadenceAPI.commitImportedOrders({ entries, generate }));
       if (res.firstOrderID) store.selectOrder(res.firstOrderID);
       onClose();
     } catch (e) {
@@ -863,12 +872,17 @@ export function OrderImportSheet({
                 />
 
                 {/* Duplicate PO Handling */}
-                {currentExisting && (
+                {invalidTarget && (
+                  <div role="alert" className="text-[13px] text-red-500">
+                    {invalidTarget.po} 的目标订单已变化或删除，请重新选择目标或确认新建。
+                  </div>
+                )}
+                {(currentExisting || targets[currentDraft.id] !== undefined) && (
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2 rounded-[8px] bg-orange-500/10 px-3 py-2 text-[12px]">
                       <span className="inline-flex items-center gap-1 font-semibold text-orange-500">
                         <AlertCircle className="h-3.5 w-3.5" />
-                        PO 已存在
+                        {currentMatches.length ? "PO 已存在" : "目标已失效"}
                       </span>
 
                       <BoardDropdown
@@ -876,8 +890,8 @@ export function OrderImportSheet({
                         trigger={
                           <span className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface-subtle)] px-2 py-1 text-[12px]">
                             <span>
-                              {currentExisting.client || "未指定客户"}
-                              {currentExisting.archived ? " · 归档" : " · 进行中"}
+                              {currentExisting ? currentExisting.client || "未指定客户" : "重新选择目标"}
+                              {currentExisting && (currentExisting.archived ? " · 归档" : " · 进行中")}
                             </span>
                             <DisclosureMark />
                           </span>
@@ -889,7 +903,7 @@ export function OrderImportSheet({
                               <PanelRow
                                 key={m.id}
                                 title={`${m.client || "未指定客户"} · ${formatDateTime(m.created)} · ${m.items.length} 项`}
-                                selected={m.id === currentExisting.id}
+                                selected={m.id === currentExisting?.id}
                                 onClick={() => {
                                   setTargets((t) => ({ ...t, [currentDraft.id]: m.id }));
                                   close();
@@ -919,6 +933,13 @@ export function OrderImportSheet({
                                 title={opt.label}
                                 selected={currentMode === opt.value}
                                 onClick={() => {
+                                  if (opt.value !== "create" && !currentExisting) return;
+                                  setTargets((prev) => {
+                                    const next = { ...prev };
+                                    if (opt.value === "create") delete next[currentDraft.id];
+                                    else next[currentDraft.id] = currentExisting!.id;
+                                    return next;
+                                  });
                                   setModes((m) => ({ ...m, [currentDraft.id]: opt.value }));
                                   close();
                                 }}
@@ -928,7 +949,7 @@ export function OrderImportSheet({
                         )}
                       </BoardDropdown>
 
-                      {currentExisting.archived && currentMode !== "create" && (
+                      {currentExisting?.archived && currentMode !== "create" && (
                         <span className="text-[11.5px] text-[var(--text-secondary)]">
                           将恢复至工作区
                         </span>

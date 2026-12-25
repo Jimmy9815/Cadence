@@ -13,11 +13,12 @@ import {
   type DesktopInfo,
   type OrderItem,
   type Preferences,
+  type ProduceBatchRequest,
   type ProductionOrder,
   type Snapshot,
   type Stage,
 } from "../api/client";
-import { parseQty } from "../utils/format";
+import { newUUID, parseQty } from "../utils/format";
 
 export type AppSection = "home" | "boards" | "orders";
 export type SettingsPage = "general" | "ai" | "boards" | "notifications";
@@ -164,6 +165,7 @@ interface StoreContextValue {
   archiveOrder: (order: ProductionOrder, restore?: boolean) => Promise<boolean>;
   deleteOrder: (order: ProductionOrder) => Promise<boolean>;
   saveOrderItem: (order: ProductionOrder, item: OrderItem, deleting?: boolean) => Promise<boolean>;
+  recordProductionBatch: (entries: ProduceBatchRequest["entries"]) => Promise<boolean>;
   recordProduction: (order: ProductionOrder, values: Record<string, string>) => Promise<boolean>;
   undoProduction: (logID: string) => Promise<boolean>;
   shipStock: (order: ProductionOrder, itemID: string) => Promise<boolean>;
@@ -171,7 +173,7 @@ interface StoreContextValue {
   linkCardToOrder: (cardID: string, orderID: string, remove?: boolean) => Promise<boolean>;
   generateCardForOrder: (order: ProductionOrder) => Promise<boolean>;
   completeLinkedCards: (orderID: string) => Promise<boolean>;
-  applySnapshot: (snap: Snapshot) => void;
+  writeSnapshot: <T extends Snapshot | { snapshot: Snapshot }>(write: () => Promise<T>) => Promise<T>;
 
   exportBackup: () => Promise<void>;
   importBackup: () => Promise<void>;
@@ -227,7 +229,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   prefsRef.current = preferences;
   const prefsSeqRef = useRef(0);
   const snapshotSeqRef = useRef(0);
-  const suppressExternalUntilRef = useRef(0);
+  const [hydratedTick, setHydratedTick] = useState<number | null>(null);
+  const deferExternalUntilRef = useRef(0);
+  const pendingExternalRefreshRef = useRef<number | null>(null);
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
@@ -260,14 +264,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const applySnapshotWithSeq = useCallback(
-    (snap: Snapshot, seq?: number) => {
-      if (seq !== undefined) {
-        if (seq < snapshotSeqRef.current) return;
-        snapshotSeqRef.current = seq;
-      } else {
-        snapshotSeqRef.current += 1;
-        suppressExternalUntilRef.current = Date.now() + 450;
-      }
+    (snap: Snapshot, seq: number) => {
+      if (seq !== snapshotSeqRef.current) return;
       setData(snap);
       setSelection((prev) => {
         if (prev && snap.boards.some((b) => b.id === prev)) return prev;
@@ -285,13 +283,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const applySnapshot = useCallback(
-    (snap: Snapshot) => {
-      applySnapshotWithSeq(snap);
-    },
-    [applySnapshotWithSeq]
-  );
-
   const refresh = useCallback(async () => {
     const seq = ++snapshotSeqRef.current;
     try {
@@ -304,6 +295,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [applySnapshotWithSeq]);
 
+  const writeSnapshot = useCallback(
+    async <T extends Snapshot | { snapshot: Snapshot },>(write: () => Promise<T>): Promise<T> => {
+      const seq = ++snapshotSeqRef.current;
+      const result = await write();
+      if (seq !== snapshotSeqRef.current) {
+        void refresh();
+      } else {
+        deferExternalUntilRef.current = Date.now() + 450;
+        applySnapshotWithSeq("snapshot" in result ? result.snapshot : result, seq);
+      }
+      return result;
+    },
+    [applySnapshotWithSeq, refresh]
+  );
+
   // Initial load
   useEffect(() => {
     let cancelled = false;
@@ -312,13 +318,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         await hydrateDesktopTransport();
         if (cancelled) return;
+        setHydratedTick(transportTick);
+        const seq = ++snapshotSeqRef.current;
         const [snapRes, p, info] = await Promise.all([
           cadenceAPI.getSnapshot(),
           cadenceAPI.getPreferences(),
           desktopAPI.info(),
         ]);
         if (cancelled) return;
-        applySnapshot(snapRes.snapshot);
+        applySnapshotWithSeq(snapRes.snapshot, seq);
         setPreferences(p);
         setDesktopInfo(info);
         setSectionState(
@@ -337,15 +345,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [applySnapshot, transportTick]);
+  }, [applySnapshotWithSeq, transportTick]);
 
   // Live change events (MyGo IPC or SSE)
   useEffect(() => {
-    return subscribeDataChanges(() => {
-      if (Date.now() < suppressExternalUntilRef.current) return;
-      void refresh();
-    });
-  }, [refresh, transportTick]);
+    if (hydratedTick !== transportTick) return;
+    const onChanged = () => {
+      if (pendingExternalRefreshRef.current !== null) return;
+      const delay = deferExternalUntilRef.current - Date.now();
+      if (delay <= 0) {
+        void refresh();
+        return;
+      }
+      pendingExternalRefreshRef.current = window.setTimeout(() => {
+        pendingExternalRefreshRef.current = null;
+        onChanged();
+      }, delay);
+    };
+    const unsubscribe = subscribeDataChanges(onChanged);
+    return () => {
+      unsubscribe();
+      if (pendingExternalRefreshRef.current !== null) {
+        window.clearTimeout(pendingExternalRefreshRef.current);
+        pendingExternalRefreshRef.current = null;
+      }
+    };
+  }, [refresh, transportTick, hydratedTick]);
 
   // Desktop events (Global hotkey quick capture, ⌘, settings, tray card click)
   useEffect(() => {
@@ -551,23 +576,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const runMutation = useCallback(
     async (fn: () => Promise<Snapshot>): Promise<boolean> => {
       try {
-        const snap = await fn();
-        applySnapshot(snap);
+        await writeSnapshot(fn);
         return true;
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
         return false;
       }
     },
-    [applySnapshot]
+    [writeSnapshot]
   );
 
   const createBoard = useCallback(
     async (name: string, kind: BoardKind = "custom") => {
       try {
         const created = await cadenceAPI.createBoard({ name, kind });
-        const snap = await cadenceAPI.getSnapshot();
-        applySnapshot(snap.snapshot);
+        await refresh();
         selectBoard(created);
         return true;
       } catch (e) {
@@ -575,7 +598,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [applySnapshot, selectBoard]
+    [refresh, selectBoard]
   );
 
   const renameBoard = useCallback(
@@ -723,8 +746,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         if (amount !== 0) quantities[id] = amount;
       }
-      return runMutation(() => cadenceAPI.produce({ orderID: order.id, quantities }));
+      return runMutation(() => cadenceAPI.produce({ requestID: newUUID(), orderID: order.id, quantities }));
     },
+    [runMutation]
+  );
+
+  const recordProductionBatch = useCallback(
+    (entries: ProduceBatchRequest["entries"]) =>
+      runMutation(() => cadenceAPI.produceBatch({ requestID: newUUID(), entries })),
     [runMutation]
   );
 
@@ -759,8 +788,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const completeLinkedCards = useCallback(
     async (orderID: string) => {
       try {
-        const res = await cadenceAPI.completeLinkedCards(orderID);
-        applySnapshot(res.snapshot);
+        const res = await writeSnapshot(() => cadenceAPI.completeLinkedCards(orderID));
         if (res.moved > 0) showNotice(`已将 ${res.moved} 张关联卡片移入「已完成」`);
         return true;
       } catch (e) {
@@ -768,7 +796,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [applySnapshot, showNotice]
+    [writeSnapshot, showNotice]
   );
 
   const exportBackup = useCallback(async () => {
@@ -791,13 +819,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         destructive: true,
       });
       if (ans !== "confirm") return;
-      const snap = await cadenceAPI.restoreBackupJSON({ rawJSON, keepingBackup: true });
-      applySnapshot(snap);
+      await writeSnapshot(() => cadenceAPI.restoreBackupJSON({ rawJSON, keepingBackup: true }));
       showNotice("备份已恢复");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [confirm, applySnapshot, showNotice]);
+  }, [confirm, writeSnapshot, showNotice]);
 
   const value: StoreContextValue = {
     data,
@@ -876,13 +903,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     deleteOrder,
     saveOrderItem,
     recordProduction,
+    recordProductionBatch,
     undoProduction,
     shipStock,
     undoShipment,
     linkCardToOrder,
     generateCardForOrder,
     completeLinkedCards,
-    applySnapshot,
+    writeSnapshot,
     exportBackup,
     importBackup,
   };

@@ -33,6 +33,7 @@ import {
   type Preferences,
   type PreviewLocalOrdersRequest,
   type PreviewResult,
+  type ProduceBatchRequest,
   type ProduceRequest,
   type ProductionOrder,
   type RemoteConfig,
@@ -96,6 +97,7 @@ export type {
   PreviewLocalOrdersRequest,
   PreviewResult,
   Priority,
+  ProduceBatchRequest,
   ProduceRequest,
   ProductionLog,
   ProductionOrder,
@@ -492,6 +494,9 @@ export const cadenceAPI = {
   produce: (req: ProduceRequest): Promise<Snapshot> =>
     useHTTP() ? httpReq("POST", "/api/v1/orders/produce", req) : MyGoCadence.produce(req),
 
+  produceBatch: (req: ProduceBatchRequest): Promise<Snapshot> =>
+    useHTTP() ? httpReq("POST", "/api/v1/orders/produce-batch", req) : MyGoCadence.produceBatch(req),
+
   undoProduction: (logID: string): Promise<Snapshot> =>
     useHTTP() ? httpReq("POST", "/api/v1/orders/undo-produce", { logID }) : MyGoCadence.undoProduction(logID),
 
@@ -864,7 +869,13 @@ export function subscribeDataChanges(onChanged: () => void): () => void {
       const token = getRemoteServerToken();
       const query = token ? `?token=${encodeURIComponent(token)}` : "";
       const es = new EventSource(`${apiBase()}/api/v1/events${query}`);
-      es.addEventListener("ready", () => stopFallbackPolling());
+      let connectedBefore = false;
+      es.addEventListener("ready", () => {
+        const reconnect = connectedBefore || fallbackTimer !== null;
+        connectedBefore = true;
+        stopFallbackPolling();
+        if (reconnect) onChanged();
+      });
       es.addEventListener("changed", () => {
         onChanged();
         if (isMyGoRuntime()) {

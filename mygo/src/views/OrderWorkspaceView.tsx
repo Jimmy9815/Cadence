@@ -45,6 +45,8 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
   const [search, setSearch] = useState("");
   const [editingItemID, setEditingItemID] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const submitLock = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const [submittedID, setSubmittedID] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [headerPinned, setHeaderPinned] = useState(false);
@@ -161,16 +163,24 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
   };
 
   const handleQuickRecord = async (item: OrderItem, valueText: string) => {
+    if (submitLock.current) return;
     setSubmittedID(item.id);
     if (itemProductionError(item, valueText) !== null) return;
-    if (await store.recordProduction(order, { [item.id]: valueText })) {
-      setEditingItemID(null);
-      setDrafts((d) => {
-        const cp = { ...d };
-        delete cp[item.id];
-        return cp;
-      });
-      setSubmittedID(null);
+    submitLock.current = true;
+    setSubmitting(true);
+    try {
+      if (await store.recordProduction(order, { [item.id]: valueText })) {
+        setEditingItemID(null);
+        setDrafts((d) => {
+          const cp = { ...d };
+          delete cp[item.id];
+          return cp;
+        });
+        setSubmittedID(null);
+      }
+    } finally {
+      submitLock.current = false;
+      setSubmitting(false);
     }
   };
 
@@ -560,6 +570,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                         <QuickProductionBar
                           item={item}
                           value={drafts[item.id] ?? ""}
+                          submitting={submitting}
                           submitted={submittedID === item.id}
                           onChange={(val) => setDrafts((d) => ({ ...d, [item.id]: val }))}
                           onSubmit={(val) => void handleQuickRecord(item, val)}
@@ -866,6 +877,7 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
 function QuickProductionBar({
   item,
   value,
+  submitting,
   submitted,
   onChange,
   onSubmit,
@@ -873,6 +885,7 @@ function QuickProductionBar({
 }: {
   item: OrderItem;
   value: string;
+  submitting: boolean;
   submitted: boolean;
   onChange: (val: string) => void;
   onSubmit: (val: string) => void;
@@ -889,12 +902,12 @@ function QuickProductionBar({
         <div className="flex items-center gap-1.5">
           {[50, 100, 200].map((n) =>
             n < left ? (
-              <BoardButton key={n} size="xs" onClick={() => onSubmit(String(n))}>
+              <BoardButton key={n} size="xs" disabled={submitting} onClick={() => onSubmit(String(n))}>
                 +{n}
               </BoardButton>
             ) : null
           )}
-          <BoardButton size="xs" onClick={() => onSubmit(inputQty(left))}>
+          <BoardButton size="xs" disabled={submitting} onClick={() => onSubmit(inputQty(left))}>
             全部完成 (+{formatQty(left)})
           </BoardButton>
         </div>
@@ -904,12 +917,13 @@ function QuickProductionBar({
         <div className="flex items-center gap-1.5 h-[27px] rounded-[7px] bg-[var(--bg-surface)] border border-[var(--accent)]/45 px-2">
           <input
             autoFocus
+            disabled={submitting}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                onSubmit(value);
+                if (!submitting && !e.repeat) onSubmit(value);
               } else if (e.key === "Escape") {
                 e.stopPropagation();
                 onClose();
@@ -921,7 +935,7 @@ function QuickProductionBar({
           {item.unit && <span className="text-[11.5px] text-[var(--text-secondary)]">{item.unit}</span>}
         </div>
 
-        <BoardButton primary size="xs" disabled={error !== null} onClick={() => onSubmit(value)}>
+        <BoardButton primary size="xs" disabled={submitting || error !== null} onClick={() => onSubmit(value)}>
           确认
         </BoardButton>
 

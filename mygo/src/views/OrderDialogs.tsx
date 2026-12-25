@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { Package, XCircle } from "lucide-react";
 import type { OrderItem, ProductionOrder } from "../api/client";
 import { useStore, type OrderDialogState } from "../state/store";
@@ -11,6 +11,7 @@ import {
   formatDateTime,
   formatQty,
   inputQty,
+  orderQtyError,
   itemPending,
   itemProductionError,
   itemShipped,
@@ -211,8 +212,8 @@ function OrderItemEditor({
   const [quantity, setQuantity] = useState(() => (original ? inputQty(original.ordered) : ""));
 
   const parsedQty = parseQty(quantity);
-  const valid =
-    parsedQty !== null && parsedQty > 0 && parsedQty >= item.produced && itemTitle(item) !== "";
+  const qtyError = orderQtyError(parsedQty, item.produced);
+  const valid = !qtyError && itemTitle(item) !== "";
   const changed =
     JSON.stringify(item) !== JSON.stringify(initial) ||
     quantity !== (original ? inputQty(original.ordered) : "");
@@ -299,9 +300,9 @@ function OrderItemEditor({
               onChange={(e) => setQuantity(e.target.value)}
               placeholder="0"
             />
-            {quantity !== "" && (parsedQty === null || parsedQty <= 0 || parsedQty < item.produced) && (
+            {quantity !== "" && qtyError && (
               <span className="text-[11.5px] text-red-500">
-                {parsedQty === null || parsedQty <= 0 ? "须大于 0" : "不可低于已制作数"}
+                {qtyError}
               </span>
             )}
           </FieldGroup>
@@ -384,6 +385,8 @@ function BulkProductionDialog({
 }) {
   const store = useStore();
   const [values, setValues] = useState<Record<string, string>>({});
+  const submitLock = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const pending = order.items.filter((it) => it.produced < it.ordered);
 
   const hasInput = Object.values(values).some((v) => v.trim() !== "");
@@ -400,14 +403,21 @@ function BulkProductionDialog({
   }, [order.items, values]);
 
   const save = async () => {
-    if (!valid) return;
-    if (await store.recordProduction(order, values)) onClose();
+    if (!valid || submitLock.current) return;
+    submitLock.current = true;
+    setSubmitting(true);
+    try {
+      if (await store.recordProduction(order, values)) onClose();
+    } finally {
+      submitLock.current = false;
+      setSubmitting(false);
+    }
   };
 
   return (
     <BoardDialog
       changed={hasInput}
-      canSave={valid}
+      canSave={valid && !submitting}
       onSave={() => void save()}
       onClose={onClose}
       widthClass="w-[580px]"
@@ -443,11 +453,13 @@ function BulkProductionDialog({
                   {err && <span className="text-[11.5px] text-red-500 shrink-0">{err}</span>}
                   <BoardButton
                     size="xs"
+                    disabled={submitting}
                     onClick={() => setValues((v) => ({ ...v, [item.id]: inputQty(left) }))}
                   >
                     全部填入
                   </BoardButton>
                   <DialogInput
+                    disabled={submitting}
                     value={values[item.id] ?? ""}
                     onChange={(e) => setValues((v) => ({ ...v, [item.id]: e.target.value }))}
                     placeholder="本次产量"
@@ -461,7 +473,7 @@ function BulkProductionDialog({
 
         <div className="flex justify-end gap-2">
           <BoardButton onClick={onClose}>取消</BoardButton>
-          <BoardButton primary disabled={!valid} onClick={() => void save()}>
+          <BoardButton primary disabled={!valid || submitting} onClick={() => void save()}>
             保存产量
           </BoardButton>
         </div>

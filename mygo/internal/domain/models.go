@@ -410,7 +410,12 @@ func (i OrderItem) DisplaySize() string {
 	return strings.TrimSpace(i.Size)
 }
 
+const MaxOrderQty = 1e9
+
 func (i OrderItem) Validate() error {
+	if i.Ordered > MaxOrderQty {
+		return Err("订购数不能超过 10 亿。")
+	}
 	if i.Title() == "" ||
 		!isFinite(i.Ordered) || i.Ordered <= 0 ||
 		!isFinite(i.Produced) || i.Produced < 0 ||

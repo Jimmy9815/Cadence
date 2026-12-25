@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"cadence/internal/api"
+	"cadence/internal/domain"
 	"cadence/internal/prefs"
 	"cadence/internal/service"
 	"cadence/internal/store"
@@ -167,4 +168,34 @@ func TestHTTPServerTokenAuthAndLoopbackCheck(t *testing.T) {
 		t.Fatalf("expected 200 with valid token, got %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+func TestProduceBatchHTTPReplay(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "batch.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ps, err := prefs.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := api.NewServer(service.New(db, ps), nil)
+	o := domain.NewProductionOrder("PO")
+	it := domain.NewOrderItem()
+	it.Code, it.Ordered = "SKU", 10
+	o.Items = []domain.OrderItem{it}
+	if err := db.SaveOrder(o, true, false); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"requestID":"req","entries":[{"orderID":"` + o.ID + `","quantities":{"` + it.ID + `":2}}]}`)
+	for i := 0; i < 2; i++ {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/orders/produce-batch", bytes.NewReader(body)))
+		var snap domain.Snapshot
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &snap) != nil || len(snap.Orders) != 1 || snap.Orders[0].Produced() != 2 {
+			t.Fatal(w.Body.String())
+		}
+	}
 }

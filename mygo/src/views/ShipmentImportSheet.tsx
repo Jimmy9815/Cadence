@@ -356,7 +356,7 @@ export function ShipmentImportSheet({
           notes: row.source.notes,
         };
       });
-      const snap = await cadenceAPI.importShipments({
+      await store.writeSnapshot(() => cadenceAPI.importShipments({
         batch: {
           id: newUUID(),
           number: batchNumber.trim(),
@@ -370,8 +370,7 @@ export function ShipmentImportSheet({
         allocations,
         orders: candidateOrders,
         autoProduce,
-      });
-      store.applySnapshot(snap);
+      }));
       onClose();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));

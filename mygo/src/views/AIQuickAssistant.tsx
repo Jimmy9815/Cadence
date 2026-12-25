@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -254,8 +254,10 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
     return card;
   };
 
+  const productionLock = useRef(false);
   const commitProduction = async () => {
-    if (!prodReview.valid || busy) return;
+    if (!prodReview.valid || busy || productionLock.current) return;
+    productionLock.current = true;
     setBusy(true);
     setErrorMsg("");
     try {
@@ -263,24 +265,20 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
       for (const row of prodReview.selected) {
         const opt = optionMap.get(row.targetKey);
         const qty = parseQty(row.amount) ?? 0;
-        if (!opt || qty <= 0) continue;
+        if (!opt || qty <= 0) {
+          setErrorMsg("报产明细已变化，请重新确认。");
+          return;
+        }
         const bucket = grouped.get(opt.orderID) ?? {};
         bucket[opt.item.id] = (bucket[opt.item.id] ?? 0) + qty;
         grouped.set(opt.orderID, bucket);
       }
-      for (const [orderID, values] of grouped.entries()) {
-        const ord = activeOrders.find((o) => o.id === orderID);
-        if (!ord) continue;
-        const stringValues: Record<string, string> = {};
-        for (const [iid, q] of Object.entries(values)) {
-          stringValues[iid] = inputQty(q);
-        }
-        const ok = await store.recordProduction(ord, stringValues);
-        if (!ok) return;
-      }
+      const entries = Array.from(grouped, ([orderID, quantities]) => ({ orderID, quantities }));
+      if (!(await store.recordProductionBatch(entries))) return;
       store.showNotice(`已登记 ${prodReview.selected.length} 笔报产（共 ${formatQty(prodReview.totalQty)}）`);
       onClose();
     } finally {
+      productionLock.current = false;
       setBusy(false);
     }
   };
