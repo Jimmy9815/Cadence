@@ -103,10 +103,10 @@ export function SidebarView({ visible }: { visible: boolean }) {
             工作区
           </div>
 
-          {/* 首页 (Home Overview) */}
+          {/* 工作总览 (Home Overview) */}
           <SidebarNavRow
             icon={<Home className="h-[13.5px] w-[13.5px]" />}
-            title="首页"
+            title="工作总览"
             selected={!store.showingSettings && store.section === "home"}
             onClick={() => store.setSection("home")}
             badge={
@@ -124,10 +124,10 @@ export function SidebarView({ visible }: { visible: boolean }) {
             }
           />
 
-          {/* 产品库 (Product Library) */}
+          {/* 产品档案 (Product Library) */}
           <SidebarNavRow
             icon={<Package className="h-[13.5px] w-[13.5px]" />}
-            title="产品库"
+            title="产品档案"
             selected={!store.showingSettings && store.section === "products"}
             onClick={() => store.setSection("products")}
             badge={
@@ -141,25 +141,29 @@ export function SidebarView({ visible }: { visible: boolean }) {
 
           {/* 进度管理 (Boards Group) */}
           <div
-            className={`rounded-[12px] p-1.5 flex flex-col gap-1 transition-colors ${
+            className={`rounded-[12px] p-1.5 flex flex-col gap-1 transition-colors border ${
               boardsExpanded
-                ? "bg-black/[0.032] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06]"
-                : ""
+                ? "bg-black/[0.032] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.06]"
+                : "border-transparent"
             }`}
           >
-            <div className="flex items-center gap-1 pl-1.5 pr-0.5">
+            <div className="flex items-center gap-1 pl-[11px] pr-0">
               <button
                 type="button"
                 onClick={() => setBoardsExpanded((v) => !v)}
-                className="flex flex-1 items-center gap-1.5 h-[22px] text-left cursor-pointer"
+                className="flex flex-1 items-center gap-1 h-[22px] text-left cursor-pointer"
               >
-                <LayoutGrid className="h-[13px] w-[13px] text-[var(--text-secondary)] shrink-0" />
-                <span className="text-[12.5px] font-semibold">进度管理</span>
-                <ChevronDown
-                  className={`h-3 w-3 text-[var(--text-secondary)] transition-transform ${
-                    boardsExpanded ? "" : "-rotate-90"
-                  }`}
-                />
+                <span className="inline-flex items-center gap-2">
+                  <LayoutGrid className="h-[13.5px] w-[13.5px] text-[var(--text-secondary)] shrink-0" />
+                  <span className="text-[12.5px] font-semibold">进度管理</span>
+                </span>
+                <span className="h-[22px] w-[22px] flex items-center justify-center text-[var(--text-secondary)]">
+                  <ChevronDown
+                    className={`h-3 w-3 transition-transform ${
+                      boardsExpanded ? "" : "-rotate-90"
+                    }`}
+                  />
+                </span>
               </button>
               <BoardTooltip content="新建看板">
                 <button
@@ -212,19 +216,19 @@ export function SidebarView({ visible }: { visible: boolean }) {
 
           {/* 订单管理 (Production Orders Group) */}
           <div
-            className={`rounded-[12px] p-1.5 flex flex-col gap-1 transition-colors ${
+            className={`rounded-[12px] p-1.5 flex flex-col gap-1 transition-colors border ${
               ordersExpanded
-                ? "bg-black/[0.032] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06]"
-                : ""
+                ? "bg-black/[0.032] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.06]"
+                : "border-transparent"
             }`}
           >
-            <div className="flex items-center gap-1 pl-1.5 pr-0.5">
+            <div className="flex items-center gap-1 pl-[11px] pr-0">
               <button
                 type="button"
                 onClick={() => store.setSection("orders")}
-                className="flex items-center gap-1.5 h-[22px] text-left cursor-pointer"
+                className="flex items-center gap-2 h-[22px] text-left cursor-pointer"
               >
-                <ClipboardList className="h-[13px] w-[13px] text-[var(--text-secondary)] shrink-0" />
+                <ClipboardList className="h-[13.5px] w-[13.5px] text-[var(--text-secondary)] shrink-0" />
                 <span className="text-[12.5px] font-semibold">订单管理</span>
               </button>
               <button

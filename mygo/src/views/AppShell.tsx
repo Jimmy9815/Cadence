@@ -125,9 +125,9 @@ function Workspace() {
   const workspaceTitle = store.showingSettings
     ? "设置"
     : store.section === "home"
-    ? "首页"
+    ? "工作总览"
     : store.section === "products"
-    ? "产品库"
+    ? "产品档案"
     : store.section === "boards"
     ? store.board?.name ?? "进度管理"
     : store.selectedOrder?.po ?? "订单管理";

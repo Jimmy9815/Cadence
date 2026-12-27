@@ -75,8 +75,8 @@ function PalettePanel({ close }: { close: () => void }) {
     if (!card.archived) counts.set(card.boardID, (counts.get(card.boardID) ?? 0) + 1);
   }
   const spaces: Action[] = [
-    ["首页", House, () => store.setSection("home")],
-    ["产品库", Package, () => store.setSection("products"), store.activeProducts.length],
+    ["工作总览", House, () => store.setSection("home")],
+    ["产品档案", Package, () => store.setSection("products"), store.activeProducts.length],
     ["订单管理", ListChecks, () => store.setSection("orders")],
     ...boards.map<Action>((b) => [b.name, Columns3, () => store.selectBoard(b), counts.get(b.id) ?? 0]),
   ];
@@ -161,7 +161,7 @@ function PalettePanel({ close }: { close: () => void }) {
             {group("快捷操作", actions)}
             {group("工作区与看板", spaces)}
             {matchedProducts.length > 0 && (
-              <Command.Group heading="产品库">
+              <Command.Group heading="产品档案">
                 {matchedProducts.map((product) => {
                   const matchedVar = terms.length
                     ? product.variants.find((v) => matches(v.name, v.sku, v.colorCode))

@@ -242,7 +242,7 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
       <div className="shrink-0 px-5 pt-2.5 pb-3 border-b border-[var(--hairline)] flex flex-col gap-2.5 bg-[var(--bg-window)]">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <h1 className="text-[18px] font-bold tracking-tight">产品库</h1>
+            <h1 className="text-[18px] font-bold tracking-tight">产品档案</h1>
             <span className="rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
               <AnimatedNumber value={filtered.length} /> 系列 · <AnimatedNumber value={totalVariantsCount} /> 配色
             </span>
