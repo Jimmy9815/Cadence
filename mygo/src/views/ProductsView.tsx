@@ -234,13 +234,13 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
     () => [
       {
         id: "name",
-        header: "总品名 / 系列",
+        header: "产品名称 / 型号",
         accessorFn: (p: Product) => `${p.name} ${p.modelPrefix}`,
         sortFn: "alphanumeric" as const,
       },
       {
         id: "variants",
-        header: "旗下配色 / 子款",
+        header: "规格 / 配色",
         accessorFn: (p: Product) => p.variants.length,
         sortFn: "basic" as const,
       },
@@ -264,7 +264,7 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
       },
       {
         id: "pending",
-        header: "全系列待产",
+        header: "待产合计",
         accessorFn: (p: Product) => statsMap.get(p.id)?.pending ?? 0,
         sortFn: "basic" as const,
       },
@@ -379,12 +379,12 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
           table.headers
         ) : (
           <>
-            <span>总品名 / 系列</span>
-            <span>旗下配色 / 子款</span>
+            <span>产品名称 / 型号</span>
+            <span>规格 / 配色</span>
             <span>客户 / 品牌</span>
             <span>关联卡片</span>
             <span className="text-right">累计订购</span>
-            <span className="text-right">全系列待产</span>
+            <span className="text-right">待产合计</span>
           </>
         )}
       </div>
@@ -531,7 +531,7 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
           <div className="flex items-center gap-2 min-w-0">
             <h1 className="text-[18px] font-bold tracking-tight">产品档案</h1>
             <span className="rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
-              <AnimatedNumber value={filtered.length} /> 系列 · <AnimatedNumber value={totalVariantsCount} /> 配色
+              <AnimatedNumber value={filtered.length} /> 款产品 · <AnimatedNumber value={totalVariantsCount} /> 规格
             </span>
             {showArchived && (
               <span className="rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 px-2 py-0.5 text-[11px] font-medium">
@@ -648,7 +648,7 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
               ref={searchRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="空格分词搜：型号 配色 SKU 客户 标签…"
+              placeholder="空格分词搜：品名 型号 规格 SKU 客户 标签…"
               className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
             />
             {search && (
@@ -988,11 +988,11 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
                     ? showArchived
                       ? "暂无已归档产品"
                       : "开始搭建你的产品库"
-                    : "没有匹配的产品系列"}
+                    : "没有匹配的产品"}
                 </h2>
                 <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
                   {pool.length === 0
-                    ? "按「总品名/系列 → 多配色/子款」管理实拍图、料号与工艺资料，打通样品打样与量产订单。"
+                    ? "按「产品 → 多规格/配色」管理实拍图、料号与工艺资料，打通样品打样与量产订单。"
                     : "试试清空搜索词或调整筛选条件。"}
                 </p>
               </div>
@@ -1005,7 +1005,7 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
                   onClick={() => setEditingSeries({ open: true, product: null })}
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>新建产品系列</span>
+                  <span>新建产品</span>
                 </BoardButton>
                 {unmatchedOrderItemCount > 0 && !showArchived && (
                   <BoardButton disabled={extracting} onClick={() => void handleExtractFromOrders()}>
@@ -1043,7 +1043,7 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
                       )}
                       <span>{grp.label}</span>
                       <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-normal text-[var(--text-secondary)] tabular-nums">
-                        {grp.products.length} 系列
+                        {grp.products.length} 款
                       </span>
                     </div>
                     <div className="text-[11.5px] text-[var(--text-secondary)] tabular-nums">
@@ -1456,7 +1456,7 @@ function ProductSeriesCard({
         <div className="mt-auto pt-2 border-t border-[var(--hairline)] flex items-center justify-between text-[11.5px] text-[var(--text-secondary)] tabular-nums">
           <div className="flex items-center gap-2.5">
             <span>
-              配色 <strong className="text-[var(--text-primary)]">{product.variants.length}</strong>
+              规格 <strong className="text-[var(--text-primary)]">{product.variants.length}</strong>
             </span>
             <span>
               卡片 <strong className="text-[var(--text-primary)]">{stats.cardCount}</strong>
