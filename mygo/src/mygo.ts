@@ -58,6 +58,14 @@ export interface Attachment {
   created: string;
 }
 
+export interface BatchUpdateProductsRequest {
+  productIDs: string[];
+  category?: string;
+  addTag?: string;
+  starred?: boolean;
+  archived?: boolean;
+}
+
 export interface BindOrderItemProductRequest {
   orderID: string;
   itemID: string;
@@ -392,6 +400,7 @@ export interface Product {
   packingInfo: string;
   tags: string[];
   notes: string;
+  starred: boolean;
   archived: boolean;
   created: string;
   updated: string;
@@ -683,6 +692,7 @@ export const Cadence = {
   aiRetryShipmentBatch: bind<[ShipmentParseBatch], ShipmentParseBatch>("Cadence.AIRetryShipmentBatch", (batch: ShipmentParseBatch) => [batch]),
   applyCardDraft: bind<[SaveCardRequest], Snapshot>("Cadence.ApplyCardDraft", (req: SaveCardRequest) => [req]),
   archiveProduct: bind<[string, boolean], Snapshot>("Cadence.ArchiveProduct", (productID: string, archived: boolean) => [productID, archived]),
+  batchUpdateProducts: bind<[BatchUpdateProductsRequest], Snapshot>("Cadence.BatchUpdateProducts", (req: BatchUpdateProductsRequest) => [req]),
   bindOrderItemProduct: bind<[BindOrderItemProductRequest], Snapshot>("Cadence.BindOrderItemProduct", (req: BindOrderItemProductRequest) => [req]),
   checkDuplicateShipment: bind<[string, string], string>("Cadence.CheckDuplicateShipment", (sourceHash: string, pastedText: string) => [sourceHash, pastedText]),
   commitImportedOrders: bind<[CommitImportedOrdersRequest], CommitImportedOrdersResponse>("Cadence.CommitImportedOrders", (req: CommitImportedOrdersRequest) => [req]),
@@ -728,6 +738,7 @@ export const Cadence = {
   saveStage: bind<[Stage], Snapshot>("Cadence.SaveStage", (stage: Stage) => [stage]),
   setArchiveDays: bind<[string, number], Snapshot>("Cadence.SetArchiveDays", (boardID: string, days: number) => [boardID, days]),
   setDefaultBoard: bind<[string], Snapshot>("Cadence.SetDefaultBoard", (boardID: string) => [boardID]),
+  setProductStarred: bind<[string, boolean], Snapshot>("Cadence.SetProductStarred", (productID: string, starred: boolean) => [productID, starred]),
   shipStock: bind<[ShipStockRequest], Snapshot>("Cadence.ShipStock", (req: ShipStockRequest) => [req]),
   testDeepSeekConnection: bind<[], void>("Cadence.TestDeepSeekConnection", () => []),
   undoProduction: bind<[string], Snapshot>("Cadence.UndoProduction", (logID: string) => [logID]),

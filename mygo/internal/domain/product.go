@@ -130,6 +130,7 @@ type Product struct {
 	PackingInfo string            `json:"packingInfo"`
 	Tags        []string          `json:"tags"`
 	Notes       string            `json:"notes"`
+	Starred     bool              `json:"starred"`
 	Archived    bool              `json:"archived"`
 	Created     time.Time         `json:"created"`
 	Updated     time.Time         `json:"updated"`

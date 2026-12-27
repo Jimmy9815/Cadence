@@ -628,6 +628,25 @@ func (s *Server) registerRoutes() {
 		res, err := s.svc.ArchiveProduct(req.ProductID, req.Archived)
 		respond(w, res, err)
 	})
+	m.HandleFunc("POST /api/v1/products/star", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ProductID string `json:"productID"`
+			Starred   bool   `json:"starred"`
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.SetProductStarred(req.ProductID, req.Starred)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/batch-update", func(w http.ResponseWriter, r *http.Request) {
+		var req service.BatchUpdateProductsRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.BatchUpdateProducts(req)
+		respond(w, res, err)
+	})
 	m.HandleFunc("POST /api/v1/products/delete", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ ProductID string `json:"productID"` }
 		if !decodeJSON(w, r, &req) {

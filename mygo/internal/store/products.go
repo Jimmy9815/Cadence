@@ -26,6 +26,7 @@ var productSchemaStatements = []string{
 		packing_info TEXT NOT NULL DEFAULT '',
 		tags_json TEXT NOT NULL DEFAULT '[]',
 		notes TEXT NOT NULL DEFAULT '',
+		starred INTEGER NOT NULL DEFAULT 0,
 		archived INTEGER NOT NULL DEFAULT 0,
 		created_at REAL NOT NULL,
 		updated_at REAL NOT NULL
@@ -90,6 +91,15 @@ func (d *DB) initProductSchemaLocked() error {
 			return domain.Err(err.Error())
 		}
 	}
+	productCols, err := d.tableColumns("products")
+	if err != nil {
+		return err
+	}
+	if !productCols["starred"] {
+		if _, err := d.exec("ALTER TABLE products ADD COLUMN starred INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return domain.Err(err.Error())
+		}
+	}
 	itemCols, err := d.tableColumns("production_order_items")
 	if err != nil {
 		return err
@@ -128,7 +138,7 @@ func (d *DB) BackupSnapshot() (domain.Snapshot, error) {
 }
 
 func (d *DB) readProductsLocked(snap *domain.Snapshot, includeImageBlobs bool) error {
-	rows, err := d.query(`SELECT id,name,model_prefix,client_name,brand,category,unit,material,packing_info,tags_json,notes,archived,created_at,updated_at
+	rows, err := d.query(`SELECT id,name,model_prefix,client_name,brand,category,unit,material,packing_info,tags_json,notes,starred,archived,created_at,updated_at
 		FROM products ORDER BY updated_at DESC, created_at DESC, rowid DESC`)
 	if err != nil {
 		return domain.Err(err.Error())
@@ -137,13 +147,14 @@ func (d *DB) readProductsLocked(snap *domain.Snapshot, includeImageBlobs bool) e
 	for rows.Next() {
 		var p domain.Product
 		var tagsRaw sql.NullString
-		var archived int
+		var starred, archived int
 		var created, updated float64
 		if err := rows.Scan(&p.ID, &p.Name, &p.ModelPrefix, &p.Client, &p.Brand, &p.Category, &p.Unit,
-			&p.Material, &p.PackingInfo, &tagsRaw, &p.Notes, &archived, &created, &updated); err != nil {
+			&p.Material, &p.PackingInfo, &tagsRaw, &p.Notes, &starred, &archived, &created, &updated); err != nil {
 			rows.Close()
 			return domain.Err(err.Error())
 		}
+		p.Starred = starred != 0
 		p.Archived = archived != 0
 		p.Created = fromUnixFloat(created)
 		p.Updated = fromUnixFloat(updated)
@@ -378,8 +389,8 @@ func (d *DB) writeProductRowLocked(p domain.Product) error {
 	if unit == "" {
 		unit = "PCS"
 	}
-	_, err = d.exec(`INSERT INTO products(id,name,model_prefix,client_name,brand,category,unit,material,packing_info,tags_json,notes,archived,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err = d.exec(`INSERT INTO products(id,name,model_prefix,client_name,brand,category,unit,material,packing_info,tags_json,notes,starred,archived,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name,
 			model_prefix=excluded.model_prefix,
@@ -391,11 +402,12 @@ func (d *DB) writeProductRowLocked(p domain.Product) error {
 			packing_info=excluded.packing_info,
 			tags_json=excluded.tags_json,
 			notes=excluded.notes,
+			starred=excluded.starred,
 			archived=excluded.archived,
 			updated_at=excluded.updated_at`,
 		p.ID, strings.TrimSpace(p.Name), strings.TrimSpace(p.ModelPrefix), strings.TrimSpace(p.Client),
 		strings.TrimSpace(p.Brand), strings.TrimSpace(p.Category), unit, strings.TrimSpace(p.Material),
-		strings.TrimSpace(p.PackingInfo), string(tagsRaw), p.Notes, boolToInt(p.Archived),
+		strings.TrimSpace(p.PackingInfo), string(tagsRaw), p.Notes, boolToInt(p.Starred), boolToInt(p.Archived),
 		toUnixFloat(p.Created), toUnixFloat(p.Updated))
 	if err != nil {
 		return domain.Err(err.Error())
@@ -532,6 +544,111 @@ func (d *DB) ArchiveProduct(productID string, archived bool) error {
 			return domain.Err(err.Error())
 		}
 		return requireOneChange(res)
+	})
+}
+
+func (d *DB) SetProductStarred(productID string, starred bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.inTx(true, func() error {
+		res, err := d.exec("UPDATE products SET starred=?,updated_at=max(?,updated_at+0.001) WHERE id=?",
+			boolToInt(starred), toUnixFloat(time.Now()), productID)
+		if err != nil {
+			return domain.Err(err.Error())
+		}
+		return requireOneChange(res)
+	})
+}
+
+type BatchUpdateProductsRequest struct {
+	ProductIDs []string `json:"productIDs"`
+	Category   *string  `json:"category,omitempty"`
+	AddTag     *string  `json:"addTag,omitempty"`
+	Starred    *bool    `json:"starred,omitempty"`
+	Archived   *bool    `json:"archived,omitempty"`
+}
+
+func (d *DB) BatchUpdateProducts(req BatchUpdateProductsRequest) error {
+	ids := make([]string, 0, len(req.ProductIDs))
+	seen := make(map[string]struct{}, len(req.ProductIDs))
+	for _, raw := range req.ProductIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return domain.Err("请选择要操作的产品。")
+	}
+	if req.Category == nil && req.AddTag == nil && req.Starred == nil && req.Archived == nil {
+		return nil
+	}
+	addedTag := ""
+	if req.AddTag != nil {
+		addedTag = strings.TrimSpace(*req.AddTag)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.inTx(true, func() error {
+		now := toUnixFloat(time.Now())
+		for _, id := range ids {
+			var existing string
+			if err := d.queryRow("SELECT id FROM products WHERE id=?", id).Scan(&existing); err != nil {
+				return domain.Err("产品不存在或已被删除。")
+			}
+			sets := make([]string, 0, 5)
+			args := make([]any, 0, 6)
+			if req.Category != nil {
+				sets = append(sets, "category=?")
+				args = append(args, strings.TrimSpace(*req.Category))
+			}
+			if addedTag != "" {
+				var tagsRaw sql.NullString
+				if err := d.queryRow("SELECT tags_json FROM products WHERE id=?", id).Scan(&tagsRaw); err != nil {
+					return domain.Err(err.Error())
+				}
+				var tags []string
+				if tagsRaw.Valid && tagsRaw.String != "" {
+					_ = json.Unmarshal([]byte(tagsRaw.String), &tags)
+				}
+				found := false
+				for _, t := range tags {
+					if strings.EqualFold(strings.TrimSpace(t), addedTag) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					tags = append(tags, addedTag)
+				}
+				encoded, err := json.Marshal(tags)
+				if err != nil {
+					return domain.Err(err.Error())
+				}
+				sets = append(sets, "tags_json=?")
+				args = append(args, string(encoded))
+			}
+			if req.Starred != nil {
+				sets = append(sets, "starred=?")
+				args = append(args, boolToInt(*req.Starred))
+			}
+			if req.Archived != nil {
+				sets = append(sets, "archived=?")
+				args = append(args, boolToInt(*req.Archived))
+			}
+			sets = append(sets, "updated_at=max(?,updated_at+0.001)")
+			args = append(args, now)
+			args = append(args, id)
+			if _, err := d.exec("UPDATE products SET "+strings.Join(sets, ",")+" WHERE id=?", args...); err != nil {
+				return domain.Err(err.Error())
+			}
+		}
+		return nil
 	})
 }
 

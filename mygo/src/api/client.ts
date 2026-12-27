@@ -10,6 +10,7 @@ import {
   type AIParseShipmentSheetsRequest,
   type AIParseShipmentTextRequest,
   type AIParseShipmentTextResponse,
+  type BatchUpdateProductsRequest,
   type BindOrderItemProductRequest,
   type Board,
   type CommitImportedOrdersRequest,
@@ -79,6 +80,7 @@ export type {
   AIParseShipmentTextRequest,
   AIParseShipmentTextResponse,
   Attachment,
+  BatchUpdateProductsRequest,
   BindOrderItemProductRequest,
   Board,
   BoardKind,
@@ -634,6 +636,16 @@ export const cadenceAPI = {
     useHTTP()
       ? httpReq("POST", "/api/v1/products/archive", { productID, archived })
       : MyGoCadence.archiveProduct(productID, archived),
+
+  setProductStarred: (productID: string, starred: boolean): Promise<Snapshot> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/star", { productID, starred })
+      : MyGoCadence.setProductStarred(productID, starred),
+
+  batchUpdateProducts: (req: BatchUpdateProductsRequest): Promise<Snapshot> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/batch-update", req)
+      : MyGoCadence.batchUpdateProducts(req),
 
   deleteProduct: (productID: string): Promise<Snapshot> =>
     useHTTP()

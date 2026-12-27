@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"cadence/internal/domain"
+	"cadence/internal/store"
 )
 
 // Products (SPU -> Colorway/Variant SKU)
@@ -34,6 +35,36 @@ func (s *CadenceService) SaveProduct(req SaveProductRequest) (SaveProductRespons
 
 func (s *CadenceService) ArchiveProduct(productID string, archived bool) (domain.Snapshot, error) {
 	if err := s.DB.ArchiveProduct(productID, archived); err != nil {
+		return domain.Snapshot{}, err
+	}
+	s.notifyChanged()
+	return s.DB.Snapshot()
+}
+
+func (s *CadenceService) SetProductStarred(productID string, starred bool) (domain.Snapshot, error) {
+	if err := s.DB.SetProductStarred(productID, starred); err != nil {
+		return domain.Snapshot{}, err
+	}
+	s.notifyChanged()
+	return s.DB.Snapshot()
+}
+
+type BatchUpdateProductsRequest struct {
+	ProductIDs []string `json:"productIDs"`
+	Category   *string  `json:"category,omitempty"`
+	AddTag     *string  `json:"addTag,omitempty"`
+	Starred    *bool    `json:"starred,omitempty"`
+	Archived   *bool    `json:"archived,omitempty"`
+}
+
+func (s *CadenceService) BatchUpdateProducts(req BatchUpdateProductsRequest) (domain.Snapshot, error) {
+	if err := s.DB.BatchUpdateProducts(store.BatchUpdateProductsRequest{
+		ProductIDs: req.ProductIDs,
+		Category:   req.Category,
+		AddTag:     req.AddTag,
+		Starred:    req.Starred,
+		Archived:   req.Archived,
+	}); err != nil {
 		return domain.Snapshot{}, err
 	}
 	s.notifyChanged()

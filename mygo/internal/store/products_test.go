@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"path/filepath"
 	"testing"
@@ -321,5 +322,206 @@ func TestExtractProductsNormalizationMultiVariantsAndMerge(t *testing.T) {
 	}
 	if movedItems != 5 {
 		t.Fatalf("expected 5 order items pointing to merged target product, got %d", movedItems)
+	}
+}
+
+func TestProductStarredPersistenceAndBackup(t *testing.T) {
+	db := openTestDBForProducts(t)
+	p := domain.NewProduct("Star Series")
+	p.Starred = true
+	saved, err := db.SaveProduct(p, true)
+	if err != nil {
+		t.Fatalf("SaveProduct: %v", err)
+	}
+	if !saved.Starred {
+		t.Fatalf("expected saved product starred=true")
+	}
+
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snap.Products) != 1 || !snap.Products[0].Starred {
+		t.Fatalf("expected starred persisted, got %+v", snap.Products)
+	}
+
+	if err := db.SetProductStarred(saved.ID, false); err != nil {
+		t.Fatalf("SetProductStarred false: %v", err)
+	}
+	snap, err = db.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot after unstar: %v", err)
+	}
+	if snap.Products[0].Starred {
+		t.Fatalf("expected product unstarred")
+	}
+	if err := db.SetProductStarred(saved.ID, true); err != nil {
+		t.Fatalf("SetProductStarred true: %v", err)
+	}
+	if err := db.SetProductStarred("missing", true); err == nil {
+		t.Fatalf("expected error starring missing product")
+	}
+
+	backup, err := db.BackupSnapshot()
+	if err != nil {
+		t.Fatalf("BackupSnapshot: %v", err)
+	}
+	if len(backup.Products) != 1 || !backup.Products[0].Starred {
+		t.Fatalf("expected backup snapshot to preserve starred, got %+v", backup.Products)
+	}
+	db2 := openTestDBForProducts(t)
+	if err := db2.Restore(backup, false); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	snap2, err := db2.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot after restore: %v", err)
+	}
+	if len(snap2.Products) != 1 || !snap2.Products[0].Starred {
+		t.Fatalf("expected restored product starred=true, got %+v", snap2.Products)
+	}
+}
+
+func TestProductMigrationAddsStarredColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.sqlite")
+	rawDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open legacy sqlite: %v", err)
+	}
+	if _, err := rawDB.Exec(`CREATE TABLE products(
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		model_prefix TEXT NOT NULL DEFAULT '',
+		client_name TEXT NOT NULL DEFAULT '',
+		brand TEXT NOT NULL DEFAULT '',
+		category TEXT NOT NULL DEFAULT '',
+		unit TEXT NOT NULL DEFAULT 'PCS',
+		material TEXT NOT NULL DEFAULT '',
+		packing_info TEXT NOT NULL DEFAULT '',
+		tags_json TEXT NOT NULL DEFAULT '[]',
+		notes TEXT NOT NULL DEFAULT '',
+		archived INTEGER NOT NULL DEFAULT 0,
+		created_at REAL NOT NULL,
+		updated_at REAL NOT NULL
+	)`); err != nil {
+		t.Fatalf("create legacy table: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO products(id,name,created_at,updated_at) VALUES('legacy-1','Legacy Series',1000,1000)`); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatalf("close legacy sqlite: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open legacy db: %v", err)
+	}
+	cols, err := db.tableColumns("products")
+	if err != nil {
+		t.Fatalf("tableColumns: %v", err)
+	}
+	if !cols["starred"] {
+		t.Fatalf("expected starred column added during migration")
+	}
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snap.Products) != 1 || snap.Products[0].ID != "legacy-1" || snap.Products[0].Starred {
+		t.Fatalf("unexpected migrated product: %+v", snap.Products)
+	}
+	if err := db.SetProductStarred("legacy-1", true); err != nil {
+		t.Fatalf("SetProductStarred on migrated db: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("Reopen migrated db: %v", err)
+	}
+	defer reopened.Close()
+	snap, err = reopened.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot after reopen: %v", err)
+	}
+	if len(snap.Products) != 1 || !snap.Products[0].Starred {
+		t.Fatalf("expected starred persisted after reopen, got %+v", snap.Products)
+	}
+}
+
+func TestBatchUpdateProducts(t *testing.T) {
+	db := openTestDBForProducts(t)
+	p1 := domain.NewProduct("Batch One")
+	p1.Tags = []string{"Outdoor", "Retail"}
+	p1.Category = "Old"
+	p2 := domain.NewProduct("Batch Two")
+	p2.Tags = []string{"Indoor"}
+	s1, err := db.SaveProduct(p1, true)
+	if err != nil {
+		t.Fatalf("SaveProduct 1: %v", err)
+	}
+	s2, err := db.SaveProduct(p2, true)
+	if err != nil {
+		t.Fatalf("SaveProduct 2: %v", err)
+	}
+
+	category := "New Category"
+	addTag := "outdoor"
+	starred := true
+	archived := true
+	if err := db.BatchUpdateProducts(BatchUpdateProductsRequest{
+		ProductIDs: []string{s1.ID, s2.ID, s1.ID, " "},
+		Category:   &category,
+		AddTag:     &addTag,
+		Starred:    &starred,
+		Archived:   &archived,
+	}); err != nil {
+		t.Fatalf("BatchUpdateProducts: %v", err)
+	}
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	byID := make(map[string]domain.Product)
+	for _, p := range snap.Products {
+		byID[p.ID] = p
+	}
+	got1 := byID[s1.ID]
+	if got1.Category != category || !got1.Starred || !got1.Archived {
+		t.Fatalf("unexpected p1 after batch: %+v", got1)
+	}
+	if len(got1.Tags) != 2 {
+		t.Fatalf("expected case-insensitive tag dedupe preserving 2 tags, got %v", got1.Tags)
+	}
+	got2 := byID[s2.ID]
+	if got2.Category != category || !got2.Starred || !got2.Archived {
+		t.Fatalf("unexpected p2 after batch: %+v", got2)
+	}
+	if len(got2.Tags) != 2 || got2.Tags[0] != "Indoor" || got2.Tags[1] != "outdoor" {
+		t.Fatalf("expected tag appended to p2, got %v", got2.Tags)
+	}
+
+	// Empty id list fails; unknown id rolls back whole batch.
+	if err := db.BatchUpdateProducts(BatchUpdateProductsRequest{}); err == nil {
+		t.Fatalf("expected error for empty product list")
+	}
+	newCategory := "Should Roll Back"
+	if err := db.BatchUpdateProducts(BatchUpdateProductsRequest{
+		ProductIDs: []string{s1.ID, "missing-id"},
+		Category:   &newCategory,
+	}); err == nil {
+		t.Fatalf("expected error for unknown product id")
+	}
+	snap, err = db.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot after failed batch: %v", err)
+	}
+	for _, p := range snap.Products {
+		if p.ID == s1.ID && p.Category != category {
+			t.Fatalf("expected transaction rollback to keep category %q, got %q", category, p.Category)
+		}
 	}
 }

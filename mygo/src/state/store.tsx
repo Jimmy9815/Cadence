@@ -16,6 +16,7 @@ import {
   type OrderItem,
   type Preferences,
   type ProduceBatchRequest,
+  type BatchUpdateProductsRequest,
   type Product,
   type ProductVariant,
   type ProductionOrder,
@@ -205,6 +206,8 @@ interface StoreContextValue {
 
   saveProduct: (product: Product, isNew: boolean) => Promise<Product | null>;
   archiveProduct: (productID: string, archived: boolean) => Promise<boolean>;
+  setProductStarred: (productID: string, starred: boolean) => Promise<boolean>;
+  batchUpdateProducts: (req: BatchUpdateProductsRequest) => Promise<boolean>;
   deleteProduct: (product: Product) => Promise<boolean>;
   saveProductVariant: (variant: ProductVariant, deleting?: boolean) => Promise<ProductVariant | null>;
   reorderProductVariants: (productID: string, orderedIDs: string[]) => Promise<boolean>;
@@ -943,6 +946,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [runMutation]
   );
 
+  const setProductStarred = useCallback(
+    (productID: string, starred: boolean) =>
+      runMutation(() => cadenceAPI.setProductStarred(productID, starred)),
+    [runMutation]
+  );
+
+  const batchUpdateProducts = useCallback(
+    (req: BatchUpdateProductsRequest) =>
+      runMutation(() => cadenceAPI.batchUpdateProducts(req)),
+    [runMutation]
+  );
+
   const deleteProduct = useCallback(
     async (product: Product) => {
       const ans = await confirm({
@@ -1164,6 +1179,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     completeLinkedCards,
     saveProduct,
     archiveProduct,
+    setProductStarred,
+    batchUpdateProducts,
     deleteProduct,
     saveProductVariant,
     reorderProductVariants,

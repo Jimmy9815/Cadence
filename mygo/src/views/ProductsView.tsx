@@ -3,8 +3,13 @@ import { Command } from "cmdk";
 import {
   Archive,
   ArchiveRestore,
+  ArrowUpDown,
   ArrowUpRight,
   Building2,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Expand,
   Eye,
@@ -24,6 +29,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Tag,
@@ -64,22 +70,44 @@ import {
 } from "../utils/format";
 import {
   PRODUCT_STATUSES,
+  PRODUCT_UNCATEGORIZED,
+  buildClientCounts,
+  filterProducts,
   getProductCoverImage,
   getProductLinkedCards,
   getProductOrderLinks,
   getProductStats,
   getScopedGalleryImages,
   getVariantCoverImage,
+  groupProducts,
   prepareProductImageFromBase64,
   prepareProductImageFromFile,
   productStatusInfo,
   seriesStatusSummary,
+  sortProducts,
   useProductImageURL,
+  type ProductGroupBy,
+  type ProductSortBy,
+  type ProductStats,
 } from "../utils/productHelpers";
 import { useOverlayEscape } from "../utils/overlayStack";
 
 const listGrid =
   "grid min-w-[740px] grid-cols-[minmax(200px,1.5fr)_minmax(180px,1.4fr)_minmax(110px,0.9fr)_68px_88px_88px] items-center gap-3 px-4";
+
+const SORT_LABELS: Record<ProductSortBy, string> = {
+  starred: "星标优先",
+  pending: "待产最多",
+  updated: "最近更新",
+  ordered: "订购最多",
+  name: "名称 A-Z",
+};
+
+const GROUP_LABELS: Record<ProductGroupBy, string> = {
+  none: "不分组",
+  client: "按客户",
+  category: "按分类",
+};
 
 export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
   const store = useStore();
@@ -87,7 +115,15 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [clientFilter, setClientFilter] = useState<string>("");
+  const [clientSearch, setClientSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [onlyPending, setOnlyPending] = useState(false);
+  const [onlyStarred, setOnlyStarred] = useState(false);
+  const [onlyUncategorized, setOnlyUncategorized] = useState(false);
+  const [groupBy, setGroupBy] = useState<ProductGroupBy>("none");
+  const [sortBy, setSortBy] = useState<ProductSortBy>("starred");
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [showArchived, setShowArchived] = useState(false);
   const [previewVariantByProduct, setPreviewVariantByProduct] = useState<Record<string, string>>({});
   const [editingSeries, setEditingSeries] = useState<{ open: boolean; product: Product | null }>({
@@ -95,6 +131,11 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
     product: null,
   });
   const [extracting, setExtracting] = useState(false);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIDs, setSelectedIDs] = useState<Set<string>>(() => new Set());
+  const [batchCategory, setBatchCategory] = useState("");
+  const [batchTag, setBatchTag] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const lastSearchTick = useRef(searchFocusTick);
@@ -107,13 +148,12 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
 
   const pool = showArchived ? store.archivedProducts : store.activeProducts;
 
-  const clients = useMemo(() => {
-    const s = new Set<string>();
-    for (const p of store.data.products ?? []) {
-      if (p.client.trim()) s.add(p.client.trim());
-    }
-    return Array.from(s).sort((a, b) => a.localeCompare(b, "zh-CN"));
-  }, [store.data.products]);
+  const clientCounts = useMemo(() => buildClientCounts(pool), [pool]);
+  const visibleClients = useMemo(() => {
+    const q = clientSearch.trim().toLowerCase();
+    if (!q) return clientCounts;
+    return clientCounts.filter((c) => c.name.toLowerCase().includes(q));
+  }, [clientCounts, clientSearch]);
 
   const categories = useMemo(() => {
     const s = new Set<string>();
@@ -121,6 +161,19 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
       if (p.category.trim()) s.add(p.category.trim());
     }
     return Array.from(s).sort((a, b) => a.localeCompare(b, "zh-CN"));
+  }, [store.data.products]);
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of store.data.products ?? []) {
+      for (const t of p.tags) {
+        const trimmed = t.trim();
+        if (trimmed) counts.set(trimmed, (counts.get(trimmed) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => (b[1] !== a[1] ? b[1] - a[1] : a[0].localeCompare(b[0], "zh-CN")))
+      .map(([name]) => name);
   }, [store.data.products]);
 
   const unmatchedOrderItemCount = useMemo(() => {
@@ -133,43 +186,49 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
     return count;
   }, [store.data.orders]);
 
+  const statsMap = useMemo(() => {
+    const map = new Map<string, ProductStats>();
+    for (const p of pool) {
+      map.set(p.id, getProductStats(store.data.orders, store.data.cards, p, "all"));
+    }
+    return map;
+  }, [pool, store.data.orders, store.data.cards]);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return pool.filter((p) => {
-      if (clientFilter && p.client.trim() !== clientFilter) return false;
-      if (categoryFilter && p.category.trim() !== categoryFilter) return false;
-      if (statusFilter && !p.variants.some((v) => v.status === statusFilter)) return false;
-      if (!q) return true;
-      const hay = [
-        p.name,
-        p.modelPrefix,
-        p.client,
-        p.brand,
-        p.category,
-        p.material,
-        p.packingInfo,
-        p.notes,
-        ...p.tags,
-        ...p.variants.map((v) => `${v.name} ${v.sku} ${v.colorCode} ${v.sizeSpec}`),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
+    const matched = filterProducts(pool, statsMap, {
+      search,
+      client: clientFilter,
+      status: statusFilter,
+      category: categoryFilter,
+      tags: selectedTags,
+      onlyPending,
+      onlyStarred,
+      onlyUncategorized,
     });
-  }, [pool, clientFilter, categoryFilter, statusFilter, search]);
+    return sortProducts(matched, statsMap, sortBy);
+  }, [
+    pool,
+    statsMap,
+    search,
+    clientFilter,
+    statusFilter,
+    categoryFilter,
+    selectedTags,
+    onlyPending,
+    onlyStarred,
+    onlyUncategorized,
+    sortBy,
+  ]);
+
+  const groups = useMemo(
+    () => groupProducts(filtered, statsMap, groupBy),
+    [filtered, statsMap, groupBy]
+  );
 
   const totalVariantsCount = useMemo(
     () => filtered.reduce((sum, p) => sum + p.variants.length, 0),
     [filtered]
   );
-
-  const statsMap = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof getProductStats>>();
-    for (const p of filtered) {
-      map.set(p.id, getProductStats(store.data.orders, store.data.cards, p, "all"));
-    }
-    return map;
-  }, [filtered, store.data.orders, store.data.cards]);
 
   const tableColumns = useMemo(
     () => [
@@ -220,6 +279,78 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
     return (store.data.products ?? []).find((p) => p.id === store.productDrawerTarget?.productID) ?? null;
   }, [store.data.products, store.productDrawerTarget]);
 
+  const popoverFilterCount =
+    (onlyPending ? 1 : 0) +
+    (onlyStarred ? 1 : 0) +
+    (onlyUncategorized ? 1 : 0) +
+    (statusFilter ? 1 : 0) +
+    (categoryFilter ? 1 : 0) +
+    selectedTags.length;
+
+  const clearPopoverFilters = () => {
+    setOnlyPending(false);
+    setOnlyStarred(false);
+    setOnlyUncategorized(false);
+    setStatusFilter("");
+    setCategoryFilter("");
+    setSelectedTags([]);
+  };
+
+  const resetAllFilters = () => {
+    setSearch("");
+    setClientFilter("");
+    clearPopoverFilters();
+  };
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const toggleStar = async (product: Product) => {
+    const next = !product.starred;
+    const ok = await store.setProductStarred(product.id, next);
+    if (ok) {
+      store.showNotice(next ? `已星标置顶「${product.name}」` : `已取消星标「${product.name}」`);
+    }
+  };
+
+  const toggleBatchSelect = (id: string) => {
+    setSelectedIDs((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const exitBatchMode = () => {
+    setBatchMode(false);
+    setSelectedIDs(new Set());
+    setBatchCategory("");
+    setBatchTag("");
+  };
+
+  const runBatchUpdate = async (
+    payload: { category?: string; addTag?: string; starred?: boolean; archived?: boolean },
+    noticeText: string,
+    clearAfter = false
+  ) => {
+    const ids = Array.from(selectedIDs);
+    if (ids.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const ok = await store.batchUpdateProducts({ productIDs: ids, ...payload });
+      if (ok) {
+        store.showNotice(noticeText);
+        if (clearAfter) setSelectedIDs(new Set());
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const handleExtractFromOrders = async () => {
     if (extracting) return;
     const ans = await store.confirm({
@@ -236,16 +367,177 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
     }
   };
 
+  const renderListRows = (rows: Product[]) => (
+    <div
+      style={{ boxShadow: "var(--shadow-panel)" }}
+      className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--hairline)] overflow-x-auto"
+    >
+      <div
+        className={`${listGrid} h-[34px] text-[11.5px] font-medium text-[var(--text-secondary)] bg-black/[0.022] dark:bg-white/[0.025] border-b border-[var(--hairline)]`}
+      >
+        {groupBy === "none" ? (
+          table.headers
+        ) : (
+          <>
+            <span>总品名 / 系列</span>
+            <span>旗下配色 / 子款</span>
+            <span>客户 / 品牌</span>
+            <span>关联卡片</span>
+            <span className="text-right">累计订购</span>
+            <span className="text-right">全系列待产</span>
+          </>
+        )}
+      </div>
+      {rows.map((p, idx) => {
+        const cover = getProductCoverImage(p);
+        const stats = statsMap.get(p.id)!;
+        const isChecked = selectedIDs.has(p.id);
+        return (
+          <div
+            key={p.id}
+            onClick={() =>
+              batchMode ? toggleBatchSelect(p.id) : store.openProduct(p.id, undefined, "overview")
+            }
+            className={`${listGrid} py-2.5 hover:bg-black/[0.022] dark:hover:bg-white/[0.025] cursor-pointer transition-colors ${
+              idx > 0 ? "border-t border-[var(--hairline)]" : ""
+            } ${isChecked ? "bg-[var(--accent-soft)]/50" : ""}`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {batchMode && (
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={() => toggleBatchSelect(p.id)}
+                  className="h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                />
+              )}
+              <button
+                type="button"
+                title={p.starred ? "取消星标" : "星标置顶"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void toggleStar(p);
+                }}
+                className={`shrink-0 p-0.5 rounded cursor-pointer transition-colors ${
+                  p.starred
+                    ? "text-amber-500"
+                    : "text-[var(--text-tertiary)] hover:text-amber-500"
+                }`}
+              >
+                <Star className={`h-3.5 w-3.5 ${p.starred ? "fill-current" : ""}`} />
+              </button>
+              <ProductThumbnail
+                image={cover}
+                colorHex={p.variants[0]?.colorHex}
+                name={p.name}
+                className="w-11 h-9 rounded-[7px]"
+              />
+              <div className="min-w-0">
+                <div className="font-semibold text-[13px] truncate">{p.name}</div>
+                <div className="text-[11.5px] text-[var(--text-secondary)] truncate font-mono">
+                  {[p.modelPrefix, p.category].filter(Boolean).join(" · ") || "—"}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 flex-wrap min-w-0">
+              {p.variants.slice(0, 5).map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (batchMode) toggleBatchSelect(p.id);
+                    else store.openProduct(p.id, v.id, "overview");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--hairline-strong)] bg-[var(--bg-window)] hover:border-[var(--accent)] px-2 py-0.5 text-[11px] cursor-pointer transition-colors"
+                >
+                  <span
+                    className="h-2 w-2 rounded-full border border-black/20 shrink-0"
+                    style={{ background: v.colorHex }}
+                  />
+                  <span className="truncate max-w-[74px]">{v.name}</span>
+                </button>
+              ))}
+              {p.variants.length > 5 && (
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  +{p.variants.length - 5}
+                </span>
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <div className="text-[12.5px] truncate">{p.client || "—"}</div>
+              {p.brand && (
+                <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                  {p.brand}
+                </div>
+              )}
+            </div>
+
+            <div className="text-[12.5px] tabular-nums text-[var(--text-secondary)]">
+              {stats.cardCount || "—"}
+            </div>
+
+            <div className="text-[12.5px] tabular-nums text-right">
+              {stats.ordered > 0 ? formatQty(stats.ordered) : "—"}
+            </div>
+
+            <div
+              className={`text-[12.5px] tabular-nums text-right font-semibold ${
+                stats.pending > 0 ? "text-[var(--accent)]" : "text-[var(--text-tertiary)]"
+              }`}
+            >
+              {stats.pending > 0 ? `${formatQty(stats.pending)} ${p.unit}` : "—"}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const renderGridCards = (items: Product[]) => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+      {items.map((product) => (
+        <ProductSeriesCard
+          key={product.id}
+          product={product}
+          stats={statsMap.get(product.id)!}
+          previewVariantID={previewVariantByProduct[product.id]}
+          selected={selectedProduct?.id === product.id}
+          batchMode={batchMode}
+          checked={selectedIDs.has(product.id)}
+          onToggleCheck={() => toggleBatchSelect(product.id)}
+          onToggleStar={() => void toggleStar(product)}
+          onPreviewVariant={(variantID) =>
+            setPreviewVariantByProduct((prev) => ({ ...prev, [product.id]: variantID }))
+          }
+          onOpen={(variantID) => store.openProduct(product.id, variantID, "overview")}
+        />
+      ))}
+    </div>
+  );
+
+  const displayLabel =
+    groupBy !== "none" ? `${GROUP_LABELS[groupBy]} · ${SORT_LABELS[sortBy]}` : SORT_LABELS[sortBy];
+
   return (
-    <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--bg-window)]">
-      {/* Header & Filter Bar */}
+    <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--bg-window)] relative">
+      {/* Header: Strictly 2 Rows */}
       <div className="shrink-0 px-5 pt-2.5 pb-3 border-b border-[var(--hairline)] flex flex-col gap-2.5 bg-[var(--bg-window)]">
+        {/* Row 1: Title + View Switch + More Menu + Primary Action */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <h1 className="text-[18px] font-bold tracking-tight">产品档案</h1>
             <span className="rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
               <AnimatedNumber value={filtered.length} /> 系列 · <AnimatedNumber value={totalVariantsCount} /> 配色
             </span>
+            {showArchived && (
+              <span className="rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 px-2 py-0.5 text-[11px] font-medium">
+                已归档
+              </span>
+            )}
           </div>
 
           <div className="flex-1" />
@@ -282,29 +574,60 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
             </BoardTooltip>
           </div>
 
-          {unmatchedOrderItemCount > 0 && (
-            <BoardTooltip content={`扫描 ${unmatchedOrderItemCount} 条未关联的订单明细一键入库`}>
-              <BoardButton size="sm" disabled={extracting} onClick={() => void handleExtractFromOrders()}>
-                {extracting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-                )}
-                <span>从订单提取 ({unmatchedOrderItemCount})</span>
-              </BoardButton>
-            </BoardTooltip>
-          )}
-
-          {store.archivedProducts.length > 0 && (
-            <BoardButton
-              size="sm"
-              onClick={() => setShowArchived((v) => !v)}
-              className={showArchived ? "bg-[var(--accent-soft)] text-[var(--accent)]" : ""}
-            >
-              <Archive className="h-3.5 w-3.5" />
-              <span>{showArchived ? "返回在售" : `归档 (${store.archivedProducts.length})`}</span>
+          {batchMode && (
+            <BoardButton size="sm" primary onClick={exitBatchMode}>
+              <Check className="h-3.5 w-3.5" />
+              <span>完成整理</span>
             </BoardButton>
           )}
+
+          {/* More Menu (...) */}
+          <BoardDropdown
+            width={220}
+            align="right"
+            trigger={
+              <div className="relative inline-flex items-center justify-center h-[28px] w-[28px] rounded-[7px] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
+                <MoreHorizontal className="h-4 w-4" />
+                {unmatchedOrderItemCount > 0 && !showArchived && (
+                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-rose-500" />
+                )}
+              </div>
+            }
+          >
+            {(close) => (
+              <PanelList>
+                <PanelRow
+                  title={batchMode ? "退出批量整理" : "批量整理产品"}
+                  selected={batchMode}
+                  onClick={() => {
+                    if (batchMode) exitBatchMode();
+                    else setBatchMode(true);
+                    close();
+                  }}
+                />
+                {unmatchedOrderItemCount > 0 && (
+                  <PanelRow
+                    title={extracting ? "正在从订单提取…" : `从历史订单提取 (${unmatchedOrderItemCount})`}
+                    onClick={() => {
+                      close();
+                      void handleExtractFromOrders();
+                    }}
+                  />
+                )}
+                {(store.archivedProducts.length > 0 || showArchived) && (
+                  <PanelRow
+                    title={showArchived ? "返回在售产品" : `查看已归档 (${store.archivedProducts.length})`}
+                    selected={showArchived}
+                    onClick={() => {
+                      setShowArchived((v) => !v);
+                      setSelectedIDs(new Set());
+                      close();
+                    }}
+                  />
+                )}
+              </PanelList>
+            )}
+          </BoardDropdown>
 
           <BoardButton
             primary
@@ -316,15 +639,16 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
           </BoardButton>
         </div>
 
-        {/* Second row: Search + Filter Dropdowns */}
+        {/* Row 2: Strictly 4 Controls (Search + Client + Filter + Display) */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 h-[28px] w-[240px] max-w-full rounded-[7px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] focus-within:border-[var(--accent)]/65 px-2.5">
+          {/* 1. Multi-keyword Search */}
+          <div className="flex items-center gap-1.5 h-[28px] w-[290px] max-w-full rounded-[7px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] focus-within:border-[var(--accent)]/65 px-2.5">
             <Search className="h-3 w-3 text-[var(--text-secondary)] shrink-0" />
             <input
               ref={searchRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜系列名、配色、料号 SKU、客户…"
+              placeholder="空格分词搜：型号 配色 SKU 客户 标签…"
               className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
             />
             {search && (
@@ -338,156 +662,317 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
             )}
           </div>
 
-          {/* Status Dropdown */}
+          {/* 2. Searchable Client Dropdown */}
           <BoardDropdown
-            width={176}
+            width={220}
             trigger={
               <div
-                className={`flex items-center gap-1.5 h-[28px] rounded-[7px] px-2.5 text-[12.5px] ${
-                  statusFilter
+                className={`flex items-center gap-1.5 h-[28px] max-w-[170px] rounded-[7px] px-2.5 text-[12.5px] ${
+                  clientFilter
                     ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
                     : "bg-[var(--bg-surface-subtle)]"
                 }`}
               >
-                <Palette className="h-3 w-3 opacity-75 shrink-0" />
-                <span>{statusFilter ? `含${productStatusInfo(statusFilter).label}` : "全部状态"}</span>
+                <Building2 className="h-3 w-3 opacity-75 shrink-0" />
+                <span className="truncate">{clientFilter || "全部客户"}</span>
                 <DisclosureMark />
               </div>
             }
           >
             {(close) => (
-              <PanelList>
-                <PanelRow
-                  title="全部状态"
-                  selected={!statusFilter}
-                  onClick={() => {
-                    setStatusFilter("");
-                    close();
-                  }}
-                />
-                {PRODUCT_STATUSES.map((st) => (
-                  <PanelRow
-                    key={st.value}
-                    title={`含${st.label}`}
-                    dot={st.color}
-                    selected={statusFilter === st.value}
-                    onClick={() => {
-                      setStatusFilter(st.value);
-                      close();
-                    }}
-                  />
-                ))}
-              </PanelList>
+              <div className="p-1.5 space-y-1.5">
+                {clientCounts.length > 8 && (
+                  <div className="flex items-center gap-1.5 h-[28px] px-2 rounded-[6px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)]">
+                    <Search className="h-3 w-3 text-[var(--text-tertiary)] shrink-0" />
+                    <input
+                      value={clientSearch}
+                      onChange={(e) => setClientSearch(e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      placeholder="搜索客户…"
+                      className="w-full bg-transparent text-[12px] outline-none placeholder:text-[var(--text-tertiary)]"
+                    />
+                  </div>
+                )}
+                <div className="max-h-[240px] overflow-y-auto space-y-0.5">
+                  {!clientSearch.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClientFilter("");
+                        setClientSearch("");
+                        close();
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] text-[12.5px] cursor-pointer transition-colors ${
+                        !clientFilter
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                          : "hover:bg-[var(--bg-surface-hover)]"
+                      }`}
+                    >
+                      <span>全部客户</span>
+                      <span className="text-[11px] opacity-70 tabular-nums">{pool.length}</span>
+                    </button>
+                  )}
+                  {visibleClients.map((c) => (
+                    <button
+                      key={c.name}
+                      type="button"
+                      onClick={() => {
+                        setClientFilter(c.name);
+                        setClientSearch("");
+                        close();
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] text-[12.5px] cursor-pointer transition-colors ${
+                        clientFilter === c.name
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                          : "hover:bg-[var(--bg-surface-hover)]"
+                      }`}
+                    >
+                      <span className="truncate">{c.name}</span>
+                      <span className="text-[11px] opacity-70 tabular-nums">{c.count}</span>
+                    </button>
+                  ))}
+                  {visibleClients.length === 0 && (
+                    <div className="py-3 text-center text-[12px] text-[var(--text-tertiary)]">
+                      无匹配客户
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </BoardDropdown>
 
-          {/* Client Dropdown */}
-          {clients.length > 0 && (
-            <BoardDropdown
-              width={196}
-              trigger={
-                <div
-                  className={`flex items-center gap-1.5 h-[28px] max-w-[160px] rounded-[7px] px-2.5 text-[12.5px] ${
-                    clientFilter
-                      ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
-                      : "bg-[var(--bg-surface-subtle)]"
-                  }`}
-                >
-                  <Building2 className="h-3 w-3 opacity-75 shrink-0" />
-                  <span className="truncate">{clientFilter || "全部客户"}</span>
-                  <DisclosureMark />
+          {/* 3. Aggregated Filter Dropdown */}
+          <BoardDropdown
+            width={320}
+            trigger={
+              <div
+                className={`flex items-center gap-1.5 h-[28px] rounded-[7px] px-2.5 text-[12.5px] ${
+                  popoverFilterCount > 0
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                    : "bg-[var(--bg-surface-subtle)]"
+                }`}
+              >
+                <SlidersHorizontal className="h-3 w-3 opacity-75 shrink-0" />
+                <span>筛选</span>
+                {popoverFilterCount > 0 && (
+                  <span className="rounded-full bg-[var(--accent)] text-white px-1.5 text-[10.5px] leading-[16px] tabular-nums">
+                    {popoverFilterCount}
+                  </span>
+                )}
+                <DisclosureMark />
+              </div>
+            }
+          >
+            {(close) => (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="p-3 space-y-3 text-[12px]"
+              >
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-[var(--text-secondary)]">常用快捷</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <FilterChip
+                      active={onlyPending}
+                      label="只看有待产"
+                      onClick={() => setOnlyPending((v) => !v)}
+                    />
+                    <FilterChip
+                      active={onlyStarred}
+                      label="只看星标"
+                      onClick={() => setOnlyStarred((v) => !v)}
+                    />
+                    <FilterChip
+                      active={onlyUncategorized}
+                      label="待整理 (缺分类/图)"
+                      onClick={() => setOnlyUncategorized((v) => !v)}
+                    />
+                  </div>
                 </div>
-              }
-            >
-              {(close) => (
-                <PanelList>
-                  <PanelRow
-                    title="全部客户"
-                    selected={!clientFilter}
-                    onClick={() => {
-                      setClientFilter("");
-                      close();
-                    }}
-                  />
-                  {clients.map((c) => (
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-[var(--text-secondary)]">产品状态</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PRODUCT_STATUSES.map((st) => (
+                      <FilterChip
+                        key={st.value}
+                        active={statusFilter === st.value}
+                        dot={st.color}
+                        label={st.label}
+                        onClick={() =>
+                          setStatusFilter((cur) => (cur === st.value ? "" : st.value))
+                        }
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-[var(--text-secondary)]">产品分类</div>
+                  <div className="flex flex-wrap gap-1.5 max-h-[96px] overflow-y-auto">
+                    {categories.map((cat) => (
+                      <FilterChip
+                        key={cat}
+                        active={categoryFilter === cat}
+                        label={cat}
+                        onClick={() =>
+                          setCategoryFilter((cur) => (cur === cat ? "" : cat))
+                        }
+                      />
+                    ))}
+                    <FilterChip
+                      active={categoryFilter === PRODUCT_UNCATEGORIZED}
+                      label="未归类"
+                      onClick={() =>
+                        setCategoryFilter((cur) =>
+                          cur === PRODUCT_UNCATEGORIZED ? "" : PRODUCT_UNCATEGORIZED
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+
+                {allTags.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      标签（可多选）
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-[96px] overflow-y-auto">
+                      {allTags.map((tag) => (
+                        <FilterChip
+                          key={tag}
+                          active={selectedTags.includes(tag)}
+                          label={`#${tag}`}
+                          onClick={() => toggleTag(tag)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-[var(--hairline)] flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={clearPopoverFilters}
+                    className="text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    清空筛选
+                  </button>
+                  <BoardButton size="sm" primary onClick={close}>
+                    完成
+                  </BoardButton>
+                </div>
+              </div>
+            )}
+          </BoardDropdown>
+
+          {/* 4. Unified Display Dropdown (Group By + Sort By) */}
+          <BoardDropdown
+            width={210}
+            trigger={
+              <div
+                className={`flex items-center gap-1.5 h-[28px] rounded-[7px] px-2.5 text-[12.5px] ${
+                  groupBy !== "none" || sortBy !== "starred"
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                    : "bg-[var(--bg-surface-subtle)]"
+                }`}
+              >
+                <ArrowUpDown className="h-3 w-3 opacity-75 shrink-0" />
+                <span>{displayLabel}</span>
+                <DisclosureMark />
+              </div>
+            }
+          >
+            {(close) => (
+              <div className="p-1.5 space-y-2 text-[12.5px]">
+                <div className="space-y-0.5">
+                  <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                    分组方式
+                  </div>
+                  {(["none", "client", "category"] as ProductGroupBy[]).map((g) => (
                     <PanelRow
-                      key={c}
-                      title={c}
-                      selected={clientFilter === c}
+                      key={g}
+                      title={
+                        g === "none" ? "不分组（平铺）" : g === "client" ? "按客户分组" : "按分类分组"
+                      }
+                      selected={groupBy === g}
                       onClick={() => {
-                        setClientFilter(c);
+                        setGroupBy(g);
+                        setCollapsedGroups({});
                         close();
                       }}
                     />
                   ))}
-                </PanelList>
-              )}
-            </BoardDropdown>
-          )}
-
-          {/* Category Dropdown */}
-          {categories.length > 0 && (
-            <BoardDropdown
-              width={186}
-              trigger={
-                <div
-                  className={`flex items-center gap-1.5 h-[28px] max-w-[150px] rounded-[7px] px-2.5 text-[12.5px] ${
-                    categoryFilter
-                      ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
-                      : "bg-[var(--bg-surface-subtle)]"
-                  }`}
-                >
-                  <Tag className="h-3 w-3 opacity-75 shrink-0" />
-                  <span className="truncate">{categoryFilter || "全部分类"}</span>
-                  <DisclosureMark />
                 </div>
-              }
-            >
-              {(close) => (
-                <PanelList>
-                  <PanelRow
-                    title="全部分类"
-                    selected={!categoryFilter}
-                    onClick={() => {
-                      setCategoryFilter("");
-                      close();
-                    }}
-                  />
-                  {categories.map((cat) => (
-                    <PanelRow
-                      key={cat}
-                      title={cat}
-                      selected={categoryFilter === cat}
-                      onClick={() => {
-                        setCategoryFilter(cat);
-                        close();
-                      }}
-                    />
-                  ))}
-                </PanelList>
-              )}
-            </BoardDropdown>
-          )}
+                <div className="border-t border-[var(--hairline)] pt-1.5 space-y-0.5">
+                  <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                    排序方式
+                  </div>
+                  {(["starred", "pending", "updated", "ordered", "name"] as ProductSortBy[]).map(
+                    (s) => (
+                      <PanelRow
+                        key={s}
+                        title={SORT_LABELS[s]}
+                        selected={sortBy === s}
+                        onClick={() => {
+                          setSortBy(s);
+                          close();
+                        }}
+                      />
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+          </BoardDropdown>
 
-          {(statusFilter || clientFilter || categoryFilter || search) && (
+          {(clientFilter || search || popoverFilterCount > 0) && (
             <button
               type="button"
-              onClick={() => {
-                setStatusFilter("");
-                setClientFilter("");
-                setCategoryFilter("");
-                setSearch("");
-              }}
+              onClick={resetAllFilters}
               className="text-[12px] text-[var(--accent)] hover:underline cursor-pointer px-1"
             >
-              重置筛选
+              重置
             </button>
           )}
         </div>
+
+        {/* Dynamic Active Filter Pills (ONLY rendered when popover filters are active) */}
+        {popoverFilterCount > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onlyPending && (
+              <ActiveFilterPill label="有待产" onRemove={() => setOnlyPending(false)} />
+            )}
+            {onlyStarred && (
+              <ActiveFilterPill label="星标" onRemove={() => setOnlyStarred(false)} />
+            )}
+            {onlyUncategorized && (
+              <ActiveFilterPill label="待整理" onRemove={() => setOnlyUncategorized(false)} />
+            )}
+            {statusFilter && (
+              <ActiveFilterPill
+                label={`状态: ${productStatusInfo(statusFilter).label}`}
+                onRemove={() => setStatusFilter("")}
+              />
+            )}
+            {categoryFilter && (
+              <ActiveFilterPill
+                label={`分类: ${categoryFilter === PRODUCT_UNCATEGORIZED ? "未归类" : categoryFilter}`}
+                onRemove={() => setCategoryFilter("")}
+              />
+            )}
+            {selectedTags.map((tag) => (
+              <ActiveFilterPill
+                key={tag}
+                label={`#${tag}`}
+                onRemove={() => toggleTag(tag)}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-5">
+      <div className="flex-1 min-h-0 overflow-y-auto p-5 pb-20">
         {filtered.length === 0 ? (
           <div className="h-full min-h-[340px] flex items-center justify-center">
             <div
@@ -508,10 +993,13 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
                 <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
                   {pool.length === 0
                     ? "按「总品名/系列 → 多配色/子款」管理实拍图、料号与工艺资料，打通样品打样与量产订单。"
-                    : "试试清空搜索词或切换状态/客户筛选条件。"}
+                    : "试试清空搜索词或调整筛选条件。"}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {pool.length > 0 && (
+                  <BoardButton onClick={resetAllFilters}>重置全部筛选</BoardButton>
+                )}
                 <BoardButton
                   primary
                   onClick={() => setEditingSeries({ open: true, product: null })}
@@ -528,113 +1016,179 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
               </div>
             </div>
           </div>
-        ) : viewMode === "grid" ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filtered.map((product) => (
-              <ProductSeriesCard
-                key={product.id}
-                product={product}
-                stats={statsMap.get(product.id)!}
-                previewVariantID={previewVariantByProduct[product.id]}
-                selected={selectedProduct?.id === product.id}
-                onPreviewVariant={(variantID) =>
-                  setPreviewVariantByProduct((prev) => ({ ...prev, [product.id]: variantID }))
-                }
-                onOpen={(variantID) => store.openProduct(product.id, variantID, "overview")}
-              />
-            ))}
-          </div>
+        ) : groupBy === "none" ? (
+          viewMode === "grid" ? (
+            renderGridCards(filtered)
+          ) : (
+            renderListRows(table.rows.map((r) => r.original))
+          )
         ) : (
-          <div
-            style={{ boxShadow: "var(--shadow-panel)" }}
-            className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--hairline)] overflow-x-auto"
-          >
-            <div
-              className={`${listGrid} h-[34px] text-[11.5px] font-medium text-[var(--text-secondary)] bg-black/[0.022] dark:bg-white/[0.025] border-b border-[var(--hairline)]`}
-            >
-              {table.headers}
-            </div>
-            {table.rows.map(({ original: p }, idx) => {
-              const cover = getProductCoverImage(p);
-              const stats = statsMap.get(p.id)!;
+          <div className="space-y-5">
+            {groups.map((grp) => {
+              const collapsed = !!collapsedGroups[grp.key];
               return (
-                <div
-                  key={p.id}
-                  onClick={() => store.openProduct(p.id, undefined, "overview")}
-                  className={`${listGrid} py-2.5 hover:bg-black/[0.022] dark:hover:bg-white/[0.025] cursor-pointer transition-colors ${
-                    idx > 0 ? "border-t border-[var(--hairline)]" : ""
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <ProductThumbnail
-                      image={cover}
-                      colorHex={p.variants[0]?.colorHex}
-                      name={p.name}
-                      className="w-11 h-9 rounded-[7px]"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-semibold text-[13px] truncate">{p.name}</div>
-                      <div className="text-[11.5px] text-[var(--text-secondary)] truncate font-mono">
-                        {[p.modelPrefix, p.category].filter(Boolean).join(" · ") || "—"}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1 flex-wrap min-w-0">
-                    {p.variants.slice(0, 5).map((v) => (
-                      <button
-                        key={v.id}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          store.openProduct(p.id, v.id, "overview");
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--hairline-strong)] bg-[var(--bg-window)] hover:border-[var(--accent)] px-2 py-0.5 text-[11px] cursor-pointer transition-colors"
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full border border-black/20 shrink-0"
-                          style={{ background: v.colorHex }}
-                        />
-                        <span className="truncate max-w-[74px]">{v.name}</span>
-                      </button>
-                    ))}
-                    {p.variants.length > 5 && (
-                      <span className="text-[11px] text-[var(--text-secondary)]">
-                        +{p.variants.length - 5}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="min-w-0">
-                    <div className="text-[12.5px] truncate">{p.client || "—"}</div>
-                    {p.brand && (
-                      <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                        {p.brand}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="text-[12.5px] tabular-nums text-[var(--text-secondary)]">
-                    {stats.cardCount || "—"}
-                  </div>
-
-                  <div className="text-[12.5px] tabular-nums text-right">
-                    {stats.ordered > 0 ? formatQty(stats.ordered) : "—"}
-                  </div>
-
-                  <div
-                    className={`text-[12.5px] tabular-nums text-right font-semibold ${
-                      stats.pending > 0 ? "text-[var(--accent)]" : "text-[var(--text-tertiary)]"
-                    }`}
+                <section key={grp.key} className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))
+                    }
+                    className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-[9px] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--hairline)] cursor-pointer transition-colors"
                   >
-                    {stats.pending > 0 ? `${formatQty(stats.pending)} ${p.unit}` : "—"}
-                  </div>
-                </div>
+                    <div className="flex items-center gap-2 text-[12.5px] font-semibold">
+                      {collapsed ? (
+                        <ChevronRight className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      )}
+                      <span>{grp.label}</span>
+                      <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-normal text-[var(--text-secondary)] tabular-nums">
+                        {grp.products.length} 系列
+                      </span>
+                    </div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+                      {grp.pendingTotal > 0 ? (
+                        <span>
+                          待产合计{" "}
+                          <strong className="text-[var(--accent)]">
+                            {formatQty(grp.pendingTotal)}
+                          </strong>
+                        </span>
+                      ) : (
+                        "无待产"
+                      )}
+                    </div>
+                  </button>
+                  {!collapsed &&
+                    (viewMode === "grid"
+                      ? renderGridCards(grp.products)
+                      : renderListRows(grp.products))}
+                </section>
               );
             })}
           </div>
         )}
       </div>
+
+      {/* Floating Batch Action Bar */}
+      {batchMode && selectedIDs.size > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 max-w-[92vw]">
+          <div
+            style={{ boxShadow: "var(--shadow-dialog)" }}
+            className="flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--accent)]/60 text-[12px]"
+          >
+            <span className="font-semibold flex items-center gap-1.5">
+              <CheckSquare className="h-3.5 w-3.5 text-[var(--accent)]" />
+              已选 <span className="text-[var(--accent)] tabular-nums">{selectedIDs.size}</span> 项
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedIDs(new Set(filtered.map((p) => p.id)))}
+              className="px-2 py-1 rounded-[6px] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            >
+              全选当前
+            </button>
+            <span className="text-[var(--hairline-strong)]">|</span>
+
+            <input
+              list="batch-cat-datalist"
+              value={batchCategory}
+              onChange={(e) => setBatchCategory(e.target.value)}
+              placeholder="改分类为…"
+              className="h-[26px] w-[112px] rounded-[6px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] px-2 text-[12px] outline-none"
+            />
+            <datalist id="batch-cat-datalist">
+              {categories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+            <BoardButton
+              size="sm"
+              disabled={batchBusy || !batchCategory.trim()}
+              onClick={() => {
+                const cat = batchCategory.trim();
+                void runBatchUpdate(
+                  { category: cat },
+                  `已将 ${selectedIDs.size} 个产品归类到「${cat}」`
+                ).then(() => setBatchCategory(""));
+              }}
+            >
+              改分类
+            </BoardButton>
+
+            <input
+              list="batch-tag-datalist"
+              value={batchTag}
+              onChange={(e) => setBatchTag(e.target.value)}
+              placeholder="追加标签…"
+              className="h-[26px] w-[104px] rounded-[6px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] px-2 text-[12px] outline-none"
+            />
+            <datalist id="batch-tag-datalist">
+              {allTags.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+            <BoardButton
+              size="sm"
+              disabled={batchBusy || !batchTag.trim()}
+              onClick={() => {
+                const tag = batchTag.trim();
+                void runBatchUpdate(
+                  { addTag: tag },
+                  `已为 ${selectedIDs.size} 个产品追加标签 #${tag}`
+                ).then(() => setBatchTag(""));
+              }}
+            >
+              加标签
+            </BoardButton>
+
+            <BoardButton
+              size="sm"
+              disabled={batchBusy}
+              onClick={() =>
+                void runBatchUpdate({ starred: true }, `已星标置顶 ${selectedIDs.size} 个产品`)
+              }
+            >
+              <Star className="h-3 w-3 text-amber-500 fill-current" />
+              <span>置顶</span>
+            </BoardButton>
+
+            <BoardButton
+              size="sm"
+              disabled={batchBusy}
+              onClick={() =>
+                void runBatchUpdate(
+                  { archived: !showArchived },
+                  showArchived
+                    ? `已恢复 ${selectedIDs.size} 个产品`
+                    : `已归档 ${selectedIDs.size} 个产品`,
+                  true
+                )
+              }
+            >
+              {showArchived ? (
+                <>
+                  <ArchiveRestore className="h-3 w-3" />
+                  <span>恢复</span>
+                </>
+              ) : (
+                <>
+                  <Archive className="h-3 w-3" />
+                  <span>归档</span>
+                </>
+              )}
+            </BoardButton>
+
+            <button
+              type="button"
+              onClick={() => setSelectedIDs(new Set())}
+              className="px-1.5 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Right Slide-Over Detail Drawer */}
       {selectedProduct && (
@@ -663,6 +1217,54 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
   );
 }
 
+function FilterChip({
+  active,
+  label,
+  dot,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  dot?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] border cursor-pointer transition-colors ${
+        active
+          ? "bg-[var(--accent)] text-white border-[var(--accent)] font-medium"
+          : "bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] border-[var(--hairline)] hover:bg-[var(--bg-surface-hover)]"
+      }`}
+    >
+      {dot && (
+        <span
+          className="h-1.5 w-1.5 rounded-full shrink-0"
+          style={{ background: active ? "#ffffff" : dot }}
+        />
+      )}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function ActiveFilterPill({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2 py-0.5 text-[11.5px] font-medium">
+      <span>{label}</span>
+      <button
+        type="button"
+        onClick={onRemove}
+        className="hover:opacity-70 cursor-pointer"
+        aria-label={`移除筛选 ${label}`}
+      >
+        <X className="h-3 w-3" />
+      </button>
+    </span>
+  );
+}
+
 // ============================================================================
 // Grid Card with Interactive Colorway Swatch Switching
 // ============================================================================
@@ -672,13 +1274,21 @@ function ProductSeriesCard({
   stats,
   previewVariantID,
   selected,
+  batchMode,
+  checked,
+  onToggleCheck,
+  onToggleStar,
   onPreviewVariant,
   onOpen,
 }: {
   product: Product;
-  stats: ReturnType<typeof getProductStats>;
+  stats: ProductStats;
   previewVariantID?: string;
   selected: boolean;
+  batchMode: boolean;
+  checked: boolean;
+  onToggleCheck: () => void;
+  onToggleStar: () => void;
   onPreviewVariant: (variantID: string) => void;
   onOpen: (variantID?: string) => void;
 }) {
@@ -690,10 +1300,10 @@ function ProductSeriesCard({
 
   return (
     <article
-      onClick={() => onOpen(undefined)}
+      onClick={() => (batchMode ? onToggleCheck() : onOpen(undefined))}
       style={{ boxShadow: "var(--shadow-card)" }}
       className={`group rounded-[13px] bg-[var(--bg-surface)] border overflow-hidden flex flex-col cursor-pointer transition-all hover:shadow-md ${
-        selected
+        checked || selected
           ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
           : "border-[var(--hairline)]"
       }`}
@@ -715,9 +1325,7 @@ function ProductSeriesCard({
           />
         ) : (
           <div className="flex flex-col items-center gap-1.5 text-[var(--text-tertiary)] select-none">
-            <div
-              className="h-11 w-11 rounded-[12px] flex items-center justify-center border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/80"
-            >
+            <div className="h-11 w-11 rounded-[12px] flex items-center justify-center border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/80">
               <Package
                 className="h-5 w-5"
                 style={{ color: activeVar?.colorHex || "var(--text-secondary)" }}
@@ -729,14 +1337,42 @@ function ProductSeriesCard({
           </div>
         )}
 
-        {/* Aggregated Status Pill */}
-        <span
-          className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold backdrop-blur-md bg-[var(--bg-surface)]/90 border border-[var(--hairline)]"
-          style={{ color: summary.color }}
+        {/* Top-left: Checkbox (batch mode) + Status Pill */}
+        <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+          {batchMode && (
+            <input
+              type="checkbox"
+              checked={checked}
+              onClick={(e) => e.stopPropagation()}
+              onChange={onToggleCheck}
+              className="h-4 w-4 accent-[var(--accent)] cursor-pointer rounded"
+            />
+          )}
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold backdrop-blur-md bg-[var(--bg-surface)]/90 border border-[var(--hairline)]"
+            style={{ color: summary.color }}
+          >
+            <span className="h-1.5 w-1.5 rounded-full" style={{ background: summary.color }} />
+            {summary.label}
+          </span>
+        </div>
+
+        {/* Top-right: Star Button */}
+        <button
+          type="button"
+          title={product.starred ? "取消星标" : "星标置顶"}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleStar();
+          }}
+          className={`absolute top-2.5 right-2.5 h-7 w-7 rounded-full flex items-center justify-center cursor-pointer transition-all backdrop-blur-md ${
+            product.starred
+              ? "bg-amber-400/95 text-amber-950 shadow-sm opacity-100"
+              : "bg-black/45 text-white/90 hover:bg-black/65 opacity-0 group-hover:opacity-100"
+          }`}
         >
-          <span className="h-1.5 w-1.5 rounded-full" style={{ background: summary.color }} />
-          {summary.label}
-        </span>
+          <Star className={`h-3.5 w-3.5 ${product.starred ? "fill-current" : ""}`} />
+        </button>
 
         {/* Image Count */}
         {product.images.length > 0 && (

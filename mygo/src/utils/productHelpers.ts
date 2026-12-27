@@ -225,6 +225,7 @@ export function newEmptyProduct(preset?: Partial<Product>): Product {
     packingInfo: preset?.packingInfo ?? "",
     tags: preset?.tags ?? [],
     notes: preset?.notes ?? "",
+    starred: preset?.starred ?? false,
     archived: false,
     created: now,
     updated: now,
@@ -233,6 +234,164 @@ export function newEmptyProduct(preset?: Partial<Product>): Product {
     files: preset?.files ?? [],
     cardLinks: [],
   };
+}
+
+export const PRODUCT_UNCATEGORIZED = "__uncategorized__";
+
+export type ProductGroupBy = "none" | "client" | "category";
+export type ProductSortBy = "starred" | "pending" | "updated" | "ordered" | "name";
+
+export interface ProductFilterOptions {
+  search: string;
+  client: string;
+  status: string;
+  category: string;
+  tags: string[];
+  onlyPending: boolean;
+  onlyStarred: boolean;
+  onlyUncategorized: boolean;
+}
+
+export type ProductStats = ReturnType<typeof getProductStats>;
+
+export function buildClientCounts(products: Product[]): { name: string; count: number }[] {
+  const map = new Map<string, number>();
+  for (const p of products) {
+    const c = p.client.trim();
+    if (!c) continue;
+    map.set(c, (map.get(c) ?? 0) + 1);
+  }
+  return Array.from(map.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.name.localeCompare(b.name, "zh-CN")));
+}
+
+export function isProductNeedsCleanup(product: Product): boolean {
+  return !product.category.trim() || !getProductCoverImage(product);
+}
+
+export function filterProducts(
+  products: Product[],
+  statsMap: Map<string, ProductStats>,
+  opts: ProductFilterOptions
+): Product[] {
+  const tokens = opts.search
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  return products.filter((p) => {
+    if (opts.client && p.client.trim() !== opts.client) return false;
+    if (opts.onlyStarred && !p.starred) return false;
+    const stats = statsMap.get(p.id);
+    if (opts.onlyPending && (stats?.pending ?? 0) <= 0) return false;
+    if (opts.onlyUncategorized && !isProductNeedsCleanup(p)) return false;
+    if (opts.status && !p.variants.some((v) => v.status === opts.status)) return false;
+    if (opts.category) {
+      if (opts.category === PRODUCT_UNCATEGORIZED) {
+        if (p.category.trim() !== "") return false;
+      } else if (p.category.trim() !== opts.category) {
+        return false;
+      }
+    }
+    if (opts.tags.length > 0) {
+      for (const t of opts.tags) {
+        if (!p.tags.includes(t)) return false;
+      }
+    }
+    if (tokens.length === 0) return true;
+
+    const hay = [
+      p.name,
+      p.modelPrefix,
+      p.client,
+      p.brand,
+      p.category,
+      p.material,
+      p.packingInfo,
+      p.notes,
+      (stats?.pending ?? 0) > 0 ? "待产" : "",
+      (stats?.cardCount ?? 0) > 0 ? "样品" : "",
+      ...p.tags,
+      ...p.variants.map(
+        (v) => `${v.name} ${v.sku} ${v.colorCode} ${v.sizeSpec} ${productStatusInfo(v.status).label}`
+      ),
+    ]
+      .join(" ")
+      .toLowerCase();
+
+    return tokens.every((tok) => hay.includes(tok));
+  });
+}
+
+export function sortProducts(
+  products: Product[],
+  statsMap: Map<string, ProductStats>,
+  sortBy: ProductSortBy
+): Product[] {
+  const list = [...products];
+  list.sort((a, b) => {
+    const sa = statsMap.get(a.id);
+    const sb = statsMap.get(b.id);
+    if (sortBy === "starred") {
+      if (a.starred !== b.starred) return a.starred ? -1 : 1;
+      const pendingDiff = (sb?.pending ?? 0) - (sa?.pending ?? 0);
+      if (pendingDiff !== 0) return pendingDiff;
+      return b.updated.localeCompare(a.updated);
+    }
+    if (sortBy === "pending") {
+      const diff = (sb?.pending ?? 0) - (sa?.pending ?? 0);
+      return diff !== 0 ? diff : a.name.localeCompare(b.name, "zh-CN");
+    }
+    if (sortBy === "ordered") {
+      const diff = (sb?.ordered ?? 0) - (sa?.ordered ?? 0);
+      return diff !== 0 ? diff : a.name.localeCompare(b.name, "zh-CN");
+    }
+    if (sortBy === "updated") {
+      return b.updated.localeCompare(a.updated);
+    }
+    return a.name.localeCompare(b.name, "zh-CN");
+  });
+  return list;
+}
+
+export interface ProductGroup {
+  key: string;
+  label: string;
+  products: Product[];
+  pendingTotal: number;
+}
+
+export function groupProducts(
+  products: Product[],
+  statsMap: Map<string, ProductStats>,
+  groupBy: ProductGroupBy
+): ProductGroup[] {
+  if (groupBy === "none") {
+    return [
+      {
+        key: "__all__",
+        label: "全部",
+        products,
+        pendingTotal: products.reduce((s, p) => s + (statsMap.get(p.id)?.pending ?? 0), 0),
+      },
+    ];
+  }
+  const map = new Map<string, Product[]>();
+  for (const p of products) {
+    const raw = groupBy === "client" ? p.client.trim() : p.category.trim();
+    const label = raw || (groupBy === "client" ? "未填客户" : "未归类");
+    const arr = map.get(label);
+    if (arr) arr.push(p);
+    else map.set(label, [p]);
+  }
+  return Array.from(map.entries()).map(([label, list]) => ({
+    key: label,
+    label,
+    products: list,
+    pendingTotal: list.reduce((s, p) => s + (statsMap.get(p.id)?.pending ?? 0), 0),
+  }));
 }
 
 export function newEmptyProductVariant(
