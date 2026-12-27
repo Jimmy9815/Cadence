@@ -692,6 +692,14 @@ func (s *Server) registerRoutes() {
 		res, err := s.svc.ExtractProductsFromOrders()
 		respond(w, res, err)
 	})
+	m.HandleFunc("POST /api/v1/products/merge", func(w http.ResponseWriter, r *http.Request) {
+		var req service.MergeProductsRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.MergeProducts(req)
+		respond(w, res, err)
+	})
 
 	// Backup & Restore
 	m.HandleFunc("GET /api/v1/backup/export", func(w http.ResponseWriter, r *http.Request) {

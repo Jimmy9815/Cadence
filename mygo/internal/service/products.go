@@ -209,3 +209,16 @@ func (s *CadenceService) ExtractProductsFromOrders() (ExtractProductsResponse, e
 		BoundItems:      bi,
 	}, nil
 }
+
+type MergeProductsRequest struct {
+	SourceID string `json:"sourceID"`
+	TargetID string `json:"targetID"`
+}
+
+func (s *CadenceService) MergeProducts(req MergeProductsRequest) (domain.Snapshot, error) {
+	if err := s.DB.MergeProducts(req.SourceID, req.TargetID); err != nil {
+		return domain.Snapshot{}, err
+	}
+	s.notifyChanged()
+	return s.DB.Snapshot()
+}

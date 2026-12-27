@@ -24,6 +24,7 @@ import {
   type ImportShipmentsRequest,
   type LinkCardRequest,
   type LinkProductCardRequest,
+  type MergeProductsRequest,
   type MoveCardRequest,
   type OrderMapping,
   type OrderParseBatch,
@@ -100,6 +101,7 @@ export type {
   ImportTemplate,
   LinkCardRequest,
   LinkProductCardRequest,
+  MergeProductsRequest,
   MoveCardRequest,
   OrderImportMode,
   OrderItem,
@@ -673,6 +675,9 @@ export const cadenceAPI = {
     useHTTP()
       ? httpReq("POST", "/api/v1/products/extract-from-orders")
       : MyGoCadence.extractProductsFromOrders(),
+
+  mergeProducts: (req: MergeProductsRequest): Promise<Snapshot> =>
+    useHTTP() ? httpReq("POST", "/api/v1/products/merge", req) : MyGoCadence.mergeProducts(req),
 
   restoreBackupJSON: (req: RestoreBackupRequest): Promise<Snapshot> =>
     useHTTP() ? httpReq("POST", "/api/v1/backup/restore", req) : MyGoCadence.restoreBackupJSON(req),

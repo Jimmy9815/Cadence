@@ -214,6 +214,11 @@ export interface LinkProductCardRequest {
   remove: boolean;
 }
 
+export interface MergeProductsRequest {
+  sourceID: string;
+  targetID: string;
+}
+
 export interface MoveCardRequest {
   card: Card;
   stageID?: string;
@@ -699,6 +704,7 @@ export const Cadence = {
   importShipments: bind<[ImportShipmentsRequest], Snapshot>("Cadence.ImportShipments", (req: ImportShipmentsRequest) => [req]),
   linkCard: bind<[LinkCardRequest], Snapshot>("Cadence.LinkCard", (req: LinkCardRequest) => [req]),
   linkProductCard: bind<[LinkProductCardRequest], Snapshot>("Cadence.LinkProductCard", (req: LinkProductCardRequest) => [req]),
+  mergeProducts: bind<[MergeProductsRequest], Snapshot>("Cadence.MergeProducts", (req: MergeProductsRequest) => [req]),
   parseLocalFile: bind<[string], ParsedFileResult>("Cadence.ParseLocalFile", (filePath: string) => [filePath]),
   parseUploadedFile: bind<[string, string], ParsedFileResult>("Cadence.ParseUploadedFile", (fileName: string, contentBase64: string) => [fileName, contentBase64]),
   previewLocalOrders: bind<[PreviewLocalOrdersRequest], PreviewResult>("Cadence.PreviewLocalOrders", (req: PreviewLocalOrdersRequest) => [req]),

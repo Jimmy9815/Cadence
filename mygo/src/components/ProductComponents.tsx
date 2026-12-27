@@ -9,6 +9,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  GitMerge,
   Image as ImageIcon,
   Layers,
   Package,
@@ -1339,5 +1340,141 @@ function FormField({
       </label>
       {children}
     </div>
+  );
+}
+
+// ============================================================================
+// 8. Merge Product Series Modal (Lossless Merge Source -> Target)
+// ============================================================================
+
+export function MergeProductModal({
+  source,
+  onClose,
+}: {
+  source: Product;
+  onClose: () => void;
+}) {
+  const store = useStore();
+  const [query, setQuery] = useState("");
+  const [targetID, setTargetID] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+
+  const candidates = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (store.data.products ?? [])
+      .filter((p) => p.id !== source.id && !p.archived)
+      .filter((p) => {
+        if (!q) return true;
+        return [
+          p.name,
+          p.modelPrefix,
+          p.client,
+          p.brand,
+          ...p.variants.map((v) => `${v.name} ${v.sku}`),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      });
+  }, [store.data.products, source.id, query]);
+
+  const target = candidates.find((p) => p.id === targetID) ??
+    (store.data.products ?? []).find((p) => p.id === targetID);
+
+  const handleConfirm = async () => {
+    if (!target || busy) return;
+    setBusy(true);
+    try {
+      const ok = await store.mergeProducts(source.id, target.id);
+      if (ok) {
+        store.showNotice(`已将「${source.name}」合并至「${target.name}」`, "success");
+        onClose();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <BoardDialog onClose={onClose} widthClass="w-[500px]">
+      <div className="px-5 py-4 border-b border-[var(--hairline)] flex items-center justify-between">
+        <div className="flex items-center gap-2 min-w-0">
+          <GitMerge className="h-4 w-4 text-[var(--accent)] shrink-0" />
+          <h3 className="text-[15px] font-semibold truncate">合并产品系列</h3>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="p-5 flex flex-col gap-3.5 text-[12.5px]">
+        <div className="rounded-[9px] bg-[var(--bg-surface-subtle)] px-3 py-2.5 text-[12px] leading-relaxed">
+          将 <strong className="text-[var(--text-primary)]">「{source.name}」</strong>（{source.variants.length} 个配色/子款、{source.images.length} 张图片）无损并入下方选中的目标产品，关联的样品卡片与量产订单明细会自动迁移。
+        </div>
+
+        <Command
+          className="cadence-cmdk rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--bg-window)]/60 overflow-hidden"
+          shouldFilter={false}
+          loop
+          onKeyDownCapture={(e) => {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) e.stopPropagation();
+          }}
+        >
+          <div className="flex items-center gap-2 px-3 h-[36px] border-b border-[var(--hairline)]">
+            <Search className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
+            <Command.Input
+              autoFocus
+              value={query}
+              onValueChange={setQuery}
+              placeholder="搜索要并入的目标产品系列…"
+              className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[var(--text-tertiary)]"
+            />
+          </div>
+          <Command.List className="max-h-[240px] overflow-y-auto p-1.5">
+            {candidates.length === 0 && <Command.Empty>没有可选的目标产品系列</Command.Empty>}
+            {candidates.map((p) => {
+              const cover = getProductCoverImage(p);
+              const selected = p.id === targetID;
+              return (
+                <Command.Item
+                  key={p.id}
+                  value={p.id}
+                  onSelect={() => setTargetID(p.id)}
+                  className={selected ? "bg-[var(--accent-soft)]!" : ""}
+                >
+                  <ProductThumbnail
+                    image={cover}
+                    colorHex={p.variants[0]?.colorHex}
+                    name={p.name}
+                    className="w-8 h-6 rounded-[5px]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium truncate">{p.name}</div>
+                    <small>
+                      {[p.client, `${p.variants.length} 子款`, p.variants.map((v) => v.name).slice(0, 3).join(" / ")]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </div>
+                  {selected && <Badge tone="blue">目标</Badge>}
+                </Command.Item>
+              );
+            })}
+          </Command.List>
+        </Command>
+      </div>
+
+      <div className="px-5 py-3 border-t border-[var(--hairline)] flex justify-end gap-2">
+        <BoardButton onClick={onClose}>取消</BoardButton>
+        <BoardButton primary disabled={!target || busy} onClick={() => void handleConfirm()}>
+          <GitMerge className="h-3.5 w-3.5" />
+          <span>{target ? `合并进「${target.name}」` : "请先选择目标产品"}</span>
+        </BoardButton>
+      </div>
+    </BoardDialog>
   );
 }

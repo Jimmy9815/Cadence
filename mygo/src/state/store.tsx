@@ -213,6 +213,7 @@ interface StoreContextValue {
   linkProductCard: (productID: string, variantID: string | undefined, cardID: string, remove?: boolean) => Promise<boolean>;
   bindOrderItemProduct: (orderID: string, itemID: string, productID?: string, variantID?: string) => Promise<boolean>;
   extractProductsFromOrders: () => Promise<boolean>;
+  mergeProducts: (sourceID: string, targetID: string) => Promise<boolean>;
 
   writeSnapshot: <T extends Snapshot | { snapshot: Snapshot }>(write: () => Promise<T>) => Promise<T>;
 
@@ -1029,6 +1030,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [writeSnapshot, showNotice]);
 
+  const mergeProducts = useCallback(
+    async (sourceID: string, targetID: string) => {
+      const ok = await runMutation(() => cadenceAPI.mergeProducts({ sourceID, targetID }));
+      if (ok) {
+        setProductDrawerTarget({ productID: targetID, variantID: undefined, tab: "overview" });
+      }
+      return ok;
+    },
+    [runMutation]
+  );
+
   const exportBackup = useCallback(async () => {
     try {
       const path = await desktopAPI.exportBackupDialog();
@@ -1160,6 +1172,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     linkProductCard,
     bindOrderItemProduct,
     extractProductsFromOrders,
+    mergeProducts,
     writeSnapshot,
     exportBackup,
     importBackup,

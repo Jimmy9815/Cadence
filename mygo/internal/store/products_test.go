@@ -191,3 +191,135 @@ func TestProductLibraryLifecycleAndLinkages(t *testing.T) {
 		t.Fatalf("expected error when deleting the last variant of a product")
 	}
 }
+
+func TestExtractProductsNormalizationMultiVariantsAndMerge(t *testing.T) {
+	db := openTestDBForProducts(t)
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	boardID := snap.Boards[0].ID
+	stageID := snap.Stages[0].ID
+
+	// Build a realistic CKS order with:
+	// 1. PX6-JR (SM) & PX6-SR (XLG) -> must merge into 1 series with 2 variants ("JR · SM" & "SR · XLG")
+	// 2. PX6 護肘下殼 SR / JR / SM -> must produce 3 distinct variants (never swallowed by first!)
+	// 3. FX1 護肘下殼 vs 護肘下殼 FX1 (same SKU & different SKUs) -> must merge into 1 series
+	// 4. 護肘側殼 (分左/右) FA30 vs FA30 護肘側殼（分左/右） -> fullwidth/halfwidth + token order merge
+	// 5. 后胸殼- 側片左 FX1 vs 后胸殼-側片左 FX1 -> hyphen spacing merge
+	mkItem := func(model, size, sku string) domain.OrderItem {
+		it := domain.NewOrderItem()
+		it.Model = model
+		it.Size = size
+		it.Code = sku
+		it.Ordered = 100
+		it.Unit = "PCS"
+		return it
+	}
+	ord := domain.NewProductionOrder("S11-TEST-001")
+	ord.Client = "CKS"
+	ord.Items = []domain.OrderItem{
+		mkItem("脛殼（護膝） PX6-JR", "SM", "SKU-PX6-JR"),
+		mkItem("脛殼（護膝） PX6-SR", "XLG", "SKU-PX6-SR"),
+		mkItem("PX6 護肘下殼", "SR", "SKU-ELBOW-SR"),
+		mkItem("PX6 護肘下殼", "JR", "SKU-ELBOW-JR"),
+		mkItem("PX6 護肘下殼", "SM", "SKU-ELBOW-SM"),
+		mkItem("FX1 護肘下殼", "LG/XL", "SKU-FX1-L"),
+		mkItem("護肘下殼 FX1", "SM/MD", "SKU-FX1-S"),
+		mkItem("FX1 護肘下殼", "SM/MD", "SKU-FX1-S"),
+		mkItem("FA30 護肘側殼（分左/右）", "MD/LG", "SKU-FA30-M"),
+		mkItem("護肘側殼 (分左/右) FA30", "SM", "SKU-FA30-S"),
+		mkItem("后胸殼- 側片左 FX1", "XXL/XXXL", "SKU-BACK-XXL"),
+		mkItem("后胸殼-側片左 FX1", "SM/MD/LG/XL", "SKU-BACK-SM"),
+	}
+
+	if _, err := db.ImportOrders([]OrderImportEntry{{Draft: ord, Mode: ImportModeCreate}}, false); err != nil {
+		t.Fatalf("ImportOrders: %v", err)
+	}
+
+	cp, cv, bi, err := db.ExtractProductsFromOrders()
+	if err != nil {
+		t.Fatalf("ExtractProductsFromOrders: %v", err)
+	}
+	if cp != 5 || cv != 11 || bi != 12 {
+		t.Fatalf("expected 5 merged series, 11 distinct variants, 12 bound items; got products=%d variants=%d bound=%d", cp, cv, bi)
+	}
+
+	snap, err = db.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	byName := make(map[string]domain.Product)
+	for _, p := range snap.Products {
+		byName[p.Name] = p
+	}
+
+	shin, ok := byName["PX6 脛殼(護膝)"]
+	if !ok {
+		t.Fatalf("expected merged product 'PX6 脛殼(護膝)', got keys: %v", func() []string {
+			var ks []string
+			for k := range byName {
+				ks = append(ks, k)
+			}
+			return ks
+		}())
+	}
+	if len(shin.Variants) != 2 {
+		t.Fatalf("expected 2 variants under PX6 脛殼(護膝), got %d: %+v", len(shin.Variants), shin.Variants)
+	}
+	if shin.Variants[0].Name != "JR · SM" || shin.Variants[1].Name != "SR · XLG" {
+		t.Fatalf("unexpected shin variant names: %q, %q", shin.Variants[0].Name, shin.Variants[1].Name)
+	}
+
+	elbow := byName["PX6 護肘下殼"]
+	if len(elbow.Variants) != 3 {
+		t.Fatalf("expected 3 variants under PX6 護肘下殼 (SR/JR/SM), got %d", len(elbow.Variants))
+	}
+
+	// Test lossless MergeProducts with image + card link + order items
+	card := domain.NewCard(boardID, stageID, "测试关联卡片")
+	if err := db.SaveCard(card); err != nil {
+		t.Fatalf("SaveCard: %v", err)
+	}
+	if err := db.LinkProductCard(shin.ID, &shin.Variants[0].ID, card.ID, false); err != nil {
+		t.Fatalf("LinkProductCard: %v", err)
+	}
+	if _, err := db.UploadProductImage(domain.ProductImage{
+		ProductID:    shin.ID,
+		VariantID:    &shin.Variants[0].ID,
+		FileName:     "jr.jpg",
+		MimeType:     "image/jpeg",
+		ThumbDataURL: "data:image/jpeg;base64,jr",
+	}, []byte("jr-bytes")); err != nil {
+		t.Fatalf("UploadProductImage: %v", err)
+	}
+	if err := db.MergeProducts(shin.ID, elbow.ID); err != nil {
+		t.Fatalf("MergeProducts: %v", err)
+	}
+	snap, err = db.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot after merge: %v", err)
+	}
+	if len(snap.Products) != 4 {
+		t.Fatalf("expected 4 products after merge, got %d", len(snap.Products))
+	}
+	var merged domain.Product
+	for _, p := range snap.Products {
+		if p.ID == elbow.ID {
+			merged = p
+		}
+	}
+	if len(merged.Variants) != 5 || len(merged.Images) != 1 || len(merged.CardLinks) != 1 {
+		t.Fatalf("merge did not preserve all assets: variants=%d images=%d links=%d", len(merged.Variants), len(merged.Images), len(merged.CardLinks))
+	}
+	// Verify order items previously on shin now point to elbow
+	movedItems := 0
+	for _, it := range snap.Orders[0].Items {
+		if it.ProductID != nil && *it.ProductID == elbow.ID {
+			movedItems++
+		}
+	}
+	if movedItems != 5 {
+		t.Fatalf("expected 5 order items pointing to merged target product, got %d", movedItems)
+	}
+}

@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"cadence/internal/domain"
 )
@@ -105,6 +107,11 @@ func (d *DB) initProductSchemaLocked() error {
 	if _, err := d.exec("CREATE INDEX IF NOT EXISTS order_items_product ON production_order_items(product_id, variant_id)"); err != nil {
 		return domain.Err(err.Error())
 	}
+	// Defensive cleanup in case an external tool modified products with foreign_keys=OFF
+	_, _ = d.exec("DELETE FROM product_variants WHERE product_id NOT IN (SELECT id FROM products)")
+	_, _ = d.exec("DELETE FROM product_images WHERE product_id NOT IN (SELECT id FROM products)")
+	_, _ = d.exec("DELETE FROM product_card_links WHERE product_id NOT IN (SELECT id FROM products)")
+	_, _ = d.exec("UPDATE production_order_items SET product_id=NULL, variant_id=NULL WHERE product_id IS NOT NULL AND product_id NOT IN (SELECT id FROM products)")
 	return nil
 }
 
@@ -843,7 +850,130 @@ func (d *DB) BindOrderItemProduct(orderID, itemID string, productID, variantID *
 	})
 }
 
-// autoMatchOrderItemProductLocked binds an unlinked OrderItem to an existing Product/Variant by SKU or model name.
+var (
+	trailingSizeSuffixRe = regexp.MustCompile(`(?i)[-\s]+(JR|SR|SM|MD|LG|XL|XXL|XXXL|XLG|XXLG)$`)
+	seriesCodeTokenRe    = regexp.MustCompile(`(?i)^[A-Z]{1,5}\d+[A-Z0-9]*$`)
+	multiSpaceRe         = regexp.MustCompile(`\s+`)
+	hyphenSpaceRe        = regexp.MustCompile(`\s*-\s*`)
+	slashSpaceRe         = regexp.MustCompile(`\s*/\s*`)
+)
+
+type normalizedExtractKey struct {
+	canonicalKey string
+	displayName  string
+	modelPrefix  string
+	variantName  string
+	sizeSpec     string
+}
+
+func cleanModelText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	r := strings.NewReplacer(
+		"（", "(",
+		"）", ")",
+		"\u3000", " ",
+		"－", "-",
+		"—", "-",
+		"–", "-",
+	)
+	s = r.Replace(s)
+	s = multiSpaceRe.ReplaceAllString(s, " ")
+	s = hyphenSpaceRe.ReplaceAllString(s, "-")
+	s = slashSpaceRe.ReplaceAllString(s, "/")
+	s = strings.ReplaceAll(s, "( ", "(")
+	s = strings.ReplaceAll(s, " )", ")")
+	// Collapse stray spaces between two CJK runes (e.g. "分 左/右" -> "分左/右")
+	runes := []rune(s)
+	out := make([]rune, 0, len(runes))
+	for i := 0; i < len(runes); i++ {
+		if runes[i] == ' ' && i > 0 && i+1 < len(runes) &&
+			unicode.Is(unicode.Han, runes[i-1]) && unicode.Is(unicode.Han, runes[i+1]) {
+			continue
+		}
+		out = append(out, runes[i])
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func compactLowerNoSpace(s string) string {
+	cleaned := cleanModelText(s)
+	return strings.ToLower(strings.ReplaceAll(cleaned, " ", ""))
+}
+
+func normalizeSeriesAndVariant(model, size, spec string) normalizedExtractKey {
+	base := cleanModelText(model)
+	sizeClean := cleanModelText(size)
+	specClean := cleanModelText(spec)
+	if base == "" {
+		base = specClean
+	}
+
+	suffixTag := ""
+	if m := trailingSizeSuffixRe.FindStringSubmatchIndex(base); m != nil && m[0] > 0 {
+		tag := strings.ToUpper(strings.TrimSpace(base[m[2]:m[3]]))
+		rem := strings.TrimSpace(base[:m[0]])
+		if rem != "" {
+			suffixTag = tag
+			base = rem
+		}
+	}
+
+	// Detect leading or trailing alphanumeric series code (e.g. PX6, FX1, DFX2, FA30, DSG100)
+	tokens := strings.Fields(base)
+	seriesCode := ""
+	partName := ""
+	if len(tokens) >= 2 {
+		if seriesCodeTokenRe.MatchString(tokens[0]) {
+			seriesCode = strings.ToUpper(tokens[0])
+			partName = strings.Join(tokens[1:], " ")
+		} else if seriesCodeTokenRe.MatchString(tokens[len(tokens)-1]) {
+			seriesCode = strings.ToUpper(tokens[len(tokens)-1])
+			partName = strings.Join(tokens[:len(tokens)-1], " ")
+		}
+	}
+
+	displayName := base
+	modelPrefix := base
+	canonicalKey := compactLowerNoSpace(base)
+	if seriesCode != "" && partName != "" {
+		partClean := cleanModelText(partName)
+		// Normalize space before '(' inside display name for crisp look
+		partClean = strings.ReplaceAll(partClean, " (", "(")
+		displayName = seriesCode + " " + partClean
+		modelPrefix = seriesCode
+		canonicalKey = strings.ToLower(seriesCode + "|" + strings.ReplaceAll(partClean, " ", ""))
+	}
+
+	var variantName string
+	if suffixTag != "" {
+		if sizeClean == "" {
+			variantName = suffixTag
+		} else if strings.Contains(strings.ToUpper(sizeClean), suffixTag) {
+			variantName = sizeClean
+		} else {
+			variantName = suffixTag + " · " + sizeClean
+		}
+	} else if sizeClean != "" {
+		variantName = sizeClean
+	} else if specClean != "" && !strings.EqualFold(specClean, base) {
+		variantName = specClean
+	} else {
+		variantName = "标准款"
+	}
+
+	return normalizedExtractKey{
+		canonicalKey: canonicalKey,
+		displayName:  displayName,
+		modelPrefix:  modelPrefix,
+		variantName:  variantName,
+		sizeSpec:     sizeClean,
+	}
+}
+
+// autoMatchOrderItemProductLocked binds an unlinked OrderItem to an existing Product/Variant by SKU or normalized model name.
 func (d *DB) autoMatchOrderItemProductLocked(item *domain.OrderItem) {
 	if item.ProductID != nil && strings.TrimSpace(*item.ProductID) != "" {
 		return
@@ -851,7 +981,7 @@ func (d *DB) autoMatchOrderItemProductLocked(item *domain.OrderItem) {
 	code := strings.TrimSpace(item.Code)
 	if code != "" {
 		var pID, vID string
-		err := d.queryRow(`SELECT product_id, id FROM product_variants WHERE lower(trim(sku))=lower(?) LIMIT 1`, code).Scan(&pID, &vID)
+		err := d.queryRow(`SELECT v.product_id, v.id FROM product_variants v JOIN products p ON p.id=v.product_id WHERE p.archived=0 AND lower(trim(v.sku))=lower(?) LIMIT 1`, code).Scan(&pID, &vID)
 		if err == nil && pID != "" {
 			item.ProductID = &pID
 			item.VariantID = &vID
@@ -862,28 +992,52 @@ func (d *DB) autoMatchOrderItemProductLocked(item *domain.OrderItem) {
 	if model == "" {
 		return
 	}
+	norm := normalizeSeriesAndVariant(item.Model, item.Size, item.Spec)
+
 	var pID string
 	err := d.queryRow(`SELECT id FROM products WHERE archived=0 AND (lower(trim(name))=lower(?) OR (trim(model_prefix)!='' AND lower(trim(model_prefix))=lower(?))) LIMIT 1`, model, model).Scan(&pID)
 	if err != nil || pID == "" {
+		// Try canonical normalized match across active products
+		rows, qErr := d.query(`SELECT id, name FROM products WHERE archived=0`)
+		if qErr == nil {
+			for rows.Next() {
+				var candID, candName string
+				if rows.Scan(&candID, &candName) == nil {
+					if normalizeSeriesAndVariant(candName, "", "").canonicalKey == norm.canonicalKey {
+						pID = candID
+						break
+					}
+				}
+			}
+			rows.Close()
+		}
+	}
+	if pID == "" {
 		return
 	}
 	item.ProductID = &pID
-	sizeOrSpec := strings.TrimSpace(item.Size)
-	if sizeOrSpec == "" {
-		sizeOrSpec = strings.TrimSpace(item.Spec)
-	}
-	if sizeOrSpec != "" {
+
+	// Match exact variant by normalized variantName or sizeSpec
+	if norm.variantName != "" {
 		var vID string
-		if err := d.queryRow(`SELECT id FROM product_variants WHERE product_id=? AND (lower(trim(name))=lower(?) OR lower(trim(size_spec))=lower(?)) LIMIT 1`, pID, sizeOrSpec, sizeOrSpec).Scan(&vID); err == nil && vID != "" {
+		if err := d.queryRow(`SELECT id FROM product_variants WHERE product_id=? AND (lower(trim(name))=lower(?) OR (trim(size_spec)!='' AND lower(trim(size_spec))=lower(?))) LIMIT 1`,
+			pID, norm.variantName, norm.sizeSpec).Scan(&vID); err == nil && vID != "" {
 			item.VariantID = &vID
 			return
 		}
 	}
-	// If the series only has 1 default variant, bind directly to it.
+
+	// Safe single-variant fallback: only bind if SKU does not conflict AND size/variant does not conflict
 	var vCount int
-	var onlyVID string
+	var onlyVID, onlyName, onlySKU string
 	if err := d.queryRow(`SELECT COUNT(*), COALESCE(MIN(id),'') FROM product_variants WHERE product_id=?`, pID).Scan(&vCount, &onlyVID); err == nil && vCount == 1 && onlyVID != "" {
-		item.VariantID = &onlyVID
+		if d.queryRow(`SELECT name, sku FROM product_variants WHERE id=?`, onlyVID).Scan(&onlyName, &onlySKU) == nil {
+			skuCompatible := code == "" || strings.TrimSpace(onlySKU) == "" || strings.EqualFold(code, strings.TrimSpace(onlySKU))
+			nameCompatible := norm.variantName == "" || norm.variantName == "标准款" || strings.TrimSpace(onlyName) == "标准款" || strings.EqualFold(norm.variantName, strings.TrimSpace(onlyName))
+			if skuCompatible && nameCompatible {
+				item.VariantID = &onlyVID
+			}
+		}
 	}
 }
 
@@ -917,39 +1071,58 @@ func (d *DB) ExtractProductsFromOrders() (createdProducts int, createdVariants i
 		}
 		rows.Close()
 
+		// Preload canonical index of existing active products by (client, canonicalKey)
+		seriesIndex := make(map[string]string)
+		pRows, err := d.query(`SELECT id, name, client_name FROM products WHERE archived=0`)
+		if err != nil {
+			return domain.Err(err.Error())
+		}
+		for pRows.Next() {
+			var id, name, client string
+			if err := pRows.Scan(&id, &name, &client); err == nil {
+				ck := normalizeSeriesAndVariant(name, "", "").canonicalKey
+				key := strings.ToLower(strings.TrimSpace(client)) + "|" + ck
+				if _, exists := seriesIndex[key]; !exists {
+					seriesIndex[key] = id
+				}
+			}
+		}
+		pRows.Close()
+
 		touchedOrders := make(map[string]struct{})
 		now := time.Now()
 		for _, r := range pending {
-			dummy := domain.OrderItem{Model: r.model, Code: r.code, Size: r.size, Spec: r.spec}
-			d.autoMatchOrderItemProductLocked(&dummy)
-			if dummy.ProductID != nil {
-				if _, err := d.exec("UPDATE production_order_items SET product_id=?, variant_id=? WHERE id=?",
-					nullableNonEmptyStr(dummy.ProductID), nullableNonEmptyStr(dummy.VariantID), r.itemID); err != nil {
-					return domain.Err(err.Error())
+			sku := strings.TrimSpace(r.code)
+			// 1. Exact SKU match against existing active products' variants first
+			if sku != "" {
+				var existingPID, existingVID string
+				if err := d.queryRow(`SELECT v.product_id, v.id FROM product_variants v JOIN products p ON p.id=v.product_id WHERE p.archived=0 AND lower(trim(v.sku))=lower(?) LIMIT 1`, sku).Scan(&existingPID, &existingVID); err == nil && existingPID != "" {
+					if _, err := d.exec("UPDATE production_order_items SET product_id=?, variant_id=? WHERE id=?", existingPID, existingVID, r.itemID); err != nil {
+						return domain.Err(err.Error())
+					}
+					boundItems++
+					touchedOrders[r.orderID] = struct{}{}
+					continue
 				}
-				boundItems++
-				touchedOrders[r.orderID] = struct{}{}
-				continue
 			}
 
-			seriesName := strings.TrimSpace(r.model)
-			if seriesName == "" {
-				seriesName = strings.TrimSpace(r.spec)
-			}
-			if seriesName == "" {
-				seriesName = strings.TrimSpace(r.code)
-			}
-			if seriesName == "" {
-				continue
+			norm := normalizeSeriesAndVariant(r.model, r.size, r.spec)
+			if norm.displayName == "" {
+				if sku == "" {
+					continue
+				}
+				norm.displayName = sku
+				norm.modelPrefix = sku
+				norm.canonicalKey = compactLowerNoSpace(sku)
 			}
 
-			// Find or create Product by (client, name)
-			var pID string
-			qErr := d.queryRow(`SELECT id FROM products WHERE lower(trim(name))=lower(?) AND lower(trim(client_name))=lower(?) LIMIT 1`,
-				seriesName, strings.TrimSpace(r.client)).Scan(&pID)
-			if qErr != nil {
-				p := domain.NewProduct(seriesName)
-				p.ModelPrefix = strings.TrimSpace(r.model)
+			// 2. Find or create Product Series by normalized (client, canonicalKey)
+			clientKey := strings.ToLower(strings.TrimSpace(r.client))
+			mapKey := clientKey + "|" + norm.canonicalKey
+			pID := seriesIndex[mapKey]
+			if pID == "" {
+				p := domain.NewProduct(norm.displayName)
+				p.ModelPrefix = norm.modelPrefix
 				p.Client = strings.TrimSpace(r.client)
 				p.Brand = strings.TrimSpace(r.brand)
 				p.Unit = strings.TrimSpace(r.unit)
@@ -962,24 +1135,26 @@ func (d *DB) ExtractProductsFromOrders() (createdProducts int, createdVariants i
 					return err
 				}
 				pID = p.ID
+				seriesIndex[mapKey] = pID
 				createdProducts++
 			}
 
-			// Find or create Variant by SKU or Size/Spec
-			varName := strings.TrimSpace(r.size)
-			if varName == "" {
-				varName = strings.TrimSpace(r.spec)
-			}
-			if varName == "" {
-				varName = "标准款"
-			}
-			sku := strings.TrimSpace(r.code)
+			// 3. Find or create Variant under this Product Series (never swallow distinct SKUs or sizes!)
 			var vID string
 			if sku != "" {
 				_ = d.queryRow(`SELECT id FROM product_variants WHERE product_id=? AND lower(trim(sku))=lower(?) LIMIT 1`, pID, sku).Scan(&vID)
 			}
 			if vID == "" {
-				_ = d.queryRow(`SELECT id FROM product_variants WHERE product_id=? AND lower(trim(name))=lower(?) LIMIT 1`, pID, varName).Scan(&vID)
+				// Only reuse a name-matching variant if SKU doesn't conflict
+				var candID, candSKU string
+				if err := d.queryRow(`SELECT id, sku FROM product_variants WHERE product_id=? AND lower(trim(name))=lower(?) LIMIT 1`, pID, norm.variantName).Scan(&candID, &candSKU); err == nil && candID != "" {
+					if sku == "" || strings.TrimSpace(candSKU) == "" || strings.EqualFold(sku, strings.TrimSpace(candSKU)) {
+						vID = candID
+						if sku != "" && strings.TrimSpace(candSKU) == "" {
+							_, _ = d.exec("UPDATE product_variants SET sku=? WHERE id=?", sku, vID)
+						}
+					}
+				}
 			}
 			if vID == "" {
 				var maxSort sql.NullInt64
@@ -988,9 +1163,21 @@ func (d *DB) ExtractProductsFromOrders() (createdProducts int, createdVariants i
 				if maxSort.Valid {
 					nextSort = int(maxSort.Int64) + 1
 				}
-				v := domain.NewProductVariant(pID, varName)
+				// Disambiguate variant name if same name exists with a different SKU
+				finalVarName := norm.variantName
+				var dupCount int
+				_ = d.queryRow(`SELECT COUNT(*) FROM product_variants WHERE product_id=? AND lower(trim(name))=lower(?)`, pID, finalVarName).Scan(&dupCount)
+				if dupCount > 0 && sku != "" {
+					shortSKU := sku
+					if len(shortSKU) > 8 {
+						shortSKU = shortSKU[len(shortSKU)-6:]
+					}
+					finalVarName = fmt.Sprintf("%s (%s)", finalVarName, shortSKU)
+				}
+
+				v := domain.NewProductVariant(pID, finalVarName)
 				v.SKU = sku
-				v.SizeSpec = strings.TrimSpace(r.size)
+				v.SizeSpec = norm.sizeSpec
 				v.Status = domain.ProductStatusProduction
 				v.SortOrder = nextSort
 				v.Created = now
@@ -1016,6 +1203,172 @@ func (d *DB) ExtractProductsFromOrders() (createdProducts int, createdVariants i
 		return nil
 	})
 	return createdProducts, createdVariants, boundItems, err
+}
+
+// MergeProducts losslessly merges sourceID into targetID (variants, images, attachments, card links, and order items).
+func (d *DB) MergeProducts(sourceID, targetID string) error {
+	sourceID = strings.TrimSpace(sourceID)
+	targetID = strings.TrimSpace(targetID)
+	if sourceID == "" || targetID == "" {
+		return domain.Err("请选择要合并的源产品和目标产品。")
+	}
+	if sourceID == targetID {
+		return domain.Err("不能将产品合并到自身。")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.inTx(true, func() error {
+		var srcMaterial, srcPacking, srcNotes, srcCategory, srcTags string
+		if err := d.queryRow(`SELECT material, packing_info, notes, category, tags_json FROM products WHERE id=?`, sourceID).
+			Scan(&srcMaterial, &srcPacking, &srcNotes, &srcCategory, &srcTags); err != nil {
+			return domain.Err("源产品不存在。")
+		}
+		var dstMaterial, dstPacking, dstNotes, dstCategory, dstTags string
+		if err := d.queryRow(`SELECT material, packing_info, notes, category, tags_json FROM products WHERE id=?`, targetID).
+			Scan(&dstMaterial, &dstPacking, &dstNotes, &dstCategory, &dstTags); err != nil {
+			return domain.Err("目标产品不存在。")
+		}
+
+		// 1. Move or merge variants (deduplicate by SKU if both share same non-empty SKU)
+		type varRow struct{ id, name, sku string }
+		vRows, err := d.query(`SELECT id, name, sku FROM product_variants WHERE product_id=? ORDER BY sort_order, created_at`, sourceID)
+		if err != nil {
+			return domain.Err(err.Error())
+		}
+		var srcVars []varRow
+		for vRows.Next() {
+			var vr varRow
+			if err := vRows.Scan(&vr.id, &vr.name, &vr.sku); err != nil {
+				vRows.Close()
+				return domain.Err(err.Error())
+			}
+			srcVars = append(srcVars, vr)
+		}
+		vRows.Close()
+
+		var maxSort sql.NullInt64
+		_ = d.queryRow(`SELECT MAX(sort_order) FROM product_variants WHERE product_id=?`, targetID).Scan(&maxSort)
+		nextSort := 0
+		if maxSort.Valid {
+			nextSort = int(maxSort.Int64) + 1
+		}
+
+		for _, sv := range srcVars {
+			var matchTargetVID string
+			if strings.TrimSpace(sv.sku) != "" {
+				_ = d.queryRow(`SELECT id FROM product_variants WHERE product_id=? AND lower(trim(sku))=lower(?) LIMIT 1`, targetID, strings.TrimSpace(sv.sku)).Scan(&matchTargetVID)
+			}
+			if matchTargetVID != "" {
+				// Merge into existing target variant
+				if _, err := d.exec(`UPDATE production_order_items SET product_id=?, variant_id=? WHERE variant_id=?`, targetID, matchTargetVID, sv.id); err != nil {
+					return domain.Err(err.Error())
+				}
+				if _, err := d.exec(`UPDATE product_images SET product_id=?, variant_id=?, is_cover=0 WHERE variant_id=?`, targetID, matchTargetVID, sv.id); err != nil {
+					return domain.Err(err.Error())
+				}
+				if _, err := d.exec(`UPDATE product_card_links SET variant_id=? WHERE variant_id=?`, matchTargetVID, sv.id); err != nil {
+					return domain.Err(err.Error())
+				}
+				if _, err := d.exec(`DELETE FROM product_variants WHERE id=?`, sv.id); err != nil {
+					return domain.Err(err.Error())
+				}
+			} else {
+				if _, err := d.exec(`UPDATE product_variants SET product_id=?, sort_order=? WHERE id=?`, targetID, nextSort, sv.id); err != nil {
+					return domain.Err(err.Error())
+				}
+				nextSort++
+			}
+		}
+
+		// 2. Move remaining images (series-level & moved variants)
+		var targetHasSeriesCover int
+		_ = d.queryRow(`SELECT COUNT(*) FROM product_images WHERE product_id=? AND variant_id IS NULL AND is_cover=1`, targetID).Scan(&targetHasSeriesCover)
+		if targetHasSeriesCover > 0 {
+			if _, err := d.exec(`UPDATE product_images SET is_cover=0 WHERE product_id=? AND variant_id IS NULL`, sourceID); err != nil {
+				return domain.Err(err.Error())
+			}
+		}
+		if _, err := d.exec(`UPDATE product_images SET product_id=? WHERE product_id=?`, targetID, sourceID); err != nil {
+			return domain.Err(err.Error())
+		}
+
+		// 3. Move attachments without duplicating original_path
+		if _, err := d.exec(`UPDATE product_attachments SET product_id=? WHERE product_id=? AND original_path NOT IN (SELECT original_path FROM product_attachments WHERE product_id=?)`,
+			targetID, sourceID, targetID); err != nil {
+			return domain.Err(err.Error())
+		}
+
+		// 4. Move card links without duplicating (targetID, card_id)
+		if _, err := d.exec(`DELETE FROM product_card_links WHERE product_id=? AND card_id IN (SELECT card_id FROM product_card_links WHERE product_id=?)`, sourceID, targetID); err != nil {
+			return domain.Err(err.Error())
+		}
+		if _, err := d.exec(`UPDATE product_card_links SET product_id=? WHERE product_id=?`, targetID, sourceID); err != nil {
+			return domain.Err(err.Error())
+		}
+
+		// 5. Move all remaining order item links
+		orderRows, _ := d.query(`SELECT DISTINCT order_id FROM production_order_items WHERE product_id=?`, sourceID)
+		var touchedOrders []string
+		if orderRows != nil {
+			for orderRows.Next() {
+				var oid string
+				if orderRows.Scan(&oid) == nil {
+					touchedOrders = append(touchedOrders, oid)
+				}
+			}
+			orderRows.Close()
+		}
+		if _, err := d.exec(`UPDATE production_order_items SET product_id=? WHERE product_id=?`, targetID, sourceID); err != nil {
+			return domain.Err(err.Error())
+		}
+
+		// 6. Backfill empty target metadata & merge tags
+		if strings.TrimSpace(dstCategory) == "" {
+			dstCategory = srcCategory
+		}
+		if strings.TrimSpace(dstMaterial) == "" {
+			dstMaterial = srcMaterial
+		}
+		if strings.TrimSpace(dstPacking) == "" {
+			dstPacking = srcPacking
+		}
+		if strings.TrimSpace(dstNotes) == "" {
+			dstNotes = srcNotes
+		} else if strings.TrimSpace(srcNotes) != "" && !strings.Contains(dstNotes, strings.TrimSpace(srcNotes)) {
+			dstNotes = strings.TrimSpace(dstNotes) + "\n" + strings.TrimSpace(srcNotes)
+		}
+		var t1, t2 []string
+		_ = json.Unmarshal([]byte(dstTags), &t1)
+		_ = json.Unmarshal([]byte(srcTags), &t2)
+		seenTags := make(map[string]struct{}, len(t1))
+		mergedTags := make([]string, 0, len(t1)+len(t2))
+		for _, t := range append(t1, t2...) {
+			k := strings.ToLower(strings.TrimSpace(t))
+			if k == "" {
+				continue
+			}
+			if _, ok := seenTags[k]; !ok {
+				seenTags[k] = struct{}{}
+				mergedTags = append(mergedTags, strings.TrimSpace(t))
+			}
+		}
+		mergedTagsRaw, _ := json.Marshal(mergedTags)
+		if _, err := d.exec(`UPDATE products SET category=?, material=?, packing_info=?, notes=?, tags_json=?, updated_at=max(?,updated_at+0.001) WHERE id=?`,
+			dstCategory, dstMaterial, dstPacking, dstNotes, string(mergedTagsRaw), toUnixFloat(time.Now()), targetID); err != nil {
+			return domain.Err(err.Error())
+		}
+
+		// 7. Delete source product
+		if _, err := d.exec(`DELETE FROM products WHERE id=?`, sourceID); err != nil {
+			return domain.Err(err.Error())
+		}
+		for _, oid := range touchedOrders {
+			if err := d.touchOrderLocked(oid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (d *DB) cleanProductsLibraryNamesLocked(name, column string) error {

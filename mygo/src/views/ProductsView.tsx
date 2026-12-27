@@ -11,6 +11,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  GitMerge,
   ImagePlus,
   Layers,
   LayoutGrid,
@@ -48,6 +49,7 @@ import { FileDropzone, IMAGE_ACCEPT } from "../components/FileDropzone";
 import { SortableList, SortableRow } from "../components/SortableList";
 import { useSortableTable } from "../components/SortableTable";
 import {
+  MergeProductModal,
   ProductImageLightbox,
   ProductSeriesModal,
   ProductThumbnail,
@@ -871,6 +873,7 @@ function ProductDetailDrawer({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [editingCaption, setEditingCaption] = useState<{ id: string; text: string } | null>(null);
   const [newSampleModalOpen, setNewSampleModalOpen] = useState(false);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
 
   // Sync drawer state when navigating to a different product/variant via store.openProduct
   useEffect(() => {
@@ -892,7 +895,11 @@ function ProductDetailDrawer({
   }, [selectedVariantID, selectedVariant]);
 
   const modalBlockingEscape =
-    variantModal.open || lightboxIndex !== null || newSampleModalOpen || Boolean(store.editorCard);
+    variantModal.open ||
+    lightboxIndex !== null ||
+    newSampleModalOpen ||
+    mergeModalOpen ||
+    Boolean(store.editorCard);
   useOverlayEscape(!modalBlockingEscape, onClose);
 
   const gallery = useMemo(
@@ -1073,6 +1080,16 @@ function ProductDetailDrawer({
             >
               {(close) => (
                 <>
+                  {!product.archived && store.activeProducts.length > 1 && (
+                    <PanelRow
+                      title="合并到其他产品…"
+                      icon={<GitMerge className="h-3.5 w-3.5" />}
+                      onClick={() => {
+                        close();
+                        setMergeModalOpen(true);
+                      }}
+                    />
+                  )}
                   <PanelRow
                     title={product.archived ? "取消归档" : "归档产品系列"}
                     icon={
@@ -1955,6 +1972,10 @@ function ProductDetailDrawer({
           defaultVariantID={selectedVariant?.id}
           onClose={() => setNewSampleModalOpen(false)}
         />
+      )}
+
+      {mergeModalOpen && (
+        <MergeProductModal source={product} onClose={() => setMergeModalOpen(false)} />
       )}
     </>
   );
