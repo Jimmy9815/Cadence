@@ -14,6 +14,7 @@ import {
   Download,
   Link2,
   MoreHorizontal,
+  Package,
   Pencil,
   Plus,
   Search,
@@ -21,10 +22,16 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type { Card, OrderItem, ProductionOrder } from "../api/client";
+import type { Card, OrderItem, Product, ProductVariant, ProductionOrder } from "../api/client";
 import { useStore } from "../state/store";
 import { BoardDropdown, PanelRow } from "../components/BoardDropdown";
 import { Badge, BoardButton, DueBadge, OrderRing } from "../components/Controls";
+import {
+  ProductQuickPreviewModal,
+  ProductThumbnail,
+  PromoteIntoProductModal,
+} from "../components/ProductComponents";
+import { getProductCoverImage, getVariantCoverImage } from "../utils/productHelpers";
 import {
   formatISODay,
   formatQty,
@@ -46,7 +53,7 @@ import {
 } from "../utils/format";
 
 const detailGrid =
-  "grid min-w-[720px] grid-cols-[minmax(116px,1.2fr)_minmax(88px,1fr)_116px_64px_minmax(124px,1.2fr)_128px] items-center gap-2.5 px-4";
+  "grid min-w-[740px] grid-cols-[minmax(160px,1.45fr)_minmax(88px,1fr)_116px_64px_minmax(120px,1.15fr)_128px] items-center gap-2.5 px-4";
 
 export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: number }) {
   const store = useStore();
@@ -61,6 +68,16 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
   const [submittedID, setSubmittedID] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [headerPinned, setHeaderPinned] = useState(false);
+  const [quickPreview, setQuickPreview] = useState<{
+    product: Product;
+    variant?: ProductVariant;
+  } | null>(null);
+  const [bindingItem, setBindingItem] = useState<OrderItem | null>(null);
+
+  const productMap = useMemo(
+    () => new Map((store.data.products ?? []).map((p) => [p.id, p])),
+    [store.data.products]
+  );
 
   const lastSearchFocusTickRef = useRef(searchFocusTick);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -498,22 +515,79 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                   const stock = itemStock(item);
                   const isEditing = !shipping && editingItemID === item.id;
                   const ratio = completed ? 1 : hasPositiveQty(qty) ? qty / item.ordered : 0;
+                  const linkedProduct = item.productID ? productMap.get(item.productID) : undefined;
+                  const linkedVariant =
+                    linkedProduct && item.variantID
+                      ? linkedProduct.variants.find((v) => v.id === item.variantID)
+                      : undefined;
+                  const itemCover = linkedProduct
+                    ? linkedVariant
+                      ? getVariantCoverImage(linkedProduct, linkedVariant.id) ??
+                        getProductCoverImage(linkedProduct)
+                      : getProductCoverImage(linkedProduct)
+                    : undefined;
 
                   return (
                     <div
                       key={item.id}
-                      className={`min-w-[720px] ${idx > 0 ? "border-t border-[var(--hairline)]" : ""}`}
+                      className={`min-w-[740px] ${idx > 0 ? "border-t border-[var(--hairline)]" : ""}`}
                     >
-                      <div className={`${detailGrid} h-[54px] hover:bg-black/[0.022] dark:hover:bg-white/[0.025] transition-colors`}>
-                        {/* Model / Code */}
-                        <button
-                          type="button"
-                          onClick={() => store.setOrderDialog({ kind: "item", order, item })}
-                          title={`点击编辑明细 · ${itemTitle(item)}`}
-                          className="min-w-0 text-left cursor-pointer"
-                        >
-                          <OrderModelCell item={item} muted={completed} />
-                        </button>
+                      <div className={`${detailGrid} h-[56px] hover:bg-black/[0.022] dark:hover:bg-white/[0.025] transition-colors`}>
+                        {/* Product Thumbnail + Model / Code */}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {linkedProduct ? (
+                            <BoardTooltip
+                              content={`查看大图与工艺：${linkedProduct.name}${
+                                linkedVariant ? ` · ${linkedVariant.name}` : ""
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQuickPreview({
+                                    product: linkedProduct,
+                                    variant: linkedVariant,
+                                  })
+                                }
+                                className="relative shrink-0 cursor-zoom-in group"
+                              >
+                                <ProductThumbnail
+                                  image={itemCover}
+                                  colorHex={
+                                    linkedVariant?.colorHex ?? linkedProduct.variants[0]?.colorHex
+                                  }
+                                  name={linkedProduct.name}
+                                  className="w-9 h-7 rounded-[6px] group-hover:ring-2 group-hover:ring-[var(--accent)] transition-all"
+                                />
+                                {linkedVariant && (
+                                  <span
+                                    className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[var(--bg-surface)]"
+                                    style={{ background: linkedVariant.colorHex }}
+                                  />
+                                )}
+                              </button>
+                            </BoardTooltip>
+                          ) : (
+                            <BoardTooltip content="未关联产品库 · 点击关联或入库">
+                              <button
+                                type="button"
+                                onClick={() => setBindingItem(item)}
+                                aria-label="关联产品库"
+                                className="w-9 h-7 rounded-[6px] border border-dashed border-[var(--hairline-strong)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center text-[var(--text-tertiary)] shrink-0 cursor-pointer transition-colors"
+                              >
+                                <Package className="h-3.5 w-3.5" />
+                              </button>
+                            </BoardTooltip>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => store.setOrderDialog({ kind: "item", order, item })}
+                            title={`点击编辑明细 · ${itemTitle(item)}`}
+                            className="min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <OrderModelCell item={item} muted={completed} />
+                          </button>
+                        </div>
 
                         {/* Spec / Size */}
                         <div className="min-w-0">
@@ -617,6 +691,21 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
           </div>
         </div>
       </div>
+
+      {quickPreview && (
+        <ProductQuickPreviewModal
+          product={quickPreview.product}
+          variant={quickPreview.variant}
+          onClose={() => setQuickPreview(null)}
+        />
+      )}
+
+      {bindingItem && (
+        <PromoteIntoProductModal
+          source={{ kind: "orderItem", order, item: bindingItem }}
+          onClose={() => setBindingItem(null)}
+        />
+      )}
     </div>
   );
 }

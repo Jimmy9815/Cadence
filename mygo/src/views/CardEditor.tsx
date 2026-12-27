@@ -19,6 +19,7 @@ import {
   Link2,
   ListChecks,
   MinusCircle,
+  Package,
   Paperclip,
   Plus,
   Search,
@@ -35,6 +36,16 @@ import { BoardDatePicker } from "../components/BoardDatePicker";
 import { NamePicker } from "../components/NamePicker";
 import { TagPicker } from "../components/TagPicker";
 import { Badge, BoardButton, BoardCheckbox, DueBadge, LimitWarning } from "../components/Controls";
+import {
+  ProductPickerDropdown,
+  ProductThumbnail,
+  PromoteIntoProductModal,
+} from "../components/ProductComponents";
+import {
+  getCardLinkedProducts,
+  getProductCoverImage,
+  getVariantCoverImage,
+} from "../utils/productHelpers";
 import {
   cardMatchesQuery,
   ClientBrandDirectory,
@@ -72,6 +83,26 @@ export function CardEditor({
   const [problem, setProblem] = useState<string | null>(null);
   const [previewCard, setPreviewCard] = useState<Card | null>(null);
   const [saving, setSaving] = useState(false);
+  const [promoteOpen, setPromoteOpen] = useState(false);
+  const [pendingProductLinks, setPendingProductLinks] = useState<
+    { productID: string; variantID?: string }[]
+  >([]);
+
+  const persistedProductLinks = useMemo(
+    () => getCardLinkedProducts(store.data.products ?? [], card.id),
+    [store.data.products, card.id]
+  );
+  const displayProductLinks = useMemo(() => {
+    if (!isNew) return persistedProductLinks;
+    const out: { product: NonNullable<typeof store.data.products>[number]; variant?: NonNullable<typeof store.data.products>[number]["variants"][number] }[] = [];
+    for (const pl of pendingProductLinks) {
+      const prod = (store.data.products ?? []).find((p) => p.id === pl.productID);
+      if (!prod) continue;
+      const variant = pl.variantID ? prod.variants.find((v) => v.id === pl.variantID) : undefined;
+      out.push({ product: prod, variant });
+    }
+    return out;
+  }, [isNew, persistedProductLinks, pendingProductLinks, store.data.products]);
 
   const boardStages = useMemo(
     () =>
@@ -142,6 +173,11 @@ export function CardEditor({
         draft.files = draft.files.map((file) => ({ ...file, id: newUUID() }));
       }
       const ok = await store.saveCardDraft(draft, isNew || saveAsNew, false);
+      if (ok && (isNew || saveAsNew) && pendingProductLinks.length > 0) {
+        for (const pl of pendingProductLinks) {
+          await store.linkProductCard(pl.productID, pl.variantID, draft.id, false);
+        }
+      }
       if (ok && closeAfter) {
         onDismiss();
       }
@@ -497,6 +533,126 @@ export function CardEditor({
 
           <div className="h-[1px] bg-[var(--hairline)]" />
 
+          {/* Linked Products / Colorways */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Package className="h-4 w-4 text-[var(--text-secondary)]" />
+                <span className="text-[13.5px] font-semibold">关联产品 / 配色</span>
+                {displayProductLinks.length > 0 && (
+                  <Badge tone="blue">{displayProductLinks.length}</Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {!deleted && (
+                  <BoardButton
+                    size="xs"
+                    onClick={async () => {
+                      if (isNew) {
+                        const ok = await doSave(false);
+                        if (!ok) return;
+                      }
+                      setPromoteOpen(true);
+                    }}
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>归入产品库</span>
+                  </BoardButton>
+                )}
+                <ProductPickerDropdown
+                  trigger={
+                    <BoardButton size="xs">
+                      <Link2 className="h-3 w-3" />
+                      <span>关联已有产品</span>
+                    </BoardButton>
+                  }
+                  onSelect={(product, variant) => {
+                    if (isNew) {
+                      setPendingProductLinks((prev) => [
+                        ...prev.filter((x) => x.productID !== product.id),
+                        { productID: product.id, variantID: variant?.id },
+                      ]);
+                    } else {
+                      void store
+                        .linkProductCard(product.id, variant?.id, card.id, false)
+                        .then((ok) => {
+                          if (ok) {
+                            store.showNotice(
+                              `已关联「${product.name}${variant ? ` · ${variant.name}` : ""}」`
+                            );
+                          }
+                        });
+                    }
+                  }}
+                />
+              </div>
+            </div>
+
+            {displayProductLinks.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                {displayProductLinks.map(({ product, variant }) => {
+                  const cover = variant
+                    ? getVariantCoverImage(product, variant.id) ?? getProductCoverImage(product)
+                    : getProductCoverImage(product);
+                  return (
+                    <div
+                      key={`${product.id}-${variant?.id ?? "all"}`}
+                      className="flex items-center gap-2.5 rounded-[9px] bg-[var(--bg-surface-subtle)] px-2.5 py-1.5 text-[12.5px]"
+                    >
+                      <ProductThumbnail
+                        image={cover}
+                        colorHex={variant?.colorHex ?? product.variants[0]?.colorHex}
+                        name={product.name}
+                        className="w-9 h-7 rounded-[6px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDismiss();
+                          store.openProduct(product.id, variant?.id, "samples");
+                        }}
+                        className="min-w-0 flex-1 text-left cursor-pointer hover:text-[var(--accent)] transition-colors"
+                      >
+                        <div className="font-semibold truncate">{product.name}</div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                          {variant ? (
+                            <>
+                              <span
+                                className="h-2 w-2 rounded-full border border-black/20 shrink-0"
+                                style={{ background: variant.colorHex }}
+                              />
+                              <span>{variant.name}</span>
+                              {variant.sku && <span className="font-mono">· {variant.sku}</span>}
+                            </>
+                          ) : (
+                            <span>整系列通用</span>
+                          )}
+                        </div>
+                      </button>
+                      <BoardTooltip content="解除关联">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isNew) {
+                              setPendingProductLinks((prev) =>
+                                prev.filter((x) => x.productID !== product.id)
+                              );
+                            } else {
+                              void store.linkProductCard(product.id, undefined, card.id, true);
+                            }
+                          }}
+                          className="p-1 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                        </button>
+                      </BoardTooltip>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {/* Cross-board Card Links */}
           <CardLinksSection
             sourceID={card.id}
@@ -725,6 +881,13 @@ export function CardEditor({
             setPreviewCard(null);
             store.openCard(target);
           }}
+        />
+      )}
+
+      {promoteOpen && (
+        <PromoteIntoProductModal
+          source={{ kind: "card", card: store.data.cards.find((c) => c.id === card.id) ?? card }}
+          onClose={() => setPromoteOpen(false)}
         />
       )}
     </>

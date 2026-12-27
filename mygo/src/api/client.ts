@@ -10,6 +10,7 @@ import {
   type AIParseShipmentSheetsRequest,
   type AIParseShipmentTextRequest,
   type AIParseShipmentTextResponse,
+  type BindOrderItemProductRequest,
   type Board,
   type CommitImportedOrdersRequest,
   type CommitImportedOrdersResponse,
@@ -18,9 +19,11 @@ import {
   type DesktopInfo,
   type DetectMappingRequest,
   type ExtractImageTextRequest,
+  type ExtractProductsResponse,
   type ImageOCRResult,
   type ImportShipmentsRequest,
   type LinkCardRequest,
+  type LinkProductCardRequest,
   type MoveCardRequest,
   type OrderMapping,
   type OrderParseBatch,
@@ -35,13 +38,24 @@ import {
   type PreviewResult,
   type ProduceBatchRequest,
   type ProduceRequest,
+  type Product,
+  type ProductCardLink,
+  type ProductImage,
+  type ProductImagePayload,
+  type ProductStatus,
+  type ProductVariant,
   type ProductionOrder,
   type RemoteConfig,
+  type ReorderProductVariantsRequest,
   type ResolvedKey,
   type RestoreBackupRequest,
   type SaveCardRequest,
   type SaveOrderItemRequest,
   type SaveOrderRequest,
+  type SaveProductRequest,
+  type SaveProductResponse,
+  type SaveProductVariantRequest,
+  type SaveProductVariantResponse,
   type ShipStockRequest,
   type ShipmentParseBatch,
   type Snapshot,
@@ -49,7 +63,10 @@ import {
   type Stage,
   type UndoShipmentRequest,
   type UpdateCheckResult,
+  type UpdateProductImageRequest,
   type UpdateProgressPayload,
+  type UploadProductImageRequest,
+  type UploadProductImageResponse,
 } from "../mygo";
 
 export type {
@@ -61,6 +78,7 @@ export type {
   AIParseShipmentTextRequest,
   AIParseShipmentTextResponse,
   Attachment,
+  BindOrderItemProductRequest,
   Board,
   BoardKind,
   Card,
@@ -75,11 +93,13 @@ export type {
   DesktopInfo,
   DetectMappingRequest,
   ExtractImageTextRequest,
+  ExtractProductsResponse,
   ImageOCRResult,
   ImportSheet,
   ImportShipmentsRequest,
   ImportTemplate,
   LinkCardRequest,
+  LinkProductCardRequest,
   MoveCardRequest,
   OrderImportMode,
   OrderItem,
@@ -99,14 +119,25 @@ export type {
   Priority,
   ProduceBatchRequest,
   ProduceRequest,
+  Product,
+  ProductCardLink,
+  ProductImage,
+  ProductImagePayload,
+  ProductStatus,
+  ProductVariant,
   ProductionLog,
   ProductionOrder,
   RemoteConfig,
+  ReorderProductVariantsRequest,
   ResolvedKey,
   RestoreBackupRequest,
   SaveCardRequest,
   SaveOrderItemRequest,
   SaveOrderRequest,
+  SaveProductRequest,
+  SaveProductResponse,
+  SaveProductVariantRequest,
+  SaveProductVariantResponse,
   ShipStockRequest,
   ShipmentAllocation,
   ShipmentBatch,
@@ -117,7 +148,10 @@ export type {
   Stage,
   UndoShipmentRequest,
   UpdateCheckResult,
+  UpdateProductImageRequest,
   UpdateProgressPayload,
+  UploadProductImageRequest,
+  UploadProductImageResponse,
 } from "../mygo";
 
 const REMOTE_URL_KEY = "cadence.remoteServerURL";
@@ -590,6 +624,56 @@ export const cadenceAPI = {
     return MyGoCadence.exportBackupJSON();
   },
 
+  // Products Library
+  saveProduct: (req: SaveProductRequest): Promise<SaveProductResponse> =>
+    useHTTP() ? httpReq("POST", "/api/v1/products/save", req) : MyGoCadence.saveProduct(req),
+
+  archiveProduct: (productID: string, archived: boolean): Promise<Snapshot> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/archive", { productID, archived })
+      : MyGoCadence.archiveProduct(productID, archived),
+
+  deleteProduct: (productID: string): Promise<Snapshot> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/delete", { productID })
+      : MyGoCadence.deleteProduct(productID),
+
+  saveProductVariant: (req: SaveProductVariantRequest): Promise<SaveProductVariantResponse> =>
+    useHTTP() ? httpReq("POST", "/api/v1/products/variant", req) : MyGoCadence.saveProductVariant(req),
+
+  reorderProductVariants: (req: ReorderProductVariantsRequest): Promise<Snapshot> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/variants/reorder", req)
+      : MyGoCadence.reorderProductVariants(req),
+
+  uploadProductImage: (req: UploadProductImageRequest): Promise<UploadProductImageResponse> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/images/upload", req)
+      : MyGoCadence.uploadProductImage(req),
+
+  updateProductImage: (req: UpdateProductImageRequest): Promise<Snapshot> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/images/update", req)
+      : MyGoCadence.updateProductImage(req),
+
+  getProductImage: (imageID: string): Promise<ProductImagePayload> =>
+    useHTTP()
+      ? httpReq("GET", `/api/v1/products/images/${encodeURIComponent(imageID)}`)
+      : MyGoCadence.getProductImage(imageID),
+
+  linkProductCard: (req: LinkProductCardRequest): Promise<Snapshot> =>
+    useHTTP() ? httpReq("POST", "/api/v1/products/link-card", req) : MyGoCadence.linkProductCard(req),
+
+  bindOrderItemProduct: (req: BindOrderItemProductRequest): Promise<Snapshot> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/bind-order-item", req)
+      : MyGoCadence.bindOrderItemProduct(req),
+
+  extractProductsFromOrders: (): Promise<ExtractProductsResponse> =>
+    useHTTP()
+      ? httpReq("POST", "/api/v1/products/extract-from-orders")
+      : MyGoCadence.extractProductsFromOrders(),
+
   restoreBackupJSON: (req: RestoreBackupRequest): Promise<Snapshot> =>
     useHTTP() ? httpReq("POST", "/api/v1/backup/restore", req) : MyGoCadence.restoreBackupJSON(req),
 
@@ -726,6 +810,42 @@ export const desktopAPI = {
         } catch {
           done(null);
         }
+      };
+      input.click();
+    });
+  },
+
+  pickImages: async (): Promise<PickedImage[]> => {
+    if (isMyGoRuntime()) {
+      return MyGoDesktop.pickImages();
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val: PickedImage[]) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const input = document.createElement("input");
+      input.type = "file";
+      input.multiple = true;
+      input.accept = "image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp,.heic";
+      input.oncancel = () => done([]);
+      input.onchange = async () => {
+        const list = Array.from(input.files ?? []);
+        if (!list.length) {
+          done([]);
+          return;
+        }
+        const out: PickedImage[] = [];
+        for (const f of list) {
+          try {
+            out.push({ fileName: f.name, contentBase64: await fileToBase64(f) });
+          } catch {
+            // skip unreadable file
+          }
+        }
+        done(out);
       };
       input.click();
     });

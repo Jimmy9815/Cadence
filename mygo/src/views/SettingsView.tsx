@@ -341,6 +341,8 @@ export function SettingsView() {
                         title={
                           store.preferences.defaultSection === "orders"
                             ? "订单管理"
+                            : store.preferences.defaultSection === "products"
+                            ? "产品库"
                             : store.preferences.defaultSection === "boards"
                             ? "进度管理"
                             : "首页"
@@ -353,11 +355,20 @@ export function SettingsView() {
                         <PanelRow
                           title="首页"
                           selected={
+                            store.preferences.defaultSection !== "products" &&
                             store.preferences.defaultSection !== "boards" &&
                             store.preferences.defaultSection !== "orders"
                           }
                           onClick={() => {
                             void store.updatePreferences({ defaultSection: "home" });
+                            close();
+                          }}
+                        />
+                        <PanelRow
+                          title="产品库"
+                          selected={store.preferences.defaultSection === "products"}
+                          onClick={() => {
+                            void store.updatePreferences({ defaultSection: "products" });
                             close();
                           }}
                         />

@@ -30,7 +30,7 @@ describe("homeMetrics", () => {
     }));
     const order = makeOrder({ due: "2026-12-15", items: [item] });
     const now = new Date(2026, 11, 20);
-    const snapshot = { boards: [], cards: [], stages: [], templates: [], batches: [], orders: [order] };
+    const snapshot: Snapshot = { boards: [], cards: [], stages: [], templates: [], batches: [], orders: [order], products: [] };
     const data = computeHomeData(snapshot, 7, now);
     expect(effectiveOrderDue(order, now)).toBeNull();
     expect(data.attention.length).toBe(0);
@@ -114,6 +114,7 @@ describe("homeMetrics", () => {
           ],
         }),
       ],
+      products: [],
     };
 
     const data = computeHomeData(snap, 7, now);
@@ -165,6 +166,7 @@ describe("homeMetrics", () => {
       templates: [],
       batches: [],
       orders: [order],
+      products: [],
     };
     const data = computeHomeData(snap, 7, now);
     expect(data.kpis.overdueCount).toBe(0);
@@ -205,6 +207,7 @@ describe("homeMetrics", () => {
       templates: [],
       batches: [],
       orders: [order],
+      products: [],
     };
     const data = computeHomeData(snap, 7, now);
     expect(data.kpis.overdueCount).toBe(0);
@@ -241,6 +244,7 @@ describe("homeMetrics", () => {
       templates: [],
       batches: [],
       orders: [pendingOrder],
+      products: [],
     };
     const pendingData = computeHomeData(pendingSnap, 7, now);
     expect(pendingData.kpis.overdueCount).toBe(1);
@@ -278,6 +282,7 @@ describe("homeMetrics", () => {
       templates: [],
       batches: [],
       orders: [shippedOrder],
+      products: [],
     };
     expect(computeHomeData(shippedSnap, 7, now).kpis.overdueCount).toBe(0);
   });

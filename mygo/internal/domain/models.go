@@ -349,6 +349,8 @@ type OrderItem struct {
 	Due         *time.Time           `json:"due,omitempty"`
 	Notes       string               `json:"notes"`
 	Produced    float64              `json:"produced"`
+	ProductID   *string              `json:"productID,omitempty"`
+	VariantID   *string              `json:"variantID,omitempty"`
 	Logs        []ProductionLog      `json:"logs"`
 	Allocations []ShipmentAllocation `json:"allocations"`
 }
@@ -560,6 +562,7 @@ type Snapshot struct {
 	Orders         []ProductionOrder `json:"orders"`
 	Batches        []ShipmentBatch   `json:"batches"`
 	Templates      []ImportTemplate  `json:"templates"`
+	Products       []Product         `json:"products"`
 }
 
 func (s *Snapshot) EnsureSlices() {
@@ -586,6 +589,12 @@ func (s *Snapshot) EnsureSlices() {
 	}
 	if s.Templates == nil {
 		s.Templates = []ImportTemplate{}
+	}
+	if s.Products == nil {
+		s.Products = []Product{}
+	}
+	for i := range s.Products {
+		s.Products[i].EnsureSlices()
 	}
 }
 
@@ -766,6 +775,9 @@ func (s Snapshot) ValidateBackup() error {
 				return Err("关联卡片不存在或指向自身。")
 			}
 		}
+	}
+	if err := s.validateProductsBackup(cardSet); err != nil {
+		return err
 	}
 	return nil
 }

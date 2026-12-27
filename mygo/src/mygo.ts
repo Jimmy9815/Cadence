@@ -58,6 +58,13 @@ export interface Attachment {
   created: string;
 }
 
+export interface BindOrderItemProductRequest {
+  orderID: string;
+  itemID: string;
+  productID?: string;
+  variantID?: string;
+}
+
 export interface Board {
   id: string;
   name: string;
@@ -157,6 +164,13 @@ export interface ExtractImageTextRequest {
   contentBase64: string;
 }
 
+export interface ExtractProductsResponse {
+  snapshot: Snapshot;
+  createdProducts: number;
+  createdVariants: number;
+  boundItems: number;
+}
+
 export interface ImageOCRResult {
   text: string;
   engine: string;
@@ -193,6 +207,13 @@ export interface LinkCardRequest {
   remove: boolean;
 }
 
+export interface LinkProductCardRequest {
+  productID: string;
+  variantID?: string;
+  cardID: string;
+  remove: boolean;
+}
+
 export interface MoveCardRequest {
   card: Card;
   stageID?: string;
@@ -218,6 +239,8 @@ export interface OrderItem {
   due?: string;
   notes: string;
   produced: number;
+  productID?: string;
+  variantID?: string;
   logs: ProductionLog[];
   allocations: ShipmentAllocation[];
 }
@@ -352,6 +375,73 @@ export interface ProduceRequest {
   quantities: Record<string, number>;
 }
 
+export interface Product {
+  id: string;
+  name: string;
+  modelPrefix: string;
+  client: string;
+  brand: string;
+  category: string;
+  unit: string;
+  material: string;
+  packingInfo: string;
+  tags: string[];
+  notes: string;
+  archived: boolean;
+  created: string;
+  updated: string;
+  variants: ProductVariant[];
+  images: ProductImage[];
+  files: Attachment[];
+  cardLinks: ProductCardLink[];
+}
+
+export interface ProductCardLink {
+  id: string;
+  productID: string;
+  variantID?: string;
+  cardID: string;
+  created: string;
+}
+
+export interface ProductImage {
+  id: string;
+  productID: string;
+  variantID?: string;
+  fileName: string;
+  mimeType: string;
+  caption: string;
+  isCover: boolean;
+  sortOrder: number;
+  thumbDataURL?: string;
+  dataBase64?: string;
+  created: string;
+}
+
+export interface ProductImagePayload {
+  id: string;
+  mimeType: string;
+  dataURL: string;
+}
+
+export type ProductStatus = string;
+
+export interface ProductVariant {
+  id: string;
+  productID: string;
+  name: string;
+  colorHex: string;
+  colorCode: string;
+  sku: string;
+  sizeSpec: string;
+  status: ProductStatus;
+  refPrice: string;
+  notes: string;
+  sortOrder: number;
+  created: string;
+  updated: string;
+}
+
 export interface ProductionEntry {
   orderID: string;
   quantities: Record<string, number>;
@@ -390,6 +480,11 @@ export interface RemoteConfig {
   lastError?: string;
 }
 
+export interface ReorderProductVariantsRequest {
+  productID: string;
+  orderedIDs: string[];
+}
+
 export interface ResolvedKey {
   source: KeySource;
   masked: string;
@@ -417,6 +512,26 @@ export interface SaveOrderRequest {
   order: ProductionOrder;
   isNew: boolean;
   generate: boolean;
+}
+
+export interface SaveProductRequest {
+  product: Product;
+  isNew: boolean;
+}
+
+export interface SaveProductResponse {
+  snapshot: Snapshot;
+  product: Product;
+}
+
+export interface SaveProductVariantRequest {
+  variant: ProductVariant;
+  deleting: boolean;
+}
+
+export interface SaveProductVariantResponse {
+  snapshot: Snapshot;
+  variant: ProductVariant;
 }
 
 export interface ShipStockRequest {
@@ -478,6 +593,7 @@ export interface Snapshot {
   orders: ProductionOrder[];
   batches: ShipmentBatch[];
   templates: ImportTemplate[];
+  products: Product[];
 }
 
 export interface SnapshotResponse {
@@ -513,11 +629,34 @@ export interface UpdateCheckResult {
   message: string;
 }
 
+export interface UpdateProductImageRequest {
+  imageID: string;
+  caption?: string;
+  isCover?: boolean;
+  deleting: boolean;
+}
+
 /** UpdateProgressPayload is emitted over IPC while downloading a signed update. */
 export interface UpdateProgressPayload {
   downloaded: number;
   total: number;
   percent: number;
+}
+
+export interface UploadProductImageRequest {
+  productID: string;
+  variantID?: string;
+  fileName: string;
+  mimeType: string;
+  caption: string;
+  isCover: boolean;
+  thumbDataURL: string;
+  dataBase64: string;
+}
+
+export interface UploadProductImageResponse {
+  snapshot: Snapshot;
+  image: ProductImage;
 }
 
 // ---- Services ----
@@ -538,22 +677,28 @@ export const Cadence = {
   aiRetryOrderBatch: bind<[OrderParseBatch], OrderParseBatch>("Cadence.AIRetryOrderBatch", (batch: OrderParseBatch) => [batch]),
   aiRetryShipmentBatch: bind<[ShipmentParseBatch], ShipmentParseBatch>("Cadence.AIRetryShipmentBatch", (batch: ShipmentParseBatch) => [batch]),
   applyCardDraft: bind<[SaveCardRequest], Snapshot>("Cadence.ApplyCardDraft", (req: SaveCardRequest) => [req]),
+  archiveProduct: bind<[string, boolean], Snapshot>("Cadence.ArchiveProduct", (productID: string, archived: boolean) => [productID, archived]),
+  bindOrderItemProduct: bind<[BindOrderItemProductRequest], Snapshot>("Cadence.BindOrderItemProduct", (req: BindOrderItemProductRequest) => [req]),
   checkDuplicateShipment: bind<[string, string], string>("Cadence.CheckDuplicateShipment", (sourceHash: string, pastedText: string) => [sourceHash, pastedText]),
   commitImportedOrders: bind<[CommitImportedOrdersRequest], CommitImportedOrdersResponse>("Cadence.CommitImportedOrders", (req: CommitImportedOrdersRequest) => [req]),
   completeLinkedCards: bind<[string], CompleteLinkedCardsResponse>("Cadence.CompleteLinkedCards", (orderID: string) => [orderID]),
   computeTextHash: bind<[string], string>("Cadence.ComputeTextHash", (text: string) => [text]),
   createBoard: bind<[CreateBoardRequest], Board>("Cadence.CreateBoard", (req: CreateBoardRequest) => [req]),
   deleteOrder: bind<[ProductionOrder], Snapshot>("Cadence.DeleteOrder", (order: ProductionOrder) => [order]),
+  deleteProduct: bind<[string], Snapshot>("Cadence.DeleteProduct", (productID: string) => [productID]),
   detectMapping: bind<[DetectMappingRequest], OrderMapping>("Cadence.DetectMapping", (req: DetectMappingRequest) => [req]),
   exportBackupJSON: bind<[], string>("Cadence.ExportBackupJSON", () => []),
   extractImageText: bind<[ExtractImageTextRequest], ImageOCRResult>("Cadence.ExtractImageText", (req: ExtractImageTextRequest) => [req]),
+  extractProductsFromOrders: bind<[], ExtractProductsResponse>("Cadence.ExtractProductsFromOrders", () => []),
   generateCard: bind<[ProductionOrder], Snapshot>("Cadence.GenerateCard", (order: ProductionOrder) => [order]),
   getDataVersion: bind<[], number>("Cadence.GetDataVersion", () => []),
   getDeepSeekKeyStatus: bind<[], ResolvedKey>("Cadence.GetDeepSeekKeyStatus", () => []),
   getPreferences: bind<[], Preferences>("Cadence.GetPreferences", () => []),
+  getProductImage: bind<[string], ProductImagePayload>("Cadence.GetProductImage", (imageID: string) => [imageID]),
   getSnapshot: bind<[], SnapshotResponse>("Cadence.GetSnapshot", () => []),
   importShipments: bind<[ImportShipmentsRequest], Snapshot>("Cadence.ImportShipments", (req: ImportShipmentsRequest) => [req]),
   linkCard: bind<[LinkCardRequest], Snapshot>("Cadence.LinkCard", (req: LinkCardRequest) => [req]),
+  linkProductCard: bind<[LinkProductCardRequest], Snapshot>("Cadence.LinkProductCard", (req: LinkProductCardRequest) => [req]),
   parseLocalFile: bind<[string], ParsedFileResult>("Cadence.ParseLocalFile", (filePath: string) => [filePath]),
   parseUploadedFile: bind<[string, string], ParsedFileResult>("Cadence.ParseUploadedFile", (fileName: string, contentBase64: string) => [fileName, contentBase64]),
   previewLocalOrders: bind<[PreviewLocalOrdersRequest], PreviewResult>("Cadence.PreviewLocalOrders", (req: PreviewLocalOrdersRequest) => [req]),
@@ -566,11 +711,14 @@ export const Cadence = {
   removeStage: bind<[Stage], Snapshot>("Cadence.RemoveStage", (stage: Stage) => [stage]),
   removeTag: bind<[string], Snapshot>("Cadence.RemoveTag", (name: string) => [name]),
   renameBoard: bind<[string, string], Snapshot>("Cadence.RenameBoard", (boardID: string, name: string) => [boardID, name]),
+  reorderProductVariants: bind<[ReorderProductVariantsRequest], Snapshot>("Cadence.ReorderProductVariants", (req: ReorderProductVariantsRequest) => [req]),
   restoreBackupJSON: bind<[RestoreBackupRequest], Snapshot>("Cadence.RestoreBackupJSON", (req: RestoreBackupRequest) => [req]),
   saveDeepSeekKey: bind<[string], ResolvedKey>("Cadence.SaveDeepSeekKey", (key: string) => [key]),
   saveOrder: bind<[SaveOrderRequest], Snapshot>("Cadence.SaveOrder", (req: SaveOrderRequest) => [req]),
   saveOrderItem: bind<[SaveOrderItemRequest], Snapshot>("Cadence.SaveOrderItem", (req: SaveOrderItemRequest) => [req]),
   savePreferences: bind<[Preferences], Preferences>("Cadence.SavePreferences", (p: Preferences) => [p]),
+  saveProduct: bind<[SaveProductRequest], SaveProductResponse>("Cadence.SaveProduct", (req: SaveProductRequest) => [req]),
+  saveProductVariant: bind<[SaveProductVariantRequest], SaveProductVariantResponse>("Cadence.SaveProductVariant", (req: SaveProductVariantRequest) => [req]),
   saveStage: bind<[Stage], Snapshot>("Cadence.SaveStage", (stage: Stage) => [stage]),
   setArchiveDays: bind<[string, number], Snapshot>("Cadence.SetArchiveDays", (boardID: string, days: number) => [boardID, days]),
   setDefaultBoard: bind<[string], Snapshot>("Cadence.SetDefaultBoard", (boardID: string) => [boardID]),
@@ -579,6 +727,8 @@ export const Cadence = {
   undoProduction: bind<[string], Snapshot>("Cadence.UndoProduction", (logID: string) => [logID]),
   undoShipment: bind<[UndoShipmentRequest], Snapshot>("Cadence.UndoShipment", (req: UndoShipmentRequest) => [req]),
   updateCardQuick: bind<[MoveCardRequest], Snapshot>("Cadence.UpdateCardQuick", (req: MoveCardRequest) => [req]),
+  updateProductImage: bind<[UpdateProductImageRequest], Snapshot>("Cadence.UpdateProductImage", (req: UpdateProductImageRequest) => [req]),
+  uploadProductImage: bind<[UploadProductImageRequest], UploadProductImageResponse>("Cadence.UploadProductImage", (req: UploadProductImageRequest) => [req]),
 } as const;
 
 export const Desktop = {
@@ -596,6 +746,7 @@ export const Desktop = {
   pickAttachments: bind<[boolean], PickedAttachment[]>("Desktop.PickAttachments", (directories: boolean) => [directories]),
   pickBackupJSON: bind<[], string>("Desktop.PickBackupJSON", () => []),
   pickImage: bind<[], PickedImage>("Desktop.PickImage", () => []),
+  pickImages: bind<[], PickedImage[]>("Desktop.PickImages", () => []),
   pickSpreadsheet: bind<[], string>("Desktop.PickSpreadsheet", () => []),
   previewPath: bind<[string], void>("Desktop.PreviewPath", (path: string) => [path]),
   relaunchApp: bind<[], void>("Desktop.RelaunchApp", () => []),

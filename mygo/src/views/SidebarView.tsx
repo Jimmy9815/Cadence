@@ -10,6 +10,7 @@ import {
   Home,
   LayoutGrid,
   MoreHorizontal,
+  Package,
   PanelLeftClose,
   Pencil,
   Plus,
@@ -118,6 +119,21 @@ export function SidebarView({ visible }: { visible: boolean }) {
                   }`}
                 >
                   <AnimatedNumber value={homeAlertCount} />
+                </span>
+              ) : undefined
+            }
+          />
+
+          {/* 产品库 (Product Library) */}
+          <SidebarNavRow
+            icon={<Package className="h-[13.5px] w-[13.5px]" />}
+            title="产品库"
+            selected={!store.showingSettings && store.section === "products"}
+            onClick={() => store.setSection("products")}
+            badge={
+              store.activeProducts.length > 0 ? (
+                <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">
+                  <AnimatedNumber value={store.activeProducts.length} />
                 </span>
               ) : undefined
             }

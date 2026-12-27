@@ -41,6 +41,8 @@ import {
 import { BoardDialog } from "../components/BoardDialog";
 import { BoardButton, CardDueLabel, DialogInput } from "../components/Controls";
 import { GoldenWillow } from "../components/GoldenWillow";
+import { ProductThumbnail } from "../components/ProductComponents";
+import { getCardLinkedProducts, getProductCoverImage, getVariantCoverImage } from "../utils/productHelpers";
 import { useOverlayEscape } from "../utils/overlayStack";
 import {
   ARCHIVE_PERIODS,
@@ -862,6 +864,11 @@ function CardFace({
   linkedOrders: ProductionOrder[];
   boardKind: string;
 }) {
+  const store = useStore();
+  const linkedProducts = useMemo(
+    () => getCardLinkedProducts(store.data.products ?? [], card.id),
+    [store.data.products, card.id]
+  );
   const firstShippedID = linkedOrders.find((o) => orderMetrics(o).isFullyShipped)?.id;
   const countdown = stage.done ? undefined : card.due;
   const showChecklistInFooter = linkedOrders.length > 0 && card.items.length > 0;
@@ -932,6 +939,59 @@ function CardFace({
             {card.brand && (
               <span title={card.brand} className="truncate text-[var(--text-secondary)]">
                 {card.brand}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Slot 2.5: Linked Product / Colorway chips */}
+        {linkedProducts.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            {linkedProducts.slice(0, 2).map(({ product, variant }) => {
+              const cover = variant
+                ? getVariantCoverImage(product, variant.id) ?? getProductCoverImage(product)
+                : getProductCoverImage(product);
+              return (
+                <button
+                  key={`${product.id}-${variant?.id ?? "all"}`}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    store.openProduct(product.id, variant?.id, "samples");
+                  }}
+                  title={`打开产品档案：${product.name}${variant ? ` · ${variant.name}` : ""}`}
+                  className="flex items-center gap-2 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-window)]/75 hover:border-[var(--accent)]/60 p-1.5 text-left cursor-pointer transition-colors"
+                >
+                  <ProductThumbnail
+                    image={cover}
+                    colorHex={variant?.colorHex ?? product.variants[0]?.colorHex}
+                    name={product.name}
+                    className="w-8 h-6 rounded-[5px]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11.5px] font-semibold truncate leading-tight">
+                      {product.name}
+                    </div>
+                    <div className="flex items-center gap-1 text-[10.5px] text-[var(--text-secondary)] truncate">
+                      {variant ? (
+                        <>
+                          <span
+                            className="h-2 w-2 rounded-full border border-black/20 shrink-0"
+                            style={{ background: variant.colorHex }}
+                          />
+                          <span className="truncate">{variant.name}</span>
+                        </>
+                      ) : (
+                        <span>整系列通用</span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+            {linkedProducts.length > 2 && (
+              <span className="text-[10.5px] text-[var(--text-secondary)] px-1">
+                +{linkedProducts.length - 2} 个关联产品
               </span>
             )}
           </div>

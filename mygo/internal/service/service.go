@@ -750,7 +750,7 @@ func (s *CadenceService) ComputeTextHash(text string) string {
 // Backup & Restore
 
 func (s *CadenceService) ExportBackupJSON() (string, error) {
-	snap, err := s.DB.Snapshot()
+	snap, err := s.DB.BackupSnapshot()
 	if err != nil {
 		return "", err
 	}

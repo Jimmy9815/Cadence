@@ -6,6 +6,8 @@ import { BoardDialog } from "../components/BoardDialog";
 import { BoardDatePicker } from "../components/BoardDatePicker";
 import { NamePicker } from "../components/NamePicker";
 import { Badge, BoardButton, BoardCheckbox, DialogInput } from "../components/Controls";
+import { ProductPickerDropdown, ProductThumbnail } from "../components/ProductComponents";
+import { getProductCoverImage, getVariantCoverImage } from "../utils/productHelpers";
 import {
   ClientBrandDirectory,
   formatDateTime,
@@ -258,6 +260,87 @@ function OrderItemEditor({
     >
       <div className="p-5 flex flex-col gap-3.5">
         <h3 className="text-[15px] font-semibold">{original ? "编辑明细" : "新增明细"}</h3>
+
+        {/* Linked Product / Colorway Picker */}
+        <FieldGroup label="关联产品库（自动显示配色图与工艺备注）">
+          {(() => {
+            const linkedProd = item.productID
+              ? (store.data.products ?? []).find((p) => p.id === item.productID)
+              : undefined;
+            const linkedVar =
+              linkedProd && item.variantID
+                ? linkedProd.variants.find((v) => v.id === item.variantID)
+                : undefined;
+            const cover = linkedProd
+              ? linkedVar
+                ? getVariantCoverImage(linkedProd, linkedVar.id) ??
+                  getProductCoverImage(linkedProd)
+                : getProductCoverImage(linkedProd)
+              : undefined;
+            return (
+              <div className="flex items-center gap-2">
+                <ProductPickerDropdown
+                  selectedProductID={item.productID}
+                  selectedVariantID={item.variantID}
+                  onSelect={(product, variant) => {
+                    setItem((prev) => ({
+                      ...prev,
+                      productID: product.id,
+                      variantID: variant?.id,
+                      model: prev.model.trim() || product.name,
+                      code: prev.code.trim() || variant?.sku || product.modelPrefix,
+                      size: prev.size.trim() || variant?.sizeSpec || variant?.name || "",
+                      unit: prev.unit.trim() || product.unit,
+                    }));
+                  }}
+                  trigger={
+                    <div className="flex h-[34px] flex-1 items-center gap-2 rounded-[7px] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] px-2.5 text-[12.5px] border border-[var(--hairline)] transition-colors">
+                      {linkedProd ? (
+                        <>
+                          <ProductThumbnail
+                            image={cover}
+                            colorHex={linkedVar?.colorHex ?? linkedProd.variants[0]?.colorHex}
+                            name={linkedProd.name}
+                            className="w-6 h-5 rounded-[4px]"
+                          />
+                          <span className="font-medium truncate">{linkedProd.name}</span>
+                          {linkedVar && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] shrink-0">
+                              <span
+                                className="h-2 w-2 rounded-full border border-black/20"
+                                style={{ background: linkedVar.colorHex }}
+                              />
+                              {linkedVar.name}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <Package className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
+                          <span className="text-[var(--text-secondary)]">
+                            选择产品系列或具体配色（选填）
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  }
+                />
+                {linkedProd && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setItem((prev) => ({ ...prev, productID: undefined, variantID: undefined }))
+                    }
+                    title="解除产品关联"
+                    className="p-1 text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
+                  >
+                    <XCircle className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+        </FieldGroup>
 
         <FieldGroup label="型号 / 品名">
           <DialogInput

@@ -2,11 +2,13 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Command } from "cmdk";
 import {
-  Columns3, Download, FilePlus, FileUp, House, ListChecks, Moon, Plus,
+  Columns3, Download, FilePlus, FileUp, House, ListChecks, Moon, Package, Plus,
   Search, Settings, Sparkles, Sun, Truck, type LucideIcon,
 } from "lucide-react";
 import { useStore } from "../state/store";
 import { newEmptyCard, orderMetrics, orderPercent, stageColor } from "../utils/format";
+import { getProductCoverImage, getVariantCoverImage } from "../utils/productHelpers";
+import { ProductThumbnail } from "./ProductComponents";
 import { acquireDialogDepth, releaseDialogDepth, useOverlayEscape } from "../utils/overlayStack";
 import { DueBadge, OrderRing } from "./Controls";
 
@@ -74,6 +76,7 @@ function PalettePanel({ close }: { close: () => void }) {
   }
   const spaces: Action[] = [
     ["首页", House, () => store.setSection("home")],
+    ["产品库", Package, () => store.setSection("products"), store.activeProducts.length],
     ["订单管理", ListChecks, () => store.setSection("orders")],
     ...boards.map<Action>((b) => [b.name, Columns3, () => store.selectBoard(b), counts.get(b.id) ?? 0]),
   ];
@@ -110,6 +113,22 @@ function PalettePanel({ close }: { close: () => void }) {
   const orders = data.orders.filter((o) =>
     (!o.archived || terms.length) && matches(o.po, o.client, o.brand, o.notes)
   );
+  const matchedProducts = (data.products ?? [])
+    .filter(
+      (p) =>
+        (!p.archived || terms.length) &&
+        matches(
+          p.name,
+          p.modelPrefix,
+          p.client,
+          p.brand,
+          p.category,
+          p.material,
+          ...p.tags,
+          ...p.variants.map((v) => `${v.name} ${v.sku} ${v.colorCode}`)
+        )
+    )
+    .slice(0, 12);
 
   return (
     <div
@@ -134,13 +153,59 @@ function PalettePanel({ close }: { close: () => void }) {
             <Search size={19} />
             <Command.Input ref={input} value={query} onValueChange={setQuery}
               className="flex-1 min-w-0 text-[16px] text-[var(--text-primary)] bg-transparent outline-none"
-              placeholder="搜索命令、看板、卡片或订单…" />
+              placeholder="搜索命令、产品、看板、卡片或订单…" />
             <kbd className="rounded-[5px] border border-[var(--hairline-strong)] px-1.5 text-[10px]">ESC</kbd>
           </div>
           <Command.List className="max-h-[380px] overflow-y-auto p-2" style={{ maxHeight: "min(380px, calc(80vh - 90px))" }}>
             <Command.Empty>没有匹配的结果</Command.Empty>
             {group("快捷操作", actions)}
             {group("工作区与看板", spaces)}
+            {matchedProducts.length > 0 && (
+              <Command.Group heading="产品库">
+                {matchedProducts.map((product) => {
+                  const matchedVar = terms.length
+                    ? product.variants.find((v) => matches(v.name, v.sku, v.colorCode))
+                    : undefined;
+                  const cover = matchedVar
+                    ? getVariantCoverImage(product, matchedVar.id) ?? getProductCoverImage(product)
+                    : getProductCoverImage(product);
+                  return (
+                    <Command.Item
+                      key={product.id}
+                      value={`product-${product.id}`}
+                      onSelect={run(() => store.openProduct(product.id, matchedVar?.id, "overview"))}
+                    >
+                      <ProductThumbnail
+                        image={cover}
+                        colorHex={matchedVar?.colorHex ?? product.variants[0]?.colorHex}
+                        name={product.name}
+                        className="w-7 h-6 rounded-[5px]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate flex items-center gap-1.5">
+                          <span>{product.name}</span>
+                          {matchedVar && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
+                              <span
+                                className="h-2 w-2 rounded-full border border-black/20"
+                                style={{ background: matchedVar.colorHex }}
+                              />
+                              {matchedVar.name}
+                            </span>
+                          )}
+                        </div>
+                        <small>
+                          {[product.client, product.brand, `${product.variants.length} 配色`, matchedVar?.sku]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      </div>
+                      {product.archived && <span>已归档</span>}
+                    </Command.Item>
+                  );
+                })}
+              </Command.Group>
+            )}
             {visibleCards.length > 0 && (
               <Command.Group heading="看板卡片">
                 {visibleCards.map((card) => {

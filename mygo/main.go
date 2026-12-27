@@ -238,6 +238,32 @@ func (d *Desktop) PickImage(ctx context.Context) (PickedImage, error) {
 	}, nil
 }
 
+func (d *Desktop) PickImages(ctx context.Context) ([]PickedImage, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:   mygo.CallerWindow(ctx),
+		Title:    "选择产品图片",
+		Multiple: true,
+		Filters: []mygo.FileFilter{
+			{Name: "图片文件", Extensions: []string{"png", "jpg", "jpeg", "webp", "heic", "heif"}},
+		},
+	})
+	if err != nil {
+		return nil, domain.Err(err.Error())
+	}
+	out := make([]PickedImage, 0, len(paths))
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		out = append(out, PickedImage{
+			FileName:      filepath.Base(p),
+			ContentBase64: base64.StdEncoding.EncodeToString(raw),
+		})
+	}
+	return out, nil
+}
+
 func (d *Desktop) PickSpreadsheet(ctx context.Context) (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent: mygo.CallerWindow(ctx),

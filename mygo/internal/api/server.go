@@ -608,6 +608,91 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]string{"hash": s.svc.ComputeTextHash(req.Text)})
 	})
 
+	// Products Library
+	m.HandleFunc("POST /api/v1/products/save", func(w http.ResponseWriter, r *http.Request) {
+		var req service.SaveProductRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.SaveProduct(req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/archive", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ProductID string `json:"productID"`
+			Archived  bool   `json:"archived"`
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.ArchiveProduct(req.ProductID, req.Archived)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/delete", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ProductID string `json:"productID"` }
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.DeleteProduct(req.ProductID)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/variant", func(w http.ResponseWriter, r *http.Request) {
+		var req service.SaveProductVariantRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.SaveProductVariant(req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/variants/reorder", func(w http.ResponseWriter, r *http.Request) {
+		var req service.ReorderProductVariantsRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.ReorderProductVariants(req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/images/upload", func(w http.ResponseWriter, r *http.Request) {
+		var req service.UploadProductImageRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.UploadProductImage(req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/images/update", func(w http.ResponseWriter, r *http.Request) {
+		var req service.UpdateProductImageRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.UpdateProductImage(req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("GET /api/v1/products/images/{id}", func(w http.ResponseWriter, r *http.Request) {
+		res, err := s.svc.GetProductImage(r.PathValue("id"))
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/link-card", func(w http.ResponseWriter, r *http.Request) {
+		var req service.LinkProductCardRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.LinkProductCard(req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/bind-order-item", func(w http.ResponseWriter, r *http.Request) {
+		var req service.BindOrderItemProductRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := s.svc.BindOrderItemProduct(req)
+		respond(w, res, err)
+	})
+	m.HandleFunc("POST /api/v1/products/extract-from-orders", func(w http.ResponseWriter, r *http.Request) {
+		res, err := s.svc.ExtractProductsFromOrders()
+		respond(w, res, err)
+	})
+
 	// Backup & Restore
 	m.HandleFunc("GET /api/v1/backup/export", func(w http.ResponseWriter, r *http.Request) {
 		raw, err := s.svc.ExportBackupJSON()

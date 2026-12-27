@@ -16,13 +16,23 @@ import {
   type OrderItem,
   type Preferences,
   type ProduceBatchRequest,
+  type Product,
+  type ProductVariant,
   type ProductionOrder,
   type Snapshot,
   type Stage,
+  type UpdateProductImageRequest,
+  type UploadProductImageRequest,
 } from "../api/client";
 import { newUUID, parseQty } from "../utils/format";
 
-export type AppSection = "home" | "boards" | "orders";
+export type AppSection = "home" | "products" | "boards" | "orders";
+export type ProductDrawerTab = "overview" | "samples" | "production";
+export interface ProductDrawerTarget {
+  productID: string;
+  variantID?: string;
+  tab?: ProductDrawerTab;
+}
 export type SettingsPage = "general" | "ai" | "boards" | "notifications";
 
 type CardEditorGuard = {
@@ -68,6 +78,7 @@ const emptySnapshot: Snapshot = {
   orders: [],
   batches: [],
   templates: [],
+  products: [],
 };
 
 const defaultPrefs: Preferences = {
@@ -131,6 +142,12 @@ interface StoreContextValue {
   setReturnOrderID: (id: string | null) => void;
   returnToOrder: () => void;
 
+  activeProducts: Product[];
+  archivedProducts: Product[];
+  productDrawerTarget: ProductDrawerTarget | null;
+  openProduct: (productID: string, variantID?: string, tab?: ProductDrawerTab) => void;
+  setProductDrawerTarget: (t: ProductDrawerTarget | null) => void;
+
   editorCard: Card | null;
   setEditorCard: (c: Card | null) => Promise<boolean>;
   registerCardEditorGuard: (guard: CardEditorGuard) => () => void;
@@ -185,6 +202,18 @@ interface StoreContextValue {
   linkCardToOrder: (cardID: string, orderID: string, remove?: boolean) => Promise<boolean>;
   generateCardForOrder: (order: ProductionOrder) => Promise<boolean>;
   completeLinkedCards: (orderID: string) => Promise<boolean>;
+
+  saveProduct: (product: Product, isNew: boolean) => Promise<Product | null>;
+  archiveProduct: (productID: string, archived: boolean) => Promise<boolean>;
+  deleteProduct: (product: Product) => Promise<boolean>;
+  saveProductVariant: (variant: ProductVariant, deleting?: boolean) => Promise<ProductVariant | null>;
+  reorderProductVariants: (productID: string, orderedIDs: string[]) => Promise<boolean>;
+  uploadProductImage: (req: UploadProductImageRequest) => Promise<boolean>;
+  updateProductImage: (req: UpdateProductImageRequest) => Promise<boolean>;
+  linkProductCard: (productID: string, variantID: string | undefined, cardID: string, remove?: boolean) => Promise<boolean>;
+  bindOrderItemProduct: (orderID: string, itemID: string, productID?: string, variantID?: string) => Promise<boolean>;
+  extractProductsFromOrders: () => Promise<boolean>;
+
   writeSnapshot: <T extends Snapshot | { snapshot: Snapshot }>(write: () => Promise<T>) => Promise<T>;
 
   exportBackup: () => Promise<void>;
@@ -222,6 +251,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [selection, setSelection] = useState<string | null>(null);
   const [selectedOrderID, setSelectedOrderID] = useState<string | null>(null);
   const [returnOrderID, setReturnOrderID] = useState<string | null>(null);
+  const [productDrawerTarget, setProductDrawerTarget] = useState<ProductDrawerTarget | null>(null);
 
   const [editorCard, replaceEditorCard] = useState<Card | null>(null);
   const [archiveDialog, setArchiveDialog] = useState<ArchiveFilters | null>(null);
@@ -352,6 +382,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setSectionState(
           p.defaultSection === "orders"
             ? "orders"
+            : p.defaultSection === "products"
+            ? "products"
             : p.defaultSection === "boards"
             ? "boards"
             : "home"
@@ -583,6 +615,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const activeOrders = useMemo(() => data.orders.filter((o) => !o.archived), [data.orders]);
+  const activeProducts = useMemo(() => (data.products ?? []).filter((p) => !p.archived), [data.products]);
+  const archivedProducts = useMemo(() => (data.products ?? []).filter((p) => p.archived), [data.products]);
+  const openProduct = useCallback(
+    (productID: string, variantID?: string, tab?: ProductDrawerTab) => {
+      setShowingSettings(false);
+      setSectionState("products");
+      setProductDrawerTarget({ productID, variantID, tab: tab ?? "overview" });
+    },
+    []
+  );
   const archiveTarget = orderDialog?.kind === "archive" ? orderDialog.orderID : undefined;
   const archivedOrders = useMemo(() => {
     const archived = data.orders.filter((o) => o.archived);
@@ -881,6 +923,112 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [writeSnapshot, showNotice]
   );
 
+  const saveProduct = useCallback(
+    async (product: Product, isNew: boolean): Promise<Product | null> => {
+      try {
+        const res = await writeSnapshot(() => cadenceAPI.saveProduct({ product, isNew }));
+        return res.product;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return null;
+      }
+    },
+    [writeSnapshot]
+  );
+
+  const archiveProduct = useCallback(
+    (productID: string, archived: boolean) =>
+      runMutation(() => cadenceAPI.archiveProduct(productID, archived)),
+    [runMutation]
+  );
+
+  const deleteProduct = useCallback(
+    async (product: Product) => {
+      const ans = await confirm({
+        title: `永久删除产品系列「${product.name}」？`,
+        message: "删除后该系列下的所有配色与图片将一并移除；历史订单明细将保留并解除关联。操作不可撤销。",
+        confirmLabel: "永久删除",
+        destructive: true,
+      });
+      if (ans !== "confirm") return false;
+      const ok = await runMutation(() => cadenceAPI.deleteProduct(product.id));
+      if (ok) {
+        setProductDrawerTarget((cur) => (cur?.productID === product.id ? null : cur));
+        showNotice(`已删除产品「${product.name}」`);
+      }
+      return ok;
+    },
+    [confirm, runMutation, showNotice]
+  );
+
+  const saveProductVariant = useCallback(
+    async (variant: ProductVariant, deleting = false): Promise<ProductVariant | null> => {
+      try {
+        const res = await writeSnapshot(() => cadenceAPI.saveProductVariant({ variant, deleting }));
+        return res.variant;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return null;
+      }
+    },
+    [writeSnapshot]
+  );
+
+  const reorderProductVariants = useCallback(
+    (productID: string, orderedIDs: string[]) =>
+      runMutation(() => cadenceAPI.reorderProductVariants({ productID, orderedIDs })),
+    [runMutation]
+  );
+
+  const uploadProductImage = useCallback(
+    async (req: UploadProductImageRequest) => {
+      try {
+        await writeSnapshot(() => cadenceAPI.uploadProductImage(req));
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return false;
+      }
+    },
+    [writeSnapshot]
+  );
+
+  const updateProductImage = useCallback(
+    (req: UpdateProductImageRequest) =>
+      runMutation(() => cadenceAPI.updateProductImage(req)),
+    [runMutation]
+  );
+
+  const linkProductCard = useCallback(
+    (productID: string, variantID: string | undefined, cardID: string, remove = false) =>
+      runMutation(() => cadenceAPI.linkProductCard({ productID, variantID, cardID, remove })),
+    [runMutation]
+  );
+
+  const bindOrderItemProduct = useCallback(
+    (orderID: string, itemID: string, productID?: string, variantID?: string) =>
+      runMutation(() => cadenceAPI.bindOrderItemProduct({ orderID, itemID, productID, variantID })),
+    [runMutation]
+  );
+
+  const extractProductsFromOrders = useCallback(async () => {
+    try {
+      const res = await writeSnapshot(() => cadenceAPI.extractProductsFromOrders());
+      if (res.createdProducts === 0 && res.createdVariants === 0 && res.boundItems === 0) {
+        showNotice("当前所有订单明细均已关联产品，无需提取", "info");
+      } else {
+        showNotice(
+          `已提取 ${res.createdProducts} 个产品系列、${res.createdVariants} 个子款并自动绑定 ${res.boundItems} 条订单明细`,
+          "success"
+        );
+      }
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  }, [writeSnapshot, showNotice]);
+
   const exportBackup = useCallback(async () => {
     try {
       const path = await desktopAPI.exportBackupDialog();
@@ -948,6 +1096,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     returnOrderID,
     setReturnOrderID,
     returnToOrder,
+    activeProducts,
+    archivedProducts,
+    productDrawerTarget,
+    openProduct,
+    setProductDrawerTarget,
     editorCard,
     setEditorCard,
     registerCardEditorGuard,
@@ -997,6 +1150,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     linkCardToOrder,
     generateCardForOrder,
     completeLinkedCards,
+    saveProduct,
+    archiveProduct,
+    deleteProduct,
+    saveProductVariant,
+    reorderProductVariants,
+    uploadProductImage,
+    updateProductImage,
+    linkProductCard,
+    bindOrderItemProduct,
+    extractProductsFromOrders,
     writeSnapshot,
     exportBackup,
     importBackup,

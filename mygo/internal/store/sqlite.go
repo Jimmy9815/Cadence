@@ -220,6 +220,9 @@ func (d *DB) initSchema() error {
 				return domain.Err(err.Error())
 			}
 		}
+		if err := d.initProductSchemaLocked(); err != nil {
+			return err
+		}
 
 		boardCols, err := d.tableColumns("boards")
 		if err != nil {
@@ -577,7 +580,7 @@ func (d *DB) RemoveStage(stage domain.Stage) error {
 			return nil
 		}
 
-		snap, err := d.readSnapshotLocked(time.Now())
+		snap, err := d.readSnapshotLocked(time.Now(), false)
 		if err != nil {
 			return err
 		}
@@ -953,7 +956,7 @@ func (d *DB) RemoveTag(name string) error {
 				return domain.Err(err.Error())
 			}
 		}
-		return nil
+		return d.cleanProductsTagLocked(name)
 	})
 }
 
@@ -1003,7 +1006,7 @@ func (d *DB) clearNames(name, column string) error {
 				return domain.Err(err.Error())
 			}
 		}
-		return nil
+		return d.cleanProductsLibraryNamesLocked(name, column)
 	})
 }
 
@@ -1035,6 +1038,7 @@ func (d *DB) Restore(snap domain.Snapshot, keepingBackup bool) error {
 	}
 	return d.inTx(true, func() error {
 		for _, tbl := range []string{
+			"product_card_links", "product_attachments", "product_images", "product_variants", "products",
 			"production_requests", "production_orders", "shipment_batches", "client_import_templates",
 			"default_board", "cards", "columns", "boards",
 		} {
@@ -1111,6 +1115,9 @@ func (d *DB) Restore(snap domain.Snapshot, keepingBackup bool) error {
 				}
 			}
 		}
+		if err := d.restoreProductsLocked(snap.Products); err != nil {
+			return err
+		}
 		return nil
 	})
 }
@@ -1135,13 +1142,13 @@ func (d *DB) SnapshotAt(now time.Time) (domain.Snapshot, error) {
 	var snap domain.Snapshot
 	err := d.inTx(false, func() error {
 		var err error
-		snap, err = d.readSnapshotLocked(now)
+		snap, err = d.readSnapshotLocked(now, false)
 		return err
 	})
 	return snap, err
 }
 
-func (d *DB) readSnapshotLocked(now time.Time) (domain.Snapshot, error) {
+func (d *DB) readSnapshotLocked(now time.Time, includeImageBlobs bool) (domain.Snapshot, error) {
 	var snap domain.Snapshot
 
 	// Boards
@@ -1339,6 +1346,9 @@ func (d *DB) readSnapshotLocked(now time.Time) (domain.Snapshot, error) {
 	if err := d.readOrdersLocked(&snap); err != nil {
 		return snap, err
 	}
+	if err := d.readProductsLocked(&snap, includeImageBlobs); err != nil {
+		return snap, err
+	}
 	snap.EnsureSlices()
 	return snap, nil
 }
@@ -1453,7 +1463,7 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 
 	// Order items
 	itemsByOrder := make(map[string][]domain.OrderItem)
-	rows, err = d.query(`SELECT id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,produced_qty,model_name,size_spec
+	rows, err = d.query(`SELECT id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,produced_qty,model_name,size_spec,product_id,variant_id
 		FROM production_order_items ORDER BY sort_order,rowid`)
 	if err != nil {
 		return domain.Err(err.Error())
@@ -1461,9 +1471,9 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 	for rows.Next() {
 		var it domain.OrderItem
 		var orderID string
-		var code, spec, unit, notes sql.NullString
+		var code, spec, unit, notes, prodID, varID sql.NullString
 		var due sql.NullFloat64
-		if err := rows.Scan(&it.ID, &orderID, &code, &spec, &it.Ordered, &unit, &due, &notes, &it.Produced, &it.Model, &it.Size); err != nil {
+		if err := rows.Scan(&it.ID, &orderID, &code, &spec, &it.Ordered, &unit, &due, &notes, &it.Produced, &it.Model, &it.Size, &prodID, &varID); err != nil {
 			rows.Close()
 			return domain.Err(err.Error())
 		}
@@ -1472,6 +1482,14 @@ func (d *DB) readOrdersLocked(snap *domain.Snapshot) error {
 		it.Unit = unit.String
 		it.Due = fromNullableUnixFloat(due)
 		it.Notes = notes.String
+		if prodID.Valid && prodID.String != "" {
+			s := prodID.String
+			it.ProductID = &s
+		}
+		if varID.Valid && varID.String != "" {
+			s := varID.String
+			it.VariantID = &s
+		}
 		it.Logs = logsByItem[it.ID]
 		it.Allocations = allocsByItem[it.ID]
 		it.EnsureSlices()
@@ -1584,13 +1602,15 @@ func (d *DB) writeItemLocked(i domain.OrderItem, orderID string, position int) e
 	if i.ID == "" {
 		i.ID = domain.NewID()
 	}
-	res, err := d.exec(`INSERT INTO production_order_items(id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,sort_order,produced_qty,model_name,size_spec)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+	res, err := d.exec(`INSERT INTO production_order_items(id,order_id,sku,item_name,ordered_qty,unit,due_date,notes,sort_order,produced_qty,model_name,size_spec,product_id,variant_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
 		model_name=excluded.model_name,size_spec=excluded.size_spec,sku=excluded.sku,item_name=excluded.item_name,
 		ordered_qty=excluded.ordered_qty,unit=excluded.unit,due_date=excluded.due_date,notes=excluded.notes,
-		sort_order=excluded.sort_order WHERE order_id=excluded.order_id AND abs(produced_qty-excluded.produced_qty) < 1e-9`,
+		sort_order=excluded.sort_order,product_id=excluded.product_id,variant_id=excluded.variant_id
+		WHERE order_id=excluded.order_id AND abs(produced_qty-excluded.produced_qty) < 1e-9`,
 		i.ID, orderID, strings.TrimSpace(i.Code), strings.TrimSpace(i.Spec), i.Ordered, strings.TrimSpace(i.Unit),
-		toNullableUnixFloat(i.Due), i.Notes, position, i.Produced, strings.TrimSpace(i.Model), strings.TrimSpace(i.Size))
+		toNullableUnixFloat(i.Due), i.Notes, position, i.Produced, strings.TrimSpace(i.Model), strings.TrimSpace(i.Size),
+		nullableNonEmptyStr(i.ProductID), nullableNonEmptyStr(i.VariantID))
 	if err != nil {
 		return domain.Err(err.Error())
 	}
@@ -2135,7 +2155,7 @@ func (d *DB) CompleteLinkedCards(orderID string) (int, error) {
 	moved := 0
 	err := d.inTx(true, func() error {
 		now := time.Now()
-		snap, err := d.readSnapshotLocked(now)
+		snap, err := d.readSnapshotLocked(now, false)
 		if err != nil {
 			return err
 		}
@@ -2358,7 +2378,12 @@ func (d *DB) importOrderLocked(draft domain.ProductionOrder, existing *domain.Pr
 				item.ID = old.ID
 				item.Produced = old.Produced
 				item.Allocations = old.Allocations
+				if item.ProductID == nil {
+					item.ProductID = old.ProductID
+					item.VariantID = old.VariantID
+				}
 			}
+			d.autoMatchOrderItemProductLocked(&item)
 			if err := d.writeItemLocked(item, target.ID, offset+idx); err != nil {
 				return "", err
 			}
@@ -2372,6 +2397,9 @@ func (d *DB) importOrderLocked(draft domain.ProductionOrder, existing *domain.Pr
 			return "", err
 		}
 	} else {
+		for idx := range target.Items {
+			d.autoMatchOrderItemProductLocked(&target.Items[idx])
+		}
 		if err := d.saveOrderLocked(target, true, false); err != nil {
 			return "", err
 		}

@@ -83,7 +83,7 @@ func (p *Preferences) Normalize() {
 		p.Appearance = "system"
 	}
 	switch p.DefaultSection {
-	case "home", "boards", "orders":
+	case "home", "products", "boards", "orders":
 	default:
 		p.DefaultSection = "home"
 	}

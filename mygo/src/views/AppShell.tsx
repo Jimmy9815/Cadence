@@ -7,6 +7,7 @@ import { activeTransportMode } from "../api/client";
 import { useStore, type NamingState } from "../state/store";
 import { SidebarView } from "./SidebarView";
 import { HomeView } from "./HomeView";
+import { ProductsView } from "./ProductsView";
 import { ArchiveDialog, BoardView } from "./BoardView";
 import { CardEditor } from "./CardEditor";
 import { AIQuickAssistant } from "./AIQuickAssistant";
@@ -29,6 +30,7 @@ export function AppShell() {
 function Workspace() {
   const store = useStore();
   const [homeSearchTick, setHomeSearchTick] = useState(0);
+  const [productSearchTick, setProductSearchTick] = useState(0);
   const [boardSearchTick, setBoardSearchTick] = useState(0);
   const [orderSearchTick, setOrderSearchTick] = useState(0);
 
@@ -87,6 +89,7 @@ function Workspace() {
       if (key === "f" && !showingDialog && !store.showingSettings) {
         e.preventDefault();
         if (store.section === "home") setHomeSearchTick((t) => t + 1);
+        else if (store.section === "products") setProductSearchTick((t) => t + 1);
         else if (store.section === "orders") setOrderSearchTick((t) => t + 1);
         else setBoardSearchTick((t) => t + 1);
         return;
@@ -123,6 +126,8 @@ function Workspace() {
     ? "设置"
     : store.section === "home"
     ? "首页"
+    : store.section === "products"
+    ? "产品库"
     : store.section === "boards"
     ? store.board?.name ?? "进度管理"
     : store.selectedOrder?.po ?? "订单管理";
@@ -180,6 +185,8 @@ function Workspace() {
           <SettingsView />
         ) : store.section === "home" ? (
           <HomeView showingDialog={showingDialog} searchFocusTick={homeSearchTick} />
+        ) : store.section === "products" ? (
+          <ProductsView searchFocusTick={productSearchTick} />
         ) : store.section === "orders" ? (
           <OrderWorkspaceView searchFocusTick={orderSearchTick} />
         ) : (
