@@ -234,11 +234,11 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
           scrolled && !headerPinned ? "shadow-sm" : ""
         }`}
       >
-        <div className="h-11 w-11 rounded-[12px] bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
+        <div className="h-10 w-10 rounded-[10px] bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
           <ClipboardList className="h-5 w-5" />
         </div>
 
-        <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+        <div className="min-w-0 flex-1 flex flex-col gap-1">
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-[16px] font-bold truncate tabular-nums" title={order.po}>
               {order.po}
@@ -255,10 +255,20 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
             </BoardTooltip>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap text-[12px]">
-            {order.client.trim() && <MetadataChip label="客户" value={order.client} />}
-            {order.brand.trim() && <MetadataChip label="品牌" value={order.brand} />}
-            <MetadataChip label="明细" value={`${order.items.length} 项`} />
+          <div className="flex items-center gap-1.5 flex-wrap text-[12px] text-[var(--text-secondary)]">
+            {order.client.trim() && (
+              <>
+                <MetadataChip label="客户" value={order.client} />
+                <span className="text-[var(--text-tertiary)]">·</span>
+              </>
+            )}
+            {order.brand.trim() && (
+              <>
+                <MetadataChip label="品牌" value={order.brand} />
+                <span className="text-[var(--text-tertiary)]">·</span>
+              </>
+            )}
+            <span className="tabular-nums">{order.items.length} 项明细</span>
           </div>
         </div>
 
@@ -285,16 +295,15 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
           </div>
         )}
 
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface-subtle)] px-2.5 py-1.5 text-[12px] font-medium shrink-0">
+        <div className="inline-flex items-center gap-1.5 text-[12px] font-medium shrink-0">
           <Calendar className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
           {order.due ? (
             <>
-              <span className="text-[var(--text-secondary)]">交期</span>
-              <span className="tabular-nums">{formatISODay(order.due)}</span>
+              <span className="tabular-nums text-[var(--text-secondary)]">{formatISODay(order.due)}</span>
               {metrics.isFullyShipped ? <Badge tone="green">已出齐</Badge> : <DueBadge date={order.due} />}
             </>
           ) : (
-            <span className="text-[var(--text-secondary)]">未设交期</span>
+            <span className="text-[var(--text-tertiary)]">未设交期</span>
           )}
         </div>
 
@@ -304,7 +313,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
             width={184}
             align="right"
             trigger={
-              <span className="h-7 w-7 flex items-center justify-center rounded-[7px] bg-[var(--bg-surface-subtle)]">
+              <span className="h-7 w-7 flex items-center justify-center rounded-[6px] bg-[var(--bg-surface-subtle)]">
                 <MoreHorizontal className="h-4 w-4" />
               </span>
             }
@@ -368,10 +377,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
 
         {/* Sticky Table Container */}
         <div className="px-5 pb-6">
-          <div
-            style={{ boxShadow: "var(--shadow-panel)" }}
-            className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--hairline)] overflow-clip"
-          >
+          <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] overflow-clip">
             {/* Sticky toolbar + column headers */}
             <div className="sticky top-0 z-10 bg-[var(--bg-surface)]">
               <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 border-b border-[var(--hairline)]">
@@ -404,7 +410,7 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
                   </div>
 
                   {/* Search box */}
-                  <div className="flex items-center gap-1.5 h-[28px] w-[190px] rounded-[7px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] focus-within:border-[var(--accent)]/65 px-2.5">
+                  <div className="flex items-center gap-1.5 h-[28px] w-[190px] rounded-[6px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] focus-within:border-[var(--accent)]/65 px-2.5">
                     <Search className="h-3 w-3 text-[var(--text-secondary)] shrink-0" />
                     <input
                       ref={searchRef}
@@ -712,12 +718,9 @@ export function OrderWorkspaceView({ searchFocusTick }: { searchFocusTick: numbe
 
 function MetadataChip({ label, value }: { label: string; value: string }) {
   return (
-    <BoardTooltip content={`${label} · ${value}`}>
-      <span
-        className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface-subtle)] px-2 py-0.5 max-w-[180px]"
-      >
-        <span className="text-[var(--text-secondary)] shrink-0">{label} ·</span>
-        <span className="truncate">{value}</span>
+    <BoardTooltip content={`${label}：${value}`}>
+      <span className="inline-flex items-center max-w-[180px] truncate text-[var(--text-primary)]/85 font-medium">
+        {value}
       </span>
     </BoardTooltip>
   );
@@ -740,10 +743,7 @@ function ProgressSummaryCard({
   ).length;
 
   return (
-    <div
-      style={{ boxShadow: "var(--shadow-panel)" }}
-      className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--hairline)] p-3 flex items-center gap-3.5"
-    >
+    <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] p-3 flex items-center gap-3.5">
       <div className="relative h-16 w-16 flex items-center justify-center shrink-0">
         <OrderRing value={value} total={total} color={color} size={64} strokeWidth={7} stock={stock} />
         <span
@@ -892,10 +892,7 @@ function OrderLinksCard({ order }: { order: ProductionOrder }) {
   );
 
   return (
-    <div
-      style={{ boxShadow: "var(--shadow-panel)" }}
-      className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--hairline)] p-3 flex flex-col gap-2"
-    >
+    <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] p-3 flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[13.5px] font-semibold">量产关联</span>
         {linkedCards.length === 0 ? (

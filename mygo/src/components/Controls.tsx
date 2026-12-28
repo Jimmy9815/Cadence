@@ -45,7 +45,7 @@ export function BoardButton({
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center gap-1.5 rounded-[7px] font-medium transition-all cursor-pointer disabled:opacity-50 disabled:pointer-events-none shrink-0 ${heightCls} ${colorCls} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-all cursor-pointer disabled:opacity-50 disabled:pointer-events-none shrink-0 ${heightCls} ${colorCls} ${className}`}
       {...rest}
     >
       {children}
@@ -133,7 +133,7 @@ export function BoardSegments({
 }) {
   return (
     <div
-      className={`inline-flex items-center gap-[3px] rounded-[9px] bg-[var(--bg-surface-subtle)] p-[3px] ${className}`}
+      className={`inline-flex items-center gap-[3px] rounded-[8px] bg-[var(--bg-surface-subtle)] p-[3px] ${className}`}
     >
       {[
         { label: first, v: false },
@@ -299,7 +299,7 @@ export function DialogInput({
   return (
     <input
       {...props}
-      className={`h-[31px] w-full rounded-[7px] bg-[var(--bg-surface-subtle)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] outline-none border border-transparent focus:border-[var(--accent)]/60 transition-colors ${className}`}
+      className={`h-[31px] w-full rounded-[6px] bg-[var(--bg-surface-subtle)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] outline-none border border-transparent focus:border-[var(--accent)]/60 transition-colors ${className}`}
     />
   );
 }
@@ -336,7 +336,7 @@ export function ConfirmModal({
       <div
         role="alertdialog"
         aria-modal="true"
-        className="w-[380px] max-w-[92vw] rounded-[14px] bg-[var(--bg-panel)] p-5 border border-[var(--hairline-strong)]"
+        className="w-[380px] max-w-[92vw] rounded-[12px] bg-[var(--bg-panel)] p-5 border border-[var(--hairline-strong)]"
         style={{ boxShadow: "var(--shadow-dialog)" }}
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -357,7 +357,7 @@ export function ConfirmModal({
             ref={confirmRef}
             type="button"
             onClick={() => onResolve("confirm")}
-            className={`inline-flex h-[31px] items-center justify-center rounded-[7px] px-3.5 text-[12.5px] font-medium text-white cursor-pointer transition-all hover:brightness-105 ${
+            className={`inline-flex h-[31px] items-center justify-center rounded-[6px] px-3.5 text-[12.5px] font-medium text-white cursor-pointer transition-all hover:brightness-105 ${
               destructive ? "bg-red-500" : "bg-[var(--accent)]"
             }`}
           >

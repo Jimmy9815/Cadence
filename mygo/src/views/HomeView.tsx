@@ -236,60 +236,16 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--bg-window)]">
-      <div className="max-w-[1280px] mx-auto px-6 pt-2 pb-10 flex flex-col gap-5">
+      <div className="max-w-[1280px] mx-auto px-6 pt-3 pb-10 flex flex-col gap-6">
         {/* 1. Header & Global Search / Quick Actions */}
-        <header className="flex flex-wrap items-center justify-between gap-4 pt-1">
-          <div className="min-w-0 flex flex-col gap-1">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-[22px] font-bold tracking-tight leading-tight">
-                {greeting}
-              </h1>
-              <span className="inline-flex items-center rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
-                {dateLine}
-              </span>
-            </div>
-            <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed tabular-nums">
-              {home.kpis.overdueCount > 0 || home.kpis.dueTodayCount > 0 ? (
-                <>
-                  {home.kpis.overdueCount > 0 && (
-                    <span className="font-semibold text-red-500">
-                      <AnimatedNumber value={home.kpis.overdueCount} /> 项逾期
-                    </span>
-                  )}
-                  {home.kpis.overdueCount > 0 && home.kpis.dueTodayCount > 0 && (
-                    <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
-                  )}
-                  {home.kpis.dueTodayCount > 0 && (
-                    <span className="font-semibold text-orange-500">
-                      <AnimatedNumber value={home.kpis.dueTodayCount} /> 项今日到期
-                    </span>
-                  )}
-                  <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
-                  <span className="font-medium text-[var(--text-primary)]">
-                    <AnimatedNumber value={home.kpis.activeIncompleteCards} />
-                  </span>{" "}
-                  张在途
-                  <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
-                  <span className="font-medium text-[var(--text-primary)]">
-                    <AnimatedNumber value={home.kpis.activeOrdersCount} />
-                  </span>{" "}
-                  笔在制订单
-                </>
-              ) : home.kpis.activeIncompleteCards === 0 && home.kpis.activeOrdersCount === 0 ? (
-                "暂无在途卡片 · 新建卡片或导入采购单"
-              ) : (
-                <>
-                  <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    交期受控
-                  </span>
-                  <span className="mx-1.5 text-[var(--text-tertiary)]">·</span>
-                  <span>
-                    <AnimatedNumber value={home.kpis.activeIncompleteCards} /> 张在途 · <AnimatedNumber value={home.kpis.activeOrdersCount} /> 笔在制订单
-                  </span>
-                </>
-              )}
-            </p>
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0 flex items-baseline gap-2.5 flex-wrap">
+            <h1 className="text-[20px] font-bold tracking-tight leading-tight">
+              {greeting}
+            </h1>
+            <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
+              {dateLine}
+            </span>
           </div>
 
           {/* Right Toolbar: Global Search + Quick Actions */}
@@ -297,9 +253,9 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
             {/* Global Quick Search */}
             <Command shouldFilter={false} loop label="快速搜索" className="relative">
               <div ref={refs.setReference} {...getReferenceProps()}
-                className={`flex items-center gap-1.5 h-[30px] rounded-[8px] bg-[var(--bg-surface)] border transition-all px-2.5 ${
+                className={`flex items-center gap-1.5 h-[30px] rounded-[6px] bg-[var(--bg-surface)] border transition-all px-2.5 ${
                   searchOpen
-                    ? "w-[296px] border-[var(--accent)]/70 shadow-xs"
+                    ? "w-[296px] border-[var(--accent)]/70"
                     : "w-[248px] border-[var(--hairline)] hover:border-[var(--hairline-strong)]"
                 }`}
               >
@@ -499,11 +455,11 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                 <BoardTooltip content="选择目标看板新建卡片">
                   <BoardDropdown
                     ariaLabel="选择目标看板新建卡片"
-                    triggerClassName="rounded-l-none! rounded-r-[7px]!"
+                    triggerClassName="rounded-l-none! rounded-r-[6px]!"
                     width={186}
                     align="right"
                     trigger={
-                      <span className="inline-flex h-[28px] w-[24px] items-center justify-center rounded-r-[7px] bg-[var(--accent)] text-white border-l border-white/20 hover:brightness-105 cursor-pointer">
+                      <span className="inline-flex h-[28px] w-[24px] items-center justify-center rounded-r-[6px] bg-[var(--accent)] text-white border-l border-white/20 hover:brightness-105 cursor-pointer">
                         <ChevronDown className="h-3.5 w-3.5" />
                       </span>
                     }
@@ -534,101 +490,92 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
           </div>
         </header>
 
-        {/* 2. Core KPI Cards */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-          {/* KPI 1: Due Risk */}
-          <KpiCard
+        {/* 2. Compact Asymmetric Summary Strip */}
+        <section className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-[1.35fr_1fr_1.15fr_1fr] divide-y sm:divide-y-0 sm:divide-x divide-[var(--hairline)] overflow-hidden">
+          {/* Metric 1 (Primary): Due Risk */}
+          <button
+            type="button"
             onClick={() =>
               scrollToAttention(home.kpis.overdueCount > 0 ? "overdue" : "upcoming")
             }
-            label="交期预警"
-            icon={
-              riskCount > 0 ? (
-                <AlertTriangle className="h-4 w-4" />
-              ) : (
-                <CheckCircle2 className="h-4 w-4" />
-              )
-            }
-            iconTone={
-              home.kpis.overdueCount > 0
-                ? "red"
-                : home.kpis.dueTodayCount > 0
-                ? "orange"
-                : "green"
-            }
-            hint="风险监控"
+            className="px-4 py-3 text-left flex flex-col justify-between gap-1.5 hover:bg-[var(--bg-surface-hover)]/60 transition-colors cursor-pointer"
           >
-            <div className="flex items-baseline gap-2">
-              <span
-                className="text-[26px] font-bold tabular-nums leading-none tracking-tight"
-                style={{ color: riskColor }}
-              >
-                <AnimatedNumber value={riskCount} />
-              </span>
-              <span className="text-[12px] text-[var(--text-secondary)]">
-                {riskCount > 0 ? "项待处置" : "交期正常"}
-              </span>
+            <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+              {riskCount > 0 ? (
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" style={{ color: riskColor }} />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              )}
+              <span className="font-medium">交期预警</span>
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap text-[11.5px] tabular-nums">
-              <span
-                className={`rounded-full px-2 py-0.5 font-medium ${
-                  home.kpis.overdueCount > 0
-                    ? "bg-red-500/12 text-red-500"
-                    : "bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]"
-                }`}
-              >
-                逾期 <AnimatedNumber value={home.kpis.overdueCount} />
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 font-medium ${
-                  home.kpis.dueTodayCount > 0
-                    ? "bg-orange-500/12 text-orange-500"
-                    : "bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]"
-                }`}
-              >
-                今日 <AnimatedNumber value={home.kpis.dueTodayCount} />
-              </span>
-              <span className="text-[var(--text-secondary)] pl-0.5">
-                {upcomingDays} 天内 <AnimatedNumber value={home.kpis.upcomingCount} />
-              </span>
+            <div className="flex items-baseline justify-between gap-2 flex-wrap">
+              <div className="flex items-baseline gap-1.5">
+                <span
+                  className="text-[24px] font-bold tabular-nums leading-none tracking-tight"
+                  style={{ color: riskColor }}
+                >
+                  <AnimatedNumber value={riskCount} />
+                </span>
+                <span className="text-[12px] text-[var(--text-secondary)]">
+                  {riskCount > 0 ? "项待处理" : "交期受控"}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11.5px] tabular-nums">
+                {home.kpis.overdueCount > 0 && (
+                  <span className="rounded-full bg-red-500/12 text-red-500 px-2 py-0.5 font-medium">
+                    逾期 <AnimatedNumber value={home.kpis.overdueCount} />
+                  </span>
+                )}
+                {home.kpis.dueTodayCount > 0 && (
+                  <span className="rounded-full bg-orange-500/12 text-orange-500 px-2 py-0.5 font-medium">
+                    今日 <AnimatedNumber value={home.kpis.dueTodayCount} />
+                  </span>
+                )}
+                <span className="text-[var(--text-secondary)]">
+                  {upcomingDays}天内 <AnimatedNumber value={home.kpis.upcomingCount} />
+                </span>
+              </div>
             </div>
-          </KpiCard>
+          </button>
 
-          {/* KPI 2: Active Cards */}
-          <KpiCard
+          {/* Metric 2: Active Cards */}
+          <button
+            type="button"
             onClick={() =>
               boardsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
             }
-            label="在途卡片"
-            icon={<Layers className="h-4 w-4" />}
-            iconTone="blue"
-            hint={`${store.boards.length} 个看板`}
+            className="px-4 py-3 text-left flex flex-col justify-between gap-1.5 hover:bg-[var(--bg-surface-hover)]/60 transition-colors cursor-pointer"
           >
-            <div className="flex items-baseline gap-2">
-              <span className="text-[26px] font-bold tabular-nums leading-none tracking-tight">
-                <AnimatedNumber value={home.kpis.activeIncompleteCards} />
-              </span>
-              <span className="text-[12px] text-[var(--text-secondary)]">张</span>
+            <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-medium">在途卡片</span>
             </div>
-            <div className="flex items-center gap-2 text-[11.5px] tabular-nums text-[var(--text-secondary)]">
-              <span
-                className={
-                  home.kpis.urgentOrHighCards > 0
-                    ? "text-orange-500 font-medium"
-                    : ""
-                }
-              >
-                高优先级 <AnimatedNumber value={home.kpis.urgentOrHighCards} />
-              </span>
-              <span className="text-[var(--text-tertiary)]">·</span>
-              <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                近 7 天完成 <AnimatedNumber value={home.kpis.completedLast7Days} />
-              </span>
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-1">
+                <span className="text-[22px] font-bold tabular-nums leading-none tracking-tight">
+                  <AnimatedNumber value={home.kpis.activeIncompleteCards} />
+                </span>
+                <span className="text-[12px] text-[var(--text-secondary)]">张</span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+                {home.kpis.urgentOrHighCards > 0 && (
+                  <>
+                    <span className="text-orange-500 font-medium">
+                      高优 <AnimatedNumber value={home.kpis.urgentOrHighCards} />
+                    </span>
+                    <span className="text-[var(--text-tertiary)]">·</span>
+                  </>
+                )}
+                <span>
+                  7天完成 <AnimatedNumber value={home.kpis.completedLast7Days} />
+                </span>
+              </div>
             </div>
-          </KpiCard>
+          </button>
 
-          {/* KPI 3: Production Orders Progress */}
-          <KpiCard
+          {/* Metric 3: Production Orders Progress */}
+          <button
+            type="button"
             onClick={() => {
               if (home.orders.length > 0) {
                 ordersSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -636,79 +583,70 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                 store.setSection("orders");
               }
             }}
-            label="量产履约"
-            icon={<ClipboardList className="h-4 w-4" />}
-            iconTone="green"
-            hint={home.kpis.totalOrdered > 0 ? `总订购 ${formatQty(home.kpis.totalOrdered)}` : "暂无明细"}
+            className="px-4 py-3 text-left flex items-center gap-3 hover:bg-[var(--bg-surface-hover)]/60 transition-colors cursor-pointer"
           >
-            <div className="flex items-center gap-3">
-              <div className="relative h-[46px] w-[46px] flex items-center justify-center shrink-0">
-                <OrderRing
-                  value={home.kpis.totalShipped}
-                  total={home.kpis.totalOrdered}
-                  stock={home.kpis.totalStock}
-                  color="#22c55e"
-                  size={46}
-                  strokeWidth={5}
-                />
-                <span className="absolute text-[10.5px] font-bold tabular-nums text-[var(--text-primary)]">
-                  <AnimatedPercent value={home.kpis.totalShipped} total={home.kpis.totalOrdered} />
+            <div className="relative h-[40px] w-[40px] flex items-center justify-center shrink-0">
+              <OrderRing
+                value={home.kpis.totalShipped}
+                total={home.kpis.totalOrdered}
+                stock={home.kpis.totalStock}
+                color="#22c55e"
+                size={40}
+                strokeWidth={4.5}
+              />
+              <span className="absolute text-[10px] font-bold tabular-nums text-[var(--text-primary)]">
+                <AnimatedPercent value={home.kpis.totalShipped} total={home.kpis.totalOrdered} />
+              </span>
+            </div>
+            <div className="min-w-0 flex-1 flex flex-col gap-1">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-[12px] font-medium text-[var(--text-secondary)]">量产履约</span>
+                <span className="text-[12px] font-semibold tabular-nums text-[var(--text-primary)]">
+                  <AnimatedNumber value={home.kpis.activeOrdersCount} /> 笔
                 </span>
               </div>
-              <div className="min-w-0 flex-1 flex flex-col gap-1">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-[22px] font-bold tabular-nums leading-none">
-                    <AnimatedNumber value={home.kpis.activeOrdersCount} />
-                  </span>
-                  <span className="text-[12px] text-[var(--text-secondary)]">笔在制</span>
-                </div>
-                <div className="flex items-center gap-2 text-[11.5px] tabular-nums">
-                  <span className="inline-flex items-center gap-1 text-blue-500 font-medium">
-                    <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
-                    制作 <AnimatedPercent value={home.kpis.totalProduced} total={home.kpis.totalOrdered} />
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    出货 <AnimatedPercent value={home.kpis.totalShipped} total={home.kpis.totalOrdered} />
-                  </span>
-                </div>
+              <div className="flex items-center gap-2 text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+                <span>
+                  制作 <strong className="font-semibold text-blue-500"><AnimatedPercent value={home.kpis.totalProduced} total={home.kpis.totalOrdered} /></strong>
+                </span>
+                <span className="text-[var(--text-tertiary)]">·</span>
+                <span>
+                  出货 <strong className="font-semibold text-emerald-600 dark:text-emerald-400"><AnimatedPercent value={home.kpis.totalShipped} total={home.kpis.totalOrdered} /></strong>
+                </span>
               </div>
             </div>
-          </KpiCard>
+          </button>
 
-          {/* KPI 4: Ready Stock & Pending Production */}
-          <KpiCard
+          {/* Metric 4: Ready Stock & Pending Production */}
+          <button
+            type="button"
             onClick={() =>
               ordersSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
             }
-            label="库存与待产"
-            icon={<Package className="h-4 w-4" />}
-            iconTone={home.kpis.totalStock > 0 ? "orange" : "neutral"}
-            hint={
-              home.kpis.ordersWithStockCount > 0
-                ? `${home.kpis.ordersWithStockCount} 笔可发`
-                : "无待发库存"
-            }
+            className="px-4 py-3 text-left flex flex-col justify-between gap-1.5 hover:bg-[var(--bg-surface-hover)]/60 transition-colors cursor-pointer"
           >
-            <div className="flex items-baseline gap-2">
-              <span
-                className={`text-[26px] font-bold tabular-nums leading-none tracking-tight ${
-                  home.kpis.totalStock > 0
-                    ? "text-orange-500"
-                    : "text-[var(--text-primary)]"
-                }`}
-              >
-                <AnimatedQty value={home.kpis.totalStock} />
-              </span>
-              <span className="text-[12px] text-[var(--text-secondary)]">在库</span>
+            <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+              <Package className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-medium">在库 / 待产</span>
             </div>
-            <div className="flex items-center justify-between text-[11.5px] tabular-nums text-[var(--text-secondary)]">
-              <span>待产</span>
-              <span className="font-semibold text-[var(--text-primary)]">
-                <AnimatedQty value={home.kpis.totalPendingProduction} />
+            <div className="flex items-baseline justify-between gap-2 tabular-nums">
+              <div className="flex items-baseline gap-1">
+                <span
+                  className={`text-[22px] font-bold leading-none tracking-tight ${
+                    home.kpis.totalStock > 0
+                      ? "text-orange-500"
+                      : "text-[var(--text-primary)]"
+                  }`}
+                >
+                  <AnimatedQty value={home.kpis.totalStock} />
+                </span>
+                <span className="text-[12px] text-[var(--text-secondary)]">在库</span>
+              </div>
+              <span className="text-[11.5px] text-[var(--text-secondary)]">
+                待产 <strong className="font-semibold text-[var(--text-primary)]"><AnimatedQty value={home.kpis.totalPendingProduction} /></strong>
               </span>
             </div>
-          </KpiCard>
+          </button>
         </section>
 
         {/* Actionable Banner: Fully-shipped POs with pending linked board cards */}
@@ -717,7 +655,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
             {home.readyToCompleteOrders.map(({ order, pendingCards }) => (
               <div
                 key={order.id}
-                className="flex flex-wrap items-center gap-3 rounded-[12px] bg-emerald-500/[0.08] dark:bg-emerald-500/[0.12] border border-emerald-500/25 px-4 py-2.5"
+                className="flex flex-wrap items-center gap-3 rounded-[10px] bg-emerald-500/[0.08] dark:bg-emerald-500/[0.12] border border-emerald-500/25 px-4 py-2.5"
               >
                 <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
                 <div className="min-w-0 flex-1 text-[12.5px]">
@@ -753,14 +691,10 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
           </div>
         )}
 
-        {/* 3. Attention & Focus Board */}
-        <section
-          ref={attentionSectionRef}
-          style={{ boxShadow: "var(--shadow-panel)" }}
-          className="rounded-[14px] bg-[var(--bg-surface)] border border-[var(--hairline)] overflow-hidden"
-        >
+        {/* 3. Attention & Focus Board (Primary First-Screen Focus, Flat Section — No Box-in-Box) */}
+        <section ref={attentionSectionRef} className="flex flex-col gap-3">
           {/* Section Header + Filter Bar */}
-          <div className="px-4 py-3 border-b border-[var(--hairline)] flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-2 mr-1">
               <span
                 className={`h-2 w-2 rounded-full ${
@@ -771,11 +705,11 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     : "bg-emerald-500"
                 }`}
               />
-              <h2 className="text-[14.5px] font-semibold">重点关注</h2>
+              <h2 className="text-[15px] font-semibold">重点关注</h2>
             </div>
 
             {/* Bucket Filter Pills */}
-            <div className="inline-flex items-center gap-1 rounded-[9px] bg-[var(--bg-surface-subtle)] p-[3px] flex-wrap">
+            <div className="inline-flex items-center gap-1 rounded-[8px] bg-[var(--bg-surface-subtle)] p-[3px] flex-wrap">
               {(
                 [
                   { id: "all", label: "全部", count: home.attentionCounts.all, tone: "neutral" },
@@ -808,20 +742,20 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                       setAttentionTab(tab.id);
                       setAttentionExpanded(false);
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-[6.5px] px-2.5 py-1 text-[12px] transition-all cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
                       selected
-                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-xs"
+                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium"
                     }`}
                   >
                     <span>{tab.label}</span>
                     <span
-                      className={`text-[10.5px] tabular-nums rounded-full px-1.5 py-[1px] leading-tight ${
+                      className={`text-[11px] tabular-nums ${
                         tab.count > 0 && tab.tone === "red"
-                          ? "bg-red-500/15 text-red-500 font-semibold"
+                          ? "text-red-500 font-semibold"
                           : tab.count > 0 && tab.tone === "orange"
-                          ? "bg-orange-500/15 text-orange-500 font-semibold"
-                          : "bg-black/[0.06] dark:bg-white/[0.08] text-[var(--text-secondary)]"
+                          ? "text-orange-500 font-semibold"
+                          : "text-[var(--text-tertiary)]"
                       }`}
                     >
                       {tab.count}
@@ -847,7 +781,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     key={s.id}
                     type="button"
                     onClick={() => setSourceFilter(s.id)}
-                    className={`rounded-full px-2.5 py-1 transition-colors cursor-pointer ${
+                    className={`rounded-[6px] px-2.5 py-1 transition-colors cursor-pointer ${
                       sourceFilter === s.id
                         ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
                         : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] font-medium"
@@ -861,17 +795,12 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
           </div>
 
           {/* Attention Cards Body */}
-          <div className="p-3.5">
+          <div>
             {filteredAttention.length === 0 ? (
-              <div className="rounded-[11px] bg-emerald-500/[0.045] dark:bg-emerald-500/[0.07] border border-emerald-500/15 py-8 px-4 flex flex-col items-center justify-center text-center gap-1.5">
-                <CheckCircle2 className="h-6 w-6 text-emerald-500" />
+              <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] py-7 px-4 flex flex-col items-center justify-center text-center gap-1">
+                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
                 <div className="text-[13px] font-semibold">
-                  {attentionTab === "all" ? "交期受控" : "暂无匹配项"}
-                </div>
-                <div className="text-[12px] text-[var(--text-secondary)]">
-                  {attentionTab === "all"
-                    ? "当前无逾期、临期或高优先级事项"
-                    : "切换筛选条件可查看其余关注项"}
+                  {attentionTab === "all" ? "当前无逾期或临期事项" : "当前筛选下无匹配项"}
                 </div>
               </div>
             ) : (
@@ -910,7 +839,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     <button
                       type="button"
                       onClick={() => setAttentionExpanded((v) => !v)}
-                      className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] px-3.5 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] px-3 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                     >
                       <span>
                         {attentionExpanded
@@ -933,10 +862,10 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
         {/* 4. Cross-Board Progress Overview */}
         <section ref={boardsSectionRef} className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-baseline gap-2">
               <h2 className="text-[14.5px] font-semibold">看板总览</h2>
-              <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)] rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5">
-                <AnimatedNumber value={home.boards.length} /> 个
+              <span className="text-[12px] tabular-nums text-[var(--text-tertiary)]">
+                <AnimatedNumber value={home.boards.length} />
               </span>
             </div>
             <BoardButton
@@ -969,10 +898,10 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
         {/* 5. Active Production Orders Card Wall */}
         <section ref={ordersSectionRef} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-baseline gap-2">
               <h2 className="text-[14.5px] font-semibold">量产订单</h2>
-              <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)] rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5">
-                <AnimatedNumber value={home.orders.length} /> 笔
+              <span className="text-[12px] tabular-nums text-[var(--text-tertiary)]">
+                <AnimatedNumber value={home.orders.length} />
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1006,20 +935,12 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
           </div>
 
           {home.orders.length === 0 ? (
-            <div
-              style={{ boxShadow: "var(--shadow-panel)" }}
-              className="rounded-[14px] bg-[var(--bg-surface)] border border-[var(--hairline)] px-6 py-7 flex flex-wrap items-center justify-between gap-4"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="h-11 w-11 rounded-[12px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+            <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] px-5 py-6 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-[8px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
                   <ClipboardList className="h-5 w-5" />
                 </div>
-                <div>
-                  <div className="text-[13.5px] font-semibold">暂无在制订单</div>
-                  <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                    支持导入 Excel / CSV 采购单，自动解析明细并追踪制作与出货
-                  </div>
-                </div>
+                <div className="text-[13.5px] font-semibold">暂无在制订单</div>
               </div>
               <div className="flex items-center gap-2">
                 <BoardButton
@@ -1067,7 +988,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                   <button
                     type="button"
                     onClick={() => setOrdersExpanded((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] px-3.5 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] px-3 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                   >
                     <span>
                       {ordersExpanded
@@ -1089,28 +1010,18 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
         {/* 6. Secondary Split: Recent Activity + Pending Checklists */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           {/* Recent Activity Feed */}
-          <div
-            style={{ boxShadow: "var(--shadow-panel)" }}
-            className="rounded-[14px] bg-[var(--bg-surface)] border border-[var(--hairline)] flex flex-col overflow-hidden"
-          >
+          <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] flex flex-col overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--hairline)] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Clock className="h-4 w-4 text-[var(--text-secondary)]" />
                 <h2 className="text-[14px] font-semibold">近期动态</h2>
               </div>
-              <span className="text-[11px] text-[var(--text-tertiary)]">
-                制作 · 出货 · 完成
-              </span>
             </div>
 
-            <div className="p-2.5 flex-1 flex flex-col">
+            <div className="p-2 flex-1 flex flex-col">
               {home.activities.length === 0 ? (
-                <div className="flex-1 min-h-[168px] flex flex-col items-center justify-center text-center px-4 gap-1.5 text-[var(--text-secondary)]">
-                  <Sparkles className="h-5 w-5 text-[var(--text-tertiary)]" />
+                <div className="flex-1 min-h-[140px] flex flex-col items-center justify-center text-center px-4 gap-1 text-[var(--text-secondary)]">
                   <span className="text-[12.5px] font-medium">暂无动态</span>
-                  <span className="text-[11.5px] text-[var(--text-tertiary)]">
-                    产量录入、出货批次与完成记录将汇总于此
-                  </span>
                 </div>
               ) : (
                 <div className="flex flex-col gap-0.5">
@@ -1126,7 +1037,7 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     <button
                       type="button"
                       onClick={() => setActivitiesExpanded((v) => !v)}
-                      className="mt-1 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] rounded-[8px] cursor-pointer transition-colors"
+                      className="mt-1 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] rounded-[6px] cursor-pointer transition-colors"
                     >
                       {activitiesExpanded
                         ? "收起"
@@ -1139,31 +1050,25 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
           </div>
 
           {/* Pending Checklists Aggregation */}
-          <div
-            style={{ boxShadow: "var(--shadow-panel)" }}
-            className="rounded-[14px] bg-[var(--bg-surface)] border border-[var(--hairline)] flex flex-col overflow-hidden"
-          >
+          <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] flex flex-col overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--hairline)] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ListChecks className="h-4 w-4 text-[var(--text-secondary)]" />
                 <h2 className="text-[14px] font-semibold">跟进清单</h2>
               </div>
-              <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)]">
-                <AnimatedNumber value={home.checklists.reduce((sum, g) => sum + g.unchecked.length, 0)} /> 项未完成
+              <span className="text-[11.5px] tabular-nums text-[var(--text-tertiary)]">
+                <AnimatedNumber value={home.checklists.reduce((sum, g) => sum + g.unchecked.length, 0)} /> 项待办
               </span>
             </div>
 
-            <div className="p-3 flex-1 flex flex-col gap-2.5">
+            <div className="flex-1 flex flex-col">
               {home.checklists.length === 0 ? (
-                <div className="flex-1 min-h-[168px] flex flex-col items-center justify-center text-center px-4 gap-1.5 text-[var(--text-secondary)]">
+                <div className="flex-1 min-h-[140px] flex flex-col items-center justify-center text-center px-4 gap-1 text-[var(--text-secondary)]">
                   <CheckCircle2 className="h-5 w-5 text-emerald-500/80" />
                   <span className="text-[12.5px] font-medium">清单已清零</span>
-                  <span className="text-[11.5px] text-[var(--text-tertiary)]">
-                    卡片中未完成的跟进事项将汇总于此
-                  </span>
                 </div>
               ) : (
-                <>
+                <div className="divide-y divide-[var(--hairline)]">
                   {visibleChecklists.map((group) => (
                     <ChecklistGroupCard
                       key={group.card.id}
@@ -1173,17 +1078,19 @@ export function HomeView({ searchFocusTick, showingDialog }: { searchFocusTick: 
                     />
                   ))}
                   {home.checklists.length > 5 && (
-                    <button
-                      type="button"
-                      onClick={() => setChecklistsExpanded((v) => !v)}
-                      className="py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] rounded-[8px] cursor-pointer transition-colors"
-                    >
-                      {checklistsExpanded
-                        ? "收起"
-                        : `展开全部 ${home.checklists.length} 组`}
-                    </button>
+                    <div className="p-2">
+                      <button
+                        type="button"
+                        onClick={() => setChecklistsExpanded((v) => !v)}
+                        className="w-full py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] rounded-[6px] cursor-pointer transition-colors"
+                      >
+                        {checklistsExpanded
+                          ? "收起"
+                          : `展开全部 ${home.checklists.length} 组`}
+                      </button>
+                    </div>
                   )}
-                </>
+                </div>
               )}
             </div>
           </div>
@@ -1226,69 +1133,6 @@ function boardKindMeta(kind: Board["kind"]) {
     label: "自定义",
     iconCls: "bg-slate-500/12 text-slate-500 dark:text-slate-300",
   };
-}
-
-function KpiCard({
-  label,
-  hint,
-  icon,
-  iconTone,
-  onClick,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  icon: React.ReactNode;
-  iconTone: "red" | "orange" | "blue" | "green" | "neutral";
-  onClick?: () => void;
-  children: React.ReactNode;
-}) {
-  const toneCls: Record<typeof iconTone, string> = {
-    red: "bg-red-500/12 text-red-500",
-    orange: "bg-orange-500/12 text-orange-500",
-    blue: "bg-blue-500/12 text-blue-500",
-    green: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
-    neutral: "bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]",
-  };
-
-  return (
-    <div
-      role={onClick ? "button" : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      onClick={onClick}
-      onKeyDown={(e) => {
-        if (onClick && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      style={{ boxShadow: "var(--shadow-panel)" }}
-      className={`min-h-[112px] rounded-[14px] bg-[var(--bg-surface)] border border-[var(--hairline)] p-4 flex flex-col justify-between gap-2.5 transition-all ${
-        onClick
-          ? "cursor-pointer hover:border-[var(--hairline-strong)] hover:-translate-y-[1px]"
-          : ""
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={`h-7 w-7 rounded-[8px] flex items-center justify-center shrink-0 ${toneCls[iconTone]}`}
-          >
-            {icon}
-          </span>
-          <span className="text-[12.5px] font-medium text-[var(--text-secondary)] truncate">
-            {label}
-          </span>
-        </div>
-        {hint && (
-          <span className="text-[11px] text-[var(--text-tertiary)] truncate shrink-0">
-            {hint}
-          </span>
-        )}
-      </div>
-      <div className="flex flex-col gap-2">{children}</div>
-    </div>
-  );
 }
 
 function AttentionCardTile({
@@ -1388,7 +1232,7 @@ function AttentionCardTile({
           e.preventDefault();
           setCtxPoint({ x: e.clientX, y: e.clientY });
         }}
-        className="group relative rounded-[11px] bg-[var(--bg-window)]/70 dark:bg-white/[0.028] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] hover:bg-[var(--bg-surface)] pl-3.5 pr-3 py-2.5 flex flex-col gap-2 cursor-pointer transition-all overflow-hidden"
+        className="group relative rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] pl-3.5 pr-3 py-2.5 flex flex-col gap-2 cursor-pointer transition-colors overflow-hidden"
       >
         <span
           className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full"
@@ -1397,7 +1241,7 @@ function AttentionCardTile({
 
         {/* Top Meta Row */}
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--bg-surface-subtle)] px-1.5 py-[2px] text-[11px] font-medium text-[var(--text-secondary)] max-w-[170px]">
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)] max-w-[180px]">
             <span
               className="h-1.5 w-1.5 rounded-full shrink-0"
               style={{ background: stageTint }}
@@ -1437,10 +1281,7 @@ function AttentionCardTile({
               )}
               {card.brand && <span className="truncate max-w-[120px]">{card.brand}</span>}
               {card.tags.slice(0, 2).map((t) => (
-                <span
-                  key={t}
-                  className="rounded-full bg-[var(--bg-surface-subtle)] px-1.5 py-[1px] text-[10.5px] text-[var(--text-secondary)]"
-                >
+                <span key={t} className="text-[11px] text-[var(--text-tertiary)]">
                   #{t}
                 </span>
               ))}
@@ -1534,31 +1375,24 @@ function AttentionOrderTile({
   return (
     <div
       onClick={onOpen}
-      className="group relative rounded-[11px] bg-[var(--bg-window)]/70 dark:bg-white/[0.028] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] hover:bg-[var(--bg-surface)] pl-3.5 pr-3 py-2.5 flex flex-col gap-2 cursor-pointer transition-all overflow-hidden"
+      className="group relative rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] pl-3.5 pr-3 py-2.5 flex flex-col gap-2 cursor-pointer transition-colors overflow-hidden"
     >
       <span
         className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full"
         style={{ background: accentStrip }}
       />
 
-      {/* Top Meta Row */}
-      <div className="flex items-center gap-1.5 min-w-0">
-        <span className="inline-flex items-center gap-1 rounded-[6px] bg-blue-500/10 text-blue-500 px-1.5 py-[2px] text-[11px] font-medium shrink-0">
-          <ClipboardList className="h-3 w-3" />
-          <span>量产订单</span>
-        </span>
-        <div className="flex-1" />
+      {/* PO, Client & Due */}
+      <div className="flex items-center gap-2 min-w-0">
+        <div className="min-w-0 flex-1 flex items-baseline gap-2">
+          <span className="text-[13.5px] font-bold tabular-nums truncate">{order.po}</span>
+          {(order.client || order.brand) && (
+            <span className="text-[11.5px] text-[var(--text-secondary)] truncate">
+              {[order.client, order.brand].filter(Boolean).join(" / ")}
+            </span>
+          )}
+        </div>
         {effectiveDue && <DueBadge date={effectiveDue.due} />}
-      </div>
-
-      {/* PO & Client */}
-      <div className="flex items-baseline justify-between gap-2 min-w-0">
-        <span className="text-[13.5px] font-bold tabular-nums truncate">{order.po}</span>
-        {(order.client || order.brand) && (
-          <span className="text-[11.5px] text-[var(--text-secondary)] truncate">
-            {[order.client, order.brand].filter(Boolean).join(" / ")}
-          </span>
-        )}
       </div>
 
       {/* Compact Dual Progress Bars */}
@@ -1641,14 +1475,13 @@ function BoardSummaryCard({
   return (
     <div
       onClick={onOpen}
-      style={{ boxShadow: "var(--shadow-panel)" }}
-      className="group rounded-[14px] bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] hover:-translate-y-[1px] p-4 flex flex-col gap-3 cursor-pointer transition-all"
+      className="group rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] p-4 flex flex-col gap-3 cursor-pointer transition-colors"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <div
-            className={`h-8 w-8 rounded-[9px] flex items-center justify-center shrink-0 ${meta.iconCls}`}
+            className={`h-8 w-8 rounded-[6px] flex items-center justify-center shrink-0 ${meta.iconCls}`}
           >
             <BoardKindIcon kind={board.kind} className="h-4 w-4" />
           </div>
@@ -1775,10 +1608,7 @@ function OrderSummaryCard({
     metrics.shipped > 0 ? shipColor : isOverdue ? "#ef4444" : "var(--text-secondary)";
 
   return (
-    <div
-      style={{ boxShadow: "var(--shadow-panel)" }}
-      className="group rounded-[14px] bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] p-4 flex flex-col gap-3 transition-all"
-    >
+    <div className="group rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] p-4 flex flex-col gap-3 transition-colors">
       {/* Header */}
       <div onClick={onOpen} className="flex items-start justify-between gap-2 cursor-pointer">
         <div className="min-w-0 flex-1">
@@ -1795,7 +1625,7 @@ function OrderSummaryCard({
           ) : effectiveDue ? (
             <DueBadge date={effectiveDue.due} />
           ) : (
-            <Badge tone="secondary">未设交期</Badge>
+            <span className="text-[11.5px] text-[var(--text-tertiary)]">未设交期</span>
           )}
         </div>
       </div>
@@ -1860,17 +1690,20 @@ function OrderSummaryCard({
         </div>
       </div>
 
-      {/* Meta Badges Row */}
-      <div className="flex items-center gap-1.5 flex-wrap">
+      {/* Meta Row (badges reserved for actionable stock only) */}
+      <div className="flex items-center gap-2 flex-wrap text-[11.5px] text-[var(--text-secondary)] tabular-nums">
         {metrics.stock > 0 && (
           <Badge tone="orange">在库 {formatQty(metrics.stock)}</Badge>
         )}
-        <Badge tone="secondary">{order.items.length} 项明细</Badge>
+        <span>{order.items.length} 项明细</span>
         {order.links.length > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-surface-subtle)] px-2 py-[3px] text-[11px] text-[var(--text-secondary)]">
-            <Link2 className="h-3 w-3" />
-            <span>关联 {order.links.length} 张</span>
-          </span>
+          <>
+            <span className="text-[var(--text-tertiary)]">·</span>
+            <span className="inline-flex items-center gap-1">
+              <Link2 className="h-3 w-3" />
+              <span>关联 {order.links.length} 张</span>
+            </span>
+          </>
         )}
       </div>
 
@@ -1942,10 +1775,10 @@ function ActivityRow({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+      className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
     >
       <span
-        className={`h-7 w-7 rounded-[8px] flex items-center justify-center shrink-0 ${iconSpec.cls}`}
+        className={`h-7 w-7 rounded-[6px] flex items-center justify-center shrink-0 ${iconSpec.cls}`}
       >
         {iconSpec.icon}
       </span>
@@ -1979,7 +1812,7 @@ function ChecklistGroupCard({
   const moreCount = unchecked.length - visibleItems.length;
 
   return (
-    <div className="rounded-[10px] bg-[var(--bg-window)]/65 dark:bg-white/[0.025] border border-[var(--hairline)] hover:border-[var(--hairline-strong)] transition-colors p-2.5 flex flex-col gap-1.5">
+    <div className="px-4 py-3 flex flex-col gap-1.5">
       <button
         type="button"
         onClick={onOpenCard}

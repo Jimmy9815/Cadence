@@ -66,7 +66,7 @@ export function SidebarView({ visible }: { visible: boolean }) {
       style={{
         width: visible ? 212 : 0,
         opacity: visible ? 1 : 0,
-        background: "linear-gradient(180deg, var(--bg-sidebar-top), var(--bg-sidebar-bottom))",
+        background: "var(--bg-sidebar)",
       }}
       className="h-full shrink-0 overflow-hidden transition-all duration-200 border-r border-[var(--hairline)] flex flex-col"
     >
@@ -93,13 +93,13 @@ export function SidebarView({ visible }: { visible: boolean }) {
           <button
             type="button"
             onClick={() => store.setCommandPaletteOpen(true)}
-            className="mb-2 flex h-8 items-center gap-2 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="mb-2 flex h-8 items-center gap-2 rounded-[6px] border border-[var(--hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
             <Search className="h-3.5 w-3.5" />
             <span className="flex-1 text-left truncate">快速跳转…</span>
             <kbd className="text-[11px]">{isMacPlatform(store.desktopInfo.os) ? "⌘K" : "Ctrl+K"}</kbd>
           </button>
-          <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--text-secondary)]/85">
+          <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--text-tertiary)]">
             工作区
           </div>
 
@@ -140,24 +140,18 @@ export function SidebarView({ visible }: { visible: boolean }) {
           />
 
           {/* 进度管理 (Boards Group) */}
-          <div
-            className={`rounded-[12px] p-1.5 flex flex-col gap-1 transition-colors border ${
-              boardsExpanded
-                ? "bg-black/[0.032] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.06]"
-                : "border-transparent"
-            }`}
-          >
-            <div className="flex items-center gap-1 pl-[11px] pr-0">
+          <div className="mt-2.5 pt-2.5 border-t border-[var(--hairline)] flex flex-col gap-0.5">
+            <div className="flex items-center gap-1 pl-2 pr-0.5">
               <button
                 type="button"
                 onClick={() => setBoardsExpanded((v) => !v)}
-                className="flex flex-1 items-center gap-1 h-[22px] text-left cursor-pointer"
+                className="flex flex-1 items-center gap-1 h-[24px] text-left cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
               >
                 <span className="inline-flex items-center gap-2">
-                  <LayoutGrid className="h-[13.5px] w-[13.5px] text-[var(--text-secondary)] shrink-0" />
-                  <span className="text-[12.5px] font-semibold">进度管理</span>
+                  <LayoutGrid className="h-[13.5px] w-[13.5px] shrink-0" />
+                  <span className="text-[12px] font-semibold">进度管理</span>
                 </span>
-                <span className="h-[22px] w-[22px] flex items-center justify-center text-[var(--text-secondary)]">
+                <span className="h-[22px] w-[18px] flex items-center justify-center">
                   <ChevronDown
                     className={`h-3 w-3 transition-transform ${
                       boardsExpanded ? "" : "-rotate-90"
@@ -181,7 +175,7 @@ export function SidebarView({ visible }: { visible: boolean }) {
             </div>
 
             {boardsExpanded && (
-              <div className="flex flex-col gap-1 pl-2">
+              <div className="flex flex-col gap-0.5 pl-2.5">
                 {store.boards.map((b) => {
                   const isDefault = b.id === store.data.defaultBoardID;
                   const canDelete =
@@ -202,39 +196,25 @@ export function SidebarView({ visible }: { visible: boolean }) {
                     />
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={() => store.setNamingDialog({ kind: "board", board: null })}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>新建看板</span>
-                </button>
               </div>
             )}
           </div>
 
           {/* 订单管理 (Production Orders Group) */}
-          <div
-            className={`rounded-[12px] p-1.5 flex flex-col gap-1 transition-colors border ${
-              ordersExpanded
-                ? "bg-black/[0.032] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.06]"
-                : "border-transparent"
-            }`}
-          >
-            <div className="flex items-center gap-1 pl-[11px] pr-0">
+          <div className="mt-2 pt-2.5 border-t border-[var(--hairline)] flex flex-col gap-0.5">
+            <div className="flex items-center gap-1 pl-2 pr-0.5">
               <button
                 type="button"
                 onClick={() => store.setSection("orders")}
-                className="flex items-center gap-2 h-[22px] text-left cursor-pointer"
+                className="flex items-center gap-2 h-[24px] text-left cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
               >
-                <ClipboardList className="h-[13.5px] w-[13.5px] text-[var(--text-secondary)] shrink-0" />
-                <span className="text-[12.5px] font-semibold">订单管理</span>
+                <ClipboardList className="h-[13.5px] w-[13.5px] shrink-0" />
+                <span className="text-[12px] font-semibold">订单管理</span>
               </button>
               <button
                 type="button"
                 onClick={() => setOrdersExpanded((v) => !v)}
-                className="h-[22px] w-[22px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="h-[22px] w-[18px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 aria-label={ordersExpanded ? "折叠订单管理" : "展开订单管理"}
               >
                 <ChevronDown
@@ -243,7 +223,7 @@ export function SidebarView({ visible }: { visible: boolean }) {
               </button>
               <div className="flex-1" />
               {store.activeOrders.length > 0 && (
-                <span className="text-[11px] tabular-nums text-[var(--text-secondary)] pr-0.5">
+                <span className="text-[11px] tabular-nums text-[var(--text-tertiary)] pr-0.5">
                   <AnimatedNumber value={store.activeOrders.length} />
                 </span>
               )}
@@ -264,7 +244,7 @@ export function SidebarView({ visible }: { visible: boolean }) {
             </div>
 
             {ordersExpanded && (
-              <div className="flex flex-col gap-1 pl-2">
+              <div className="flex flex-col gap-0.5 pl-2.5">
                 {store.activeOrders.map((o) => (
                   <OrderTabRow
                     key={o.id}
@@ -279,17 +259,6 @@ export function SidebarView({ visible }: { visible: boolean }) {
                     onArchive={() => void store.archiveOrder(o, false)}
                   />
                 ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    store.setSection("orders");
-                    store.setOrderDialog({ kind: "upload" });
-                  }}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>导入订单</span>
-                </button>
               </div>
             )}
           </div>
@@ -329,9 +298,9 @@ export function SidebarNavRow({
     <button
       type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-2 rounded-[8px] pl-1.5 pr-2.5 py-[6.5px] text-left transition-all cursor-pointer border ${
+      className={`flex w-full items-center gap-2 rounded-[6px] pl-1.5 pr-2.5 py-[6.5px] text-left transition-colors cursor-pointer border ${
         selected
-          ? "bg-[var(--bg-surface)] border-[var(--hairline)] shadow-xs text-[var(--text-primary)] font-semibold"
+          ? "bg-[var(--bg-surface)] border-[var(--hairline)] text-[var(--text-primary)] font-semibold"
           : "border-transparent text-[var(--text-primary)]/85 hover:bg-[var(--bg-surface-hover)] font-medium"
       }`}
     >
@@ -360,7 +329,7 @@ function UtilityRow({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center gap-2 rounded-[8px] pl-1.5 pr-2.5 py-[6.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+      className="flex w-full items-center gap-2 rounded-[6px] pl-1.5 pr-2.5 py-[6.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
     >
       <span className="h-[15px] w-[3px]" />
       {icon}
@@ -427,12 +396,12 @@ function BoardTabRow({
           e.preventDefault();
           setCtxPoint({ x: e.clientX, y: e.clientY });
         }}
-        className={`flex items-center gap-1 rounded-[9px] px-2.5 h-[30px] border transition-all ${
+        className={`flex items-center gap-1 rounded-[6px] px-2 h-[28px] border transition-colors ${
           selected
-            ? "bg-[var(--bg-surface)] border-[var(--hairline)] shadow-xs"
+            ? "bg-[var(--bg-surface)] border-[var(--hairline)]"
             : active
-            ? "bg-white/70 dark:bg-white/[0.07] border-transparent"
-            : "bg-white/45 dark:bg-white/[0.03] border-transparent"
+            ? "bg-[var(--bg-surface-hover)] border-transparent"
+            : "border-transparent"
         }`}
       >
         <button
@@ -519,12 +488,12 @@ function OrderTabRow({
           e.preventDefault();
           setCtxPoint({ x: e.clientX, y: e.clientY });
         }}
-        className={`flex items-center gap-1 rounded-[9px] px-2 py-1.5 border transition-all ${
+        className={`flex items-center gap-1 rounded-[6px] px-2 py-1.5 border transition-colors ${
           selected
-            ? "bg-[var(--bg-surface)] border-[var(--hairline)] shadow-xs"
+            ? "bg-[var(--bg-surface)] border-[var(--hairline)]"
             : active
-            ? "bg-white/70 dark:bg-white/[0.07] border-transparent"
-            : "bg-white/45 dark:bg-white/[0.03] border-transparent"
+            ? "bg-[var(--bg-surface-hover)] border-transparent"
+            : "border-transparent"
         }`}
       >
         <button

@@ -82,9 +82,7 @@ export function ProductThumbnail({
     <div
       className={`flex items-center justify-center border border-[var(--hairline)] shrink-0 overflow-hidden relative ${className}`}
       style={{
-        background: colorHex
-          ? `linear-gradient(135deg, ${colorHex}26, ${colorHex}0e)`
-          : "var(--bg-surface-subtle)",
+        background: colorHex ? `${colorHex}14` : "var(--bg-surface-subtle)",
       }}
     >
       <Package

@@ -585,7 +585,7 @@ function ListDialogShell({
   children,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   empty: boolean;
   emptyText: string;
   onClose: () => void;
@@ -594,10 +594,12 @@ function ListDialogShell({
   return (
     <BoardDialog onClose={onClose} widthClass="w-[620px]">
       <div className="p-5 flex flex-col gap-3.5">
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-[15px] font-semibold">{title}</h3>
-            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{subtitle}</p>
+            {subtitle && (
+              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{subtitle}</p>
+            )}
           </div>
           <BoardButton size="sm" onClick={onClose}>
             关闭
@@ -627,7 +629,6 @@ function OrderLogsDialog({ orderID, onClose }: { orderID: string; onClose: () =>
   return (
     <ListDialogShell
       title="产量记录"
-      subtitle="按录入时间倒序排列，支持单条撤销"
       empty={logs.length === 0}
       emptyText="暂无产量记录"
       onClose={onClose}
@@ -635,7 +636,7 @@ function OrderLogsDialog({ orderID, onClose }: { orderID: string; onClose: () =>
       {logs.map(({ item, log }) => (
         <div
           key={log.id}
-          className="flex items-center gap-2.5 rounded-[9px] bg-[var(--bg-surface-subtle)] px-3 py-2.5"
+          className="flex items-center gap-2.5 rounded-[6px] bg-[var(--bg-surface-subtle)] px-3 py-2.5"
         >
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-medium truncate">{itemTitle(item)}</div>
@@ -665,7 +666,6 @@ function OrderBatchesDialog({ orderID, onClose }: { orderID: string; onClose: ()
   return (
     <ListDialogShell
       title="出货批次"
-      subtitle="按批次记录历次出货明细"
       empty={batches.length === 0}
       emptyText="暂无出货批次记录"
       onClose={onClose}
@@ -675,7 +675,7 @@ function OrderBatchesDialog({ orderID, onClose }: { orderID: string; onClose: ()
         return (
           <div
             key={batch.id}
-            className="rounded-[9px] bg-[var(--bg-surface-subtle)] p-3 flex flex-col gap-2"
+            className="rounded-[6px] bg-[var(--bg-surface-subtle)] p-3 flex flex-col gap-2"
           >
             <div className="flex items-center gap-2">
               <Package className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
@@ -732,7 +732,6 @@ function ArchivedOrdersDialog({ onClose }: { onClose: () => void }) {
   return (
     <ListDialogShell
       title="订单归档库"
-      subtitle="归档订单可随时恢复至工作区"
       empty={store.archivedOrders.length === 0}
       emptyText="暂无归档订单"
       onClose={onClose}
@@ -742,12 +741,16 @@ function ArchivedOrdersDialog({ onClose }: { onClose: () => void }) {
         return (
           <div
             key={order.id}
-            className="flex items-center gap-2.5 rounded-[9px] bg-[var(--bg-surface-subtle)] px-3 py-2.5"
+            className="flex items-center gap-2.5 rounded-[6px] bg-[var(--bg-surface-subtle)] px-3 py-2.5"
           >
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-baseline gap-2 min-w-0">
                 <span className="text-[13px] font-semibold truncate">{order.po}</span>
-                {order.client && <Badge tone="blue">{order.client}</Badge>}
+                {order.client && (
+                  <span className="text-[11.5px] text-[var(--text-secondary)] truncate">
+                    {order.client}
+                  </span>
+                )}
               </div>
               <div className="text-[11.5px] text-[var(--text-secondary)] tabular-nums mt-0.5">
                 共 {order.items.length} 项 · 制作 {orderPercent(m.produced, m.total)} · 出货{" "}

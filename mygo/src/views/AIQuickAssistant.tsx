@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
-  ClipboardPaste,
   ImagePlus,
   Loader2,
   Sparkles,
@@ -339,15 +338,12 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
             >
               {/* Header */}
               <div className="px-5 py-3.5 border-b border-[var(--hairline)] flex items-center gap-3 shrink-0">
-                <div className="h-8 w-8 rounded-[9px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                  <Sparkles className="h-4 w-4" />
+                <div className="h-7 w-7 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                  <Sparkles className="h-3.5 w-3.5" />
                 </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-[15px] font-semibold leading-tight">AI 快捷助手</h3>
-                  <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-                    支持直接粘贴聊天文字、截图（⌘V）或拖入车间/客户单据照片
-                  </p>
-                </div>
+                <h3 className="text-[15px] font-semibold leading-tight flex-1 min-w-0">
+                  AI 快捷助手
+                </h3>
                 <div className="w-[188px]">
                   <BoardSegments
                     first="快捷报产"
@@ -364,7 +360,7 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
               {/* Body */}
               <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3.5">
                 {missingKey && (
-                  <div className="flex items-center justify-between gap-2 rounded-[9px] bg-orange-500/10 border border-orange-500/25 px-3 py-2 text-[12px] text-orange-600 dark:text-orange-400">
+                  <div className="flex items-center justify-between gap-2 rounded-[6px] bg-orange-500/10 border border-orange-500/25 px-3 py-2 text-[12px] text-orange-600 dark:text-orange-400">
                     <span>尚未配置 AI API Key，请前往「设置 → AI 解析」配置。</span>
                     <button
                       type="button"
@@ -405,10 +401,6 @@ export function AIQuickAssistant({ onClose }: { onClose: () => void }) {
                         <span>拍照 / 选图识字</span>
                       </BoardButton>
                     </BoardTooltip>
-                    <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-tertiary)]">
-                      <ClipboardPaste className="h-3 w-3" />
-                      <span>支持 ⌘V 直接粘贴截图或拖入图片</span>
-                    </span>
                     <div className="flex-1" />
                     <div className="w-[180px]">
                       <DialogInput

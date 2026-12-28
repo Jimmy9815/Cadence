@@ -42,29 +42,25 @@ import {
   UPCOMING_OPTIONS,
 } from "../utils/format";
 
-const PAGES: { id: SettingsPage; title: string; detail: string; icon: React.ReactNode }[] = [
+const PAGES: { id: SettingsPage; title: string; icon: React.ReactNode }[] = [
   {
     id: "general",
     title: "通用",
-    detail: "外观模式、启动视图、数据同步与系统集成",
     icon: <Settings className="h-3.5 w-3.5" />,
   },
   {
     id: "ai",
     title: "AI 解析",
-    detail: "DeepSeek API 配置与订单智能解析",
     icon: <Sparkles className="h-3.5 w-3.5" />,
   },
   {
     id: "boards",
     title: "看板与归档",
-    detail: "各看板阶段、自动归档周期与归档库管理",
     icon: <LayoutGrid className="h-3.5 w-3.5" />,
   },
   {
     id: "notifications",
     title: "通知与提醒",
-    detail: "交期提醒时机与菜单栏临期窗口",
     icon: <Bell className="h-3.5 w-3.5" />,
   },
 ];
@@ -73,19 +69,16 @@ const APPEARANCE_MODES = [
   {
     id: "system",
     title: "跟随系统",
-    summary: "自动适配操作系统外观",
     icon: <Circle className="h-4 w-4" />,
   },
   {
     id: "light",
     title: "浅色模式",
-    summary: "始终使用浅色界面",
     icon: <Sun className="h-4 w-4" />,
   },
   {
     id: "dark",
     title: "深色模式",
-    summary: "始终使用深色界面",
     icon: <Moon className="h-4 w-4" />,
   },
 ];
@@ -289,15 +282,12 @@ export function SettingsView() {
       {/* Right Scrollable Content */}
       <div className="flex-1 min-w-0 overflow-y-auto px-8 py-6">
         <div className="max-w-[660px] flex flex-col gap-5">
-          <div>
-            <h2 className="text-[20px] font-semibold">{pageMeta.title}</h2>
-            <p className="text-[12.5px] text-[var(--text-secondary)] mt-1">{pageMeta.detail}</p>
-          </div>
+          <h2 className="text-[19px] font-semibold tracking-tight">{pageMeta.title}</h2>
 
           {page === "general" && (
             <>
               <SectionCard title="外观模式">
-                <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   {APPEARANCE_MODES.map((m) => {
                     const selected = store.preferences.appearance === m.id;
                     return (
@@ -305,25 +295,15 @@ export function SettingsView() {
                         key={m.id}
                         type="button"
                         onClick={() => void store.updatePreferences({ appearance: m.id })}
-                        className={`flex items-center gap-3 rounded-[10px] px-3.5 py-2.5 text-left border cursor-pointer transition-all ${
+                        className={`flex flex-col items-center justify-center gap-1.5 rounded-[8px] px-3 py-3 border cursor-pointer transition-colors ${
                           selected
-                            ? "bg-[var(--accent-soft)]/70 border-[var(--accent)]/75"
-                            : "bg-black/[0.015] dark:bg-white/[0.02] border-[var(--hairline)] hover:bg-[var(--bg-surface-hover)]"
+                            ? "bg-[var(--accent-soft)] border-[var(--accent)]/75 text-[var(--accent)]"
+                            : "bg-black/[0.015] dark:bg-white/[0.02] border-[var(--hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                         }`}
                       >
-                        <span
-                          className={`h-4 w-4 rounded-full border-[1.5px] flex items-center justify-center shrink-0 ${
-                            selected ? "border-[var(--accent)]" : "border-[var(--text-secondary)]/45"
-                          }`}
-                        >
-                          {selected && <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />}
-                        </span>
-                        <div className="flex-1">
-                          <div className="text-[13px] font-semibold">{m.title}</div>
-                          <div className="text-[12px] text-[var(--text-secondary)]">{m.summary}</div>
-                        </div>
-                        <span className={selected ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"}>
-                          {m.icon}
+                        {m.icon}
+                        <span className={`text-[12.5px] ${selected ? "font-semibold" : "font-medium"}`}>
+                          {m.title}
                         </span>
                       </button>
                     );
@@ -332,7 +312,7 @@ export function SettingsView() {
               </SectionCard>
 
               <SectionCard title="启动与系统集成">
-                <SettingRow title="启动默认视图" subtitle="打开 Cadence 时默认进入的工作区">
+                <SettingRow title="启动默认视图">
                   <BoardDropdown
                     width={144}
                     align="right"
@@ -427,10 +407,7 @@ export function SettingsView() {
 
                 <RowDivider />
 
-                <SettingRow
-                  title="顶部菜单栏图标"
-                  subtitle="在菜单栏查看临期提醒并快捷新建"
-                >
+                <SettingRow title="顶部菜单栏图标">
                   <BoardSwitch
                     checked={store.preferences.showMenuBarExtra}
                     disabled={!store.desktopInfo.isDesktop}
@@ -440,7 +417,7 @@ export function SettingsView() {
 
                 <RowDivider />
 
-                <SettingRow title="开机自动启动" subtitle="登录系统时自动打开 Cadence">
+                <SettingRow title="开机自动启动">
                   <BoardSwitch
                     checked={store.desktopInfo.openAtLogin}
                     disabled={!store.desktopInfo.isDesktop}
@@ -536,10 +513,7 @@ export function SettingsView() {
                 </div>
               </SectionCard>
 
-              <SectionCard
-                title="应用版本与更新"
-                subtitle="支持 MyGo 签名一键自动更新，未配置签名公钥时自动检查 GitHub Releases"
-              >
+              <SectionCard title="应用版本与更新">
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[12.5px]">
@@ -769,7 +743,7 @@ export function SettingsView() {
                       <span>复制配置</span>
                     </BoardButton>
                   </div>
-                  <pre className="rounded-[9px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] p-3 text-[11.5px] font-mono text-[var(--text-primary)] overflow-x-auto selectable">
+                  <pre className="rounded-[6px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] p-3 text-[11.5px] font-mono text-[var(--text-primary)] overflow-x-auto selectable">
                     {mcpSnippet}
                   </pre>
                 </div>
@@ -779,10 +753,7 @@ export function SettingsView() {
 
           {page === "boards" && activeBoard && (
             <>
-              <SectionCard
-                title="阶段管理"
-                subtitle="管理各看板阶段，支持拖拽排序、新增、重命名与删除空阶段"
-              >
+              <SectionCard title="阶段管理">
                 <div className="flex items-center justify-between gap-2">
                   <BoardDropdown
                     width={190}
@@ -881,10 +852,7 @@ export function SettingsView() {
                 </SortableList>
               </SectionCard>
 
-              <SectionCard
-                title="自动归档与归档库"
-                subtitle="卡片进入完成阶段满指定天数后自动归档"
-              >
+              <SectionCard title="自动归档与归档库">
                 {store.boards.map((b, idx) => {
                   const active = store.data.cards.filter((c) => c.boardID === b.id && !c.archived).length;
                   const archived = store.data.cards.filter((c) => c.boardID === b.id && c.archived).length;
@@ -1039,10 +1007,7 @@ function SectionCard({
         <div className="text-[13.5px] font-semibold">{title}</div>
         {subtitle && <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">{subtitle}</div>}
       </div>
-      <div
-        style={{ boxShadow: "var(--shadow-panel)" }}
-        className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--hairline)] px-4 py-3.5"
-      >
+      <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--hairline)] px-4 py-3.5">
         {children}
       </div>
     </div>
@@ -1084,7 +1049,7 @@ function DropdownChip({ title, width = 120 }: { title: string; width?: number })
   return (
     <div
       style={{ width }}
-      className="flex h-[28px] items-center justify-between gap-1.5 rounded-[7px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] px-2.5 text-[12.5px] font-medium"
+      className="flex h-[28px] items-center justify-between gap-1.5 rounded-[6px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] px-2.5 text-[12.5px] font-medium"
     >
       <span className="truncate">{title}</span>
       <DisclosureMark />

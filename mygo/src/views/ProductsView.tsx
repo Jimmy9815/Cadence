@@ -528,9 +528,9 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
       <div className="shrink-0 px-5 pt-2.5 pb-3 border-b border-[var(--hairline)] flex flex-col gap-2.5 bg-[var(--bg-window)]">
         {/* Row 1: Title + View Switch + More Menu + Primary Action */}
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-baseline gap-2.5 min-w-0">
             <h1 className="text-[18px] font-bold tracking-tight">产品档案</h1>
-            <span className="rounded-full bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
+            <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">
               <AnimatedNumber value={filtered.length} /> 款产品 · <AnimatedNumber value={totalVariantsCount} /> 规格
             </span>
             {showArchived && (
@@ -586,7 +586,7 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
             width={220}
             align="right"
             trigger={
-              <div className="relative inline-flex items-center justify-center h-[28px] w-[28px] rounded-[7px] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
+              <div className="relative inline-flex items-center justify-center h-[28px] w-[28px] rounded-[6px] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
                 <MoreHorizontal className="h-4 w-4" />
                 {unmatchedOrderItemCount > 0 && !showArchived && (
                   <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-rose-500" />
@@ -642,7 +642,7 @@ export function ProductsView({ searchFocusTick }: { searchFocusTick: number }) {
         {/* Row 2: Strictly 4 Controls (Search + Client + Filter + Display) */}
         <div className="flex flex-wrap items-center gap-2">
           {/* 1. Multi-keyword Search */}
-          <div className="flex items-center gap-1.5 h-[28px] w-[290px] max-w-full rounded-[7px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] focus-within:border-[var(--accent)]/65 px-2.5">
+          <div className="flex items-center gap-1.5 h-[28px] w-[290px] max-w-full rounded-[6px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] focus-within:border-[var(--accent)]/65 px-2.5">
             <Search className="h-3 w-3 text-[var(--text-secondary)] shrink-0" />
             <input
               ref={searchRef}
@@ -1302,7 +1302,7 @@ function ProductSeriesCard({
     <article
       onClick={() => (batchMode ? onToggleCheck() : onOpen(undefined))}
       style={{ boxShadow: "var(--shadow-card)" }}
-      className={`group rounded-[13px] bg-[var(--bg-surface)] border overflow-hidden flex flex-col cursor-pointer transition-all hover:shadow-md ${
+      className={`group rounded-[10px] bg-[var(--bg-surface)] border overflow-hidden flex flex-col cursor-pointer transition-all hover:shadow-md ${
         checked || selected
           ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
           : "border-[var(--hairline)]"
@@ -1313,7 +1313,7 @@ function ProductSeriesCard({
         className="relative aspect-[16/11] overflow-hidden flex items-center justify-center border-b border-[var(--hairline)]"
         style={{
           background: activeVar
-            ? `linear-gradient(135deg, ${activeVar.colorHex}26, ${activeVar.colorHex}0a)`
+            ? `${activeVar.colorHex}14`
             : "var(--bg-surface-subtle)",
         }}
       >
@@ -1404,11 +1404,11 @@ function ProductSeriesCard({
           </div>
         </div>
 
-        {/* Interactive Colorway Swatches */}
+        {/* Interactive Colorway Swatches (flat row — no nested card box) */}
         {product.variants.length > 0 && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="rounded-[9px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] px-2.5 py-1.5 flex items-center justify-between gap-2"
+            className="flex items-center justify-between gap-2 py-0.5"
           >
             <div className="flex items-center gap-1.5 flex-wrap">
               {product.variants.slice(0, 7).map((v) => {

@@ -278,7 +278,7 @@ export function BoardView({ searchFocusTick }: { searchFocusTick: number }) {
         <div className="flex-1 min-w-[8px]" />
 
         {/* Search input */}
-        <div className="flex items-center gap-1.5 h-[28px] w-[190px] max-w-[210px] rounded-[7px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] focus-within:border-[var(--accent)]/65 px-2.5">
+        <div className="flex items-center gap-1.5 h-[28px] w-[190px] max-w-[210px] rounded-[6px] bg-[var(--bg-surface-subtle)] border border-[var(--hairline)] focus-within:border-[var(--accent)]/65 px-2.5">
           <Search className="h-3 w-3 text-[var(--text-secondary)] shrink-0" />
           <input
             ref={searchRef}
@@ -494,7 +494,7 @@ function StageLane({
         background: targeted ? `${tint}28` : `${tint}0e`,
         borderColor: targeted ? tint : "var(--hairline)",
       }}
-      className="relative flex flex-col gap-3 rounded-[15px] border p-3 h-full transition-colors overflow-hidden"
+      className="relative flex flex-col gap-3 rounded-[12px] border p-3 h-full transition-colors overflow-hidden"
     >
       {/* Lane Header */}
       <div className="flex items-center gap-2 px-1 shrink-0">
@@ -884,7 +884,7 @@ function CardFace({
   return (
     <div
       style={{ boxShadow: "var(--shadow-card)" }}
-      className={`relative overflow-hidden rounded-[12px] p-3.5 bg-[var(--bg-surface)] border transition-shadow hover:shadow-md ${
+      className={`relative overflow-hidden rounded-[10px] p-3.5 bg-[var(--bg-surface)] border transition-shadow hover:shadow-md ${
         stage.done
           ? "border-emerald-500/25 bg-emerald-500/[0.035]"
           : "border-[var(--hairline)]"
@@ -930,7 +930,7 @@ function CardFace({
             {card.client && (
               <span
                 title={card.client}
-                className="truncate max-w-[120px] rounded-[5px] bg-[var(--bg-surface-subtle)] px-1.5 py-[2px] font-medium text-[var(--text-primary)]/80"
+                className="truncate max-w-[130px] font-medium text-[var(--text-primary)]/80"
               >
                 {card.client}
               </span>
@@ -944,9 +944,9 @@ function CardFace({
           </div>
         )}
 
-        {/* Slot 2.5: Linked Product / Colorway chips */}
+        {/* Slot 2.5: Linked Product / Colorway rows (no nested card border) */}
         {linkedProducts.length > 0 && (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1">
             {linkedProducts.slice(0, 2).map(({ product, variant }) => {
               const cover = variant
                 ? getVariantCoverImage(product, variant.id) ?? getProductCoverImage(product)
@@ -960,7 +960,7 @@ function CardFace({
                     store.openProduct(product.id, variant?.id, "samples");
                   }}
                   title={`打开产品档案：${product.name}${variant ? ` · ${variant.name}` : ""}`}
-                  className="flex items-center gap-2 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-window)]/75 hover:border-[var(--accent)]/60 p-1.5 text-left cursor-pointer transition-colors"
+                  className="flex items-center gap-2 rounded-[6px] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] p-1.5 text-left cursor-pointer transition-colors"
                 >
                   <ProductThumbnail
                     image={cover}

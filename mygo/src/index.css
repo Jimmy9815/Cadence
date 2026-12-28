@@ -7,8 +7,7 @@
   --bg-surface: #ffffff;
   --bg-surface-subtle: rgba(0, 0, 0, 0.042);
   --bg-surface-hover: rgba(0, 0, 0, 0.068);
-  --bg-sidebar-top: rgb(244, 245, 249);
-  --bg-sidebar-bottom: rgb(239, 241, 245);
+  --bg-sidebar: #eff1f5;
   --bg-panel: #ffffff;
   --text-primary: #15171c;
   --text-secondary: #626875;
@@ -17,8 +16,11 @@
   --hairline-strong: rgba(0, 0, 0, 0.12);
   --accent: #007aff;
   --accent-soft: rgba(0, 122, 255, 0.12);
-  --shadow-card: 0 1px 2.5px rgba(0, 0, 0, 0.07);
-  --shadow-panel: 0 2px 6px rgba(0, 0, 0, 0.035);
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-panel: none;
   --shadow-dropdown: 0 6px 20px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.06);
   --shadow-dialog: 0 12px 36px rgba(0, 0, 0, 0.22);
 }
@@ -29,8 +31,7 @@ html.dark {
   --bg-surface: #25272d;
   --bg-surface-subtle: rgba(255, 255, 255, 0.06);
   --bg-surface-hover: rgba(255, 255, 255, 0.095);
-  --bg-sidebar-top: rgb(30, 31, 40);
-  --bg-sidebar-bottom: rgb(25, 26, 33);
+  --bg-sidebar: #1d1e24;
   --bg-panel: #24262c;
   --text-primary: #f2f3f7;
   --text-secondary: #9da3b0;
@@ -39,8 +40,8 @@ html.dark {
   --hairline-strong: rgba(255, 255, 255, 0.14);
   --accent: #0a84ff;
   --accent-soft: rgba(10, 132, 255, 0.18);
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.28);
-  --shadow-panel: 0 2px 8px rgba(0, 0, 0, 0.2);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.24);
+  --shadow-panel: none;
   --shadow-dropdown: 0 10px 28px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.25);
   --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.52);
 }
@@ -124,7 +125,7 @@ select option {
   gap: 8px;
   padding: 5px 9px;
   min-height: 32px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   font-size: 13px;
   outline: none;
@@ -153,7 +154,7 @@ select option {
 }
 
 .rdp-cadence button {
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background-color 120ms;
 }
@@ -183,7 +184,7 @@ select option {
   font-family: inherit;
 }
 [data-sonner-toaster] [data-sonner-toast].cadence-toast {
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   padding: 11px 15px;
   font-size: 12.5px;
 }
